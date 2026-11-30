@@ -209,6 +209,19 @@ def test_tenant_cannot_upload_central_operator_private_key(app, monkeypatch):
         )
 
 
+def test_delegated_production_never_falls_back_to_homologation_certificate(app, monkeypatch):
+    _set_operator_secret_env(monkeypatch, "30-76543210-9")
+    monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
+    monkeypatch.delenv("ARCA_OPERATOR_CERTIFICATE_B64_PRODUCCION", raising=False)
+    monkeypatch.delenv("ARCA_OPERATOR_PRIVATE_KEY_B64_PRODUCCION", raising=False)
+    company = _company("Comercio delegado producción", "20-12345678-6")
+    connection = configure_connection(
+        db.session, company=company, user_id=None, mode="delegated", environment="produccion"
+    )
+    with pytest.raises(FiscalCredentialError, match="ARCA_OPERATOR_CERTIFICATE_B64_PRODUCCION"):
+        confirm_delegation(db.session, company_id=company.id, connection_id=connection.id)
+
+
 def test_delegation_requires_platform_operator_certificate_secrets(app, monkeypatch):
     monkeypatch.setenv("ARCA_OPERATOR_CUIT", "30-76543210-9")
     monkeypatch.delenv("ARCA_OPERATOR_CERTIFICATE_B64_HOMOLOGACION", raising=False)
