@@ -1,7 +1,7 @@
 """Build legally explicit WSFEv1 requests from immutable POS sale snapshots."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -216,7 +216,7 @@ class FiscalInvoiceBuilder:
             sale_date = sale_date.replace(tzinfo=timezone.utc)
         local_sale_date = sale_date.astimezone(local_timezone).date()
         today_local = datetime.now(local_timezone).date()
-        if local_sale_date < today_local - __import__("datetime").timedelta(days=5) or local_sale_date > today_local + __import__("datetime").timedelta(days=1):
+        if local_sale_date < today_local - timedelta(days=5) or local_sale_date > today_local + timedelta(days=1):
             raise FiscalAuthorizationError(
                 "La fecha de la venta está fuera del rango permitido para solicitar CAE. ARCA admite facturas con fecha desde 5 días anteriores hasta 1 día posterior a la fecha de generación."
             )
