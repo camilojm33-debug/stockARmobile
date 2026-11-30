@@ -40,6 +40,8 @@ def upgrade():
             sa.Column("service_name", sa.String(40), nullable=False, server_default="wsfe"),
             sa.Column("status", sa.String(24), nullable=False, server_default="pending_credentials"),
             sa.Column("delegation_confirmed_at", sa.DateTime()),
+            sa.Column("issuance_lock_key", sa.String(128)),
+            sa.Column("issuance_lock_acquired_at", sa.DateTime()),
             sa.Column("created_by_user_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="SET NULL")),
             sa.Column("created_at", sa.DateTime(), nullable=False, server_default=sa.func.now()),
             sa.Column("updated_at", sa.DateTime(), nullable=False, server_default=sa.func.now()),
