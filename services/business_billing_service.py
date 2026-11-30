@@ -235,8 +235,12 @@ class BusinessBillingService:
 
         electronic = base["electronic"].copy()
         electronic.update(stored.get("electronic") or {})
-        electronic["connected"] = bool(electronic.get("connected"))
-        electronic["status"] = str(electronic.get("status") or "coming_soon")
+        # ARCA credentials and authorization codes are no longer accepted in preferences_json.
+        # Read the migration-era placeholders only as inert metadata; never render them.
+        for legacy_field in ("certificate", "certificate_pem", "private_key", "private_key_pem", "cae", "caea"):
+            electronic.pop(legacy_field, None)
+        electronic["connected"] = False
+        electronic["status"] = "managed_by_fiscal_gateway"
         electronic["environment"] = str(electronic.get("environment") or "homologacion")
 
         return {
