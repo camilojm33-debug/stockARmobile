@@ -6994,7 +6994,15 @@ def arca_fiscal_issue_sale(sale_id):
 
     company_id = getattr(current_user, "company_id", None)
     company = Company.query.filter_by(id=company_id).first_or_404()
-    sale = Sale.query.filter_by(id=sale_id, company_id=company.id).first_or_404()
+    # Lock the sale snapshot before building the fiscal payload. The fiscal
+    # gateway persists its connection-level issuance lock before releasing
+    # this row lock, so a concurrent edit cannot slip into the preflight gap.
+    sale = (
+        Sale.query.filter_by(id=sale_id, company_id=company.id)
+        .with_for_update()
+        .populate_existing()
+        .first_or_404()
+    )
 
     previous_authorized = FiscalDocument.query.filter_by(
         company_id=company.id, source_type="sale", source_id=sale.id, status="authorized"
