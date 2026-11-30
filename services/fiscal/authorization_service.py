@@ -278,6 +278,11 @@ class FiscalAuthorizationService:
             raise
         header = normalized["FeCabReq"]
         detail = normalized["FeDetReq"]["FECAEDetRequest"][0]
+        stored_payload = dict(normalized)
+        for presentation_key in ("receiver", "issuer", "presentation", "totals"):
+            value = payload.get(presentation_key)
+            if isinstance(value, dict):
+                stored_payload[presentation_key] = value
         amount = Decimal(str(total_amount))
         detail_total = Decimal(str(detail["ImpTotal"]))
         if amount < 0 or abs(amount - detail_total) > Decimal("0.02"):
@@ -385,7 +390,7 @@ class FiscalAuthorizationService:
             exchange_rate=Decimal(str(detail.get("MonCotiz") or "1")),
             total_amount=amount,
             request_fingerprint=fingerprint,
-            request_payload_json=json.dumps(normalized, ensure_ascii=False, default=_json_default),
+            request_payload_json=json.dumps(stored_payload, ensure_ascii=False, default=_json_default),
         )
         if prior_number_document is not None:
             # Keep the rejected attempt and its event history, but reuse its
@@ -403,7 +408,7 @@ class FiscalAuthorizationService:
             document.exchange_rate = Decimal(str(detail.get("MonCotiz") or "1"))
             document.total_amount = amount
             document.request_fingerprint = fingerprint
-            document.request_payload_json = json.dumps(normalized, ensure_ascii=False, default=_json_default)
+            document.request_payload_json = json.dumps(stored_payload, ensure_ascii=False, default=_json_default)
             document.cae = None
             document.cae_due_date = None
             document.result_code = None
