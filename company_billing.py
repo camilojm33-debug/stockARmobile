@@ -7139,6 +7139,17 @@ def arca_fiscal_connection_status():
     if connection is None:
         return jsonify({"configured": False, "status": "not_configured"})
     credential = FiscalCredential.query.filter_by(company_id=company_id, connection_id=connection.id).first()
+    credential_summary = None
+    if connection.mode == "delegated":
+        from services.fiscal.connection_service import operator_credential_summary
+        credential_summary = operator_credential_summary(connection.operator_cuit)
+    elif credential is not None:
+        credential_summary = {
+            "fingerprint": credential.certificate_fingerprint,
+            "certificate_cuit": credential.certificate_cuit,
+            "not_after": credential.certificate_not_after.isoformat(),
+            "source": "company",
+        }
     points = FiscalPointOfSale.query.filter_by(company_id=company_id, connection_id=connection.id).order_by(FiscalPointOfSale.pos_number.asc()).all()
     return jsonify({
         "configured": True,
@@ -7152,11 +7163,7 @@ def arca_fiscal_connection_status():
             "delegation_confirmed": bool(connection.delegation_confirmed_at),
             "service_name": connection.service_name,
         },
-        "credentials": None if credential is None else {
-            "fingerprint": credential.certificate_fingerprint,
-            "certificate_cuit": credential.certificate_cuit,
-            "not_after": credential.certificate_not_after.isoformat(),
-        },
+        "credentials": credential_summary,
         "points_of_sale": [{
             "id": point.id,
             "number": point.pos_number,
