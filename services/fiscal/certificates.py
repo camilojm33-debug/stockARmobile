@@ -6,7 +6,7 @@ import hashlib
 import re
 
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes, serialization
 
 from .exceptions import FiscalCredentialError
 
@@ -81,7 +81,7 @@ def inspect_certificate(
     return {
         "certificate_pem": cert_bytes,
         "private_key_pem": key_bytes,
-        "fingerprint": cert.fingerprint(__import__("cryptography").hazmat.primitives.hashes.SHA256()).hex(),
+        "fingerprint": cert.fingerprint(hashes.SHA256()).hex(),
         "subject": cert.subject.rfc4514_string()[:500],
         "cuit": certificate_cuit,
         "serial": str(cert.serial_number),
