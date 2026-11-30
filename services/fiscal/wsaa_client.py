@@ -116,6 +116,6 @@ class WSAAClient:
                 expires = expires.astimezone(timezone.utc).replace(tzinfo=None)
         except ValueError as exc:
             raise FiscalTransportError("WSAA devolvió una fecha de expiración inválida.") from exc
-        if expires <= datetime.utcnow():
+        if expires <= datetime.now(timezone.utc).replace(tzinfo=None):
             raise FiscalTransportError("WSAA devolvió un ticket vencido.")
         return {"token": token, "sign": sign, "expires_at": expires}
