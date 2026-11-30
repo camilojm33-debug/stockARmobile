@@ -447,6 +447,7 @@
         ...options,
         headers: {
           "X-CSRFToken": csrf,
+          "X-CSRF-Token": csrf,
           ...(options.headers || {})
         }
       });
@@ -473,6 +474,8 @@
       }
       const connection = data.connection;
       const credential = data.credentials;
+      document.getElementById("arca-mode").value = connection.mode;
+      document.getElementById("arca-environment").value = connection.environment;
       const labels = {
         pending_credentials: "Pendiente de credenciales",
         pending_delegation: "Pendiente de confirmar delegación",
