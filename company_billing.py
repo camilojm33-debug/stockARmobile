@@ -6838,3 +6838,185 @@ def cancel_branch_vendor_checkout():
         current_app.logger.exception("No se pudo cancelar Vendedor IA branch_id=%s", branch.id)
         flash("No se pudo cancelar la licencia. Intentá nuevamente.", "danger")
     return redirect(url_for("ai_agents.agent", agent="vendedor", branch_id=branch.id, _anchor="branch-vendors"))
+
+
+# ---------------------------------------------------------------------------
+# ARCA fiscal gateway configuration. Credentials are accepted only over this
+# authenticated tenant-admin endpoint and encrypted before database storage.
+# ---------------------------------------------------------------------------
+@bp.get("/facturacion/arca/api/estado")
+@business_billing_admin_required
+def arca_fiscal_connection_status():
+    from app import FiscalConnection, FiscalCredential, FiscalPointOfSale
+
+    company_id = getattr(current_user, "company_id", None)
+    connection = FiscalConnection.query.filter_by(company_id=company_id).first()
+    if connection is None:
+        return jsonify({"configured": False, "status": "not_configured"})
+    credential = FiscalCredential.query.filter_by(company_id=company_id, connection_id=connection.id).first()
+    points = FiscalPointOfSale.query.filter_by(company_id=company_id, connection_id=connection.id).order_by(FiscalPointOfSale.pos_number.asc()).all()
+    return jsonify({
+        "configured": True,
+        "connection": {
+            "id": connection.id,
+            "mode": connection.mode,
+            "environment": connection.environment,
+            "issuer_cuit": connection.issuer_cuit,
+            "operator_cuit": connection.operator_cuit,
+            "status": connection.status,
+            "delegation_confirmed": bool(connection.delegation_confirmed_at),
+            "service_name": connection.service_name,
+        },
+        "credentials": None if credential is None else {
+            "fingerprint": credential.certificate_fingerprint,
+            "certificate_cuit": credential.certificate_cuit,
+            "not_after": credential.certificate_not_after.isoformat(),
+        },
+        "points_of_sale": [{
+            "id": point.id,
+            "number": point.pos_number,
+            "description": point.description,
+            "branch_id": point.branch_id,
+            "active": point.active,
+        } for point in points],
+    })
+
+
+@bp.post("/facturacion/arca/api/conexion")
+@business_billing_admin_required
+def arca_fiscal_configure_connection():
+    from app import Company, db
+    from services.fiscal.connection_service import configure_connection
+    from services.fiscal.exceptions import FiscalError
+
+    company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or request.form
+    company = Company.query.filter_by(id=company_id).first_or_404()
+    try:
+        connection = configure_connection(
+            db.session,
+            company=company,
+            user_id=current_user.id,
+            mode=payload.get("mode"),
+            environment=payload.get("environment", "homologacion"),
+        )
+        db.session.commit()
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    return jsonify({
+        "success": True,
+        "connection_id": connection.id,
+        "mode": connection.mode,
+        "environment": connection.environment,
+        "issuer_cuit": connection.issuer_cuit,
+        "operator_cuit": connection.operator_cuit,
+        "status": connection.status,
+    })
+
+
+@bp.post("/facturacion/arca/api/credenciales")
+@business_billing_admin_required
+def arca_fiscal_store_credentials():
+    from app import FiscalConnection, db
+    from services.fiscal.connection_service import store_credentials
+    from services.fiscal.exceptions import FiscalError
+
+    company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    certificate_pem = payload.get("certificate_pem")
+    private_key_pem = payload.get("private_key_pem")
+    connection = FiscalConnection.query.filter_by(company_id=company_id).first()
+    if connection is None:
+        return jsonify({"success": False, "error": "Configurá primero la conexión ARCA."}), 400
+    if not isinstance(certificate_pem, str) or not isinstance(private_key_pem, str):
+        return jsonify({"success": False, "error": "Se requieren certificate_pem y private_key_pem."}), 400
+    try:
+        credential = store_credentials(
+            db.session,
+            company_id=company_id,
+            connection_id=connection.id,
+            certificate_pem=certificate_pem,
+            private_key_pem=private_key_pem,
+        )
+        db.session.commit()
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        # Never log request bodies, certificate material, or private keys.
+        current_app.logger.exception("No se pudo guardar credencial ARCA para company_id=%s", company_id)
+        return jsonify({"success": False, "error": "No se pudieron guardar las credenciales fiscales."}), 500
+    return jsonify({
+        "success": True,
+        "status": connection.status,
+        "certificate_fingerprint": credential.certificate_fingerprint,
+        "certificate_cuit": credential.certificate_cuit,
+        "certificate_not_after": credential.certificate_not_after.isoformat(),
+    })
+
+
+@bp.post("/facturacion/arca/api/delegacion/confirmar")
+@business_billing_admin_required
+def arca_fiscal_confirm_delegation():
+    from app import FiscalConnection, db
+    from services.fiscal.connection_service import confirm_delegation
+    from services.fiscal.exceptions import FiscalError
+
+    company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    if payload.get("confirm") is not True:
+        return jsonify({"success": False, "error": "Se requiere confirm=true después de completar la delegación formal en ARCA."}), 400
+    connection = FiscalConnection.query.filter_by(company_id=company_id).first()
+    if connection is None:
+        return jsonify({"success": False, "error": "No existe una conexión ARCA configurada."}), 404
+    try:
+        result = confirm_delegation(db.session, company_id=company_id, connection_id=connection.id)
+        db.session.commit()
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    return jsonify({"success": True, "status": result.status, "issuer_cuit": result.issuer_cuit, "operator_cuit": result.operator_cuit})
+
+
+@bp.post("/facturacion/arca/api/probar")
+@business_billing_admin_required
+def arca_fiscal_test_connection():
+    from app import FiscalConnection, db
+    from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
+    from services.fiscal.exceptions import FiscalError
+
+    company_id = getattr(current_user, "company_id", None)
+    try:
+        company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        credentials = load_credentials(company_id=company_id, connection_id=connection.id)
+        ticket = get_or_refresh_ticket(
+            db.session,
+            company_id=company_id,
+            connection=connection,
+            credentials=credentials,
+            wsaa_client=__import__("services.fiscal.wsaa_client", fromlist=["WSAAClient"]).WSAAClient(),
+        )
+        auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
+        client = __import__("services.fiscal.wsfev1_client", fromlist=["WSFEv1Client"]).WSFEv1Client(environment=connection.environment)
+        response = client.available_points(auth=auth)
+        db.session.commit()
+        result = response.get("ResultGet") or {}
+        points = result.get("PtoVenta") or []
+        if isinstance(points, dict):
+            points = [points]
+        return jsonify({
+            "success": True,
+            "environment": connection.environment,
+            "issuer_cuit": connection.issuer_cuit,
+            "available_points_count": len(points),
+            "message": "WSAA autenticó y WSFEv1 respondió correctamente.",
+        })
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Falló prueba de conexión ARCA para company_id=%s", company_id)
+        return jsonify({"success": False, "error": "No se pudo completar la prueba de conexión ARCA."}), 502
