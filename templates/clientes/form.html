@@ -34,6 +34,40 @@
           <div class="col-md-4"><label class="form-label" for="whatsappNumber">WhatsApp para campañas</label><input id="whatsappNumber" class="form-control" name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" value="{{ (client.whatsapp or '') if client else '' }}"><div class="form-text">Es un campo distinto de Teléfono. Marketing IA utiliza este número para enviar por WhatsApp.</div></div>
           <div class="col-md-4"><label class="form-label">Cumpleanos</label><input class="form-control" name="birthday" type="date" value="{{ client.birthday.isoformat() if client and client.birthday else '' }}"></div>
           <div class="col-md-4"><label class="form-label">Ciudad</label><input class="form-control" name="city" value="{{ (client.city or '') if client else '' }}"></div>
+
+          <div class="col-md-4"><label class="form-label">Provincia</label><input class="form-control" name="province" value="{{ (client.province or '') if client else '' }}"></div>
+          <div class="col-md-4"><label class="form-label">Código postal</label><input class="form-control" name="postal_code" value="{{ (client.postal_code or '') if client else '' }}"></div>
+          <div class="col-12 mt-3"><hr><h6 class="fw-semibold mb-1">Datos fiscales del cliente</h6><p class="small text-muted mb-0">Completalos según la constancia fiscal. La condición frente al IVA determina qué comprobantes puede recibir.</p></div>
+          <div class="col-md-6"><label class="form-label">Razón social / nombre fiscal</label><input class="form-control" name="fiscal_legal_name" maxlength="200" value="{{ (client.fiscal_legal_name or '') if client else '' }}"></div>
+          <div class="col-md-3">
+            <label class="form-label">Tipo de documento fiscal</label>
+            <select class="form-select" name="fiscal_doc_type">
+              <option value="" {% if not client or not client.fiscal_doc_type %}selected{% endif %}>Sin definir</option>
+              <option value="80" {% if client and client.fiscal_doc_type == 80 %}selected{% endif %}>CUIT</option>
+              <option value="86" {% if client and client.fiscal_doc_type == 86 %}selected{% endif %}>CUIL</option>
+              <option value="87" {% if client and client.fiscal_doc_type == 87 %}selected{% endif %}>CDI</option>
+              <option value="96" {% if client and client.fiscal_doc_type == 96 %}selected{% endif %}>DNI</option>
+              <option value="99" {% if client and client.fiscal_doc_type == 99 %}selected{% endif %}>Consumidor final</option>
+            </select>
+          </div>
+          <div class="col-md-3"><label class="form-label">Número de documento</label><input class="form-control" name="fiscal_doc_number" inputmode="numeric" maxlength="20" value="{{ (client.fiscal_doc_number or '') if client else '' }}"></div>
+          <div class="col-md-6">
+            <label class="form-label">Condición frente al IVA (ARCA)</label>
+            <select class="form-select" name="fiscal_iva_condition_id">
+              <option value="" {% if not client or not client.fiscal_iva_condition_id %}selected{% endif %}>Sin definir</option>
+              <option value="1" {% if client and client.fiscal_iva_condition_id == 1 %}selected{% endif %}>1 · IVA Responsable Inscripto</option>
+              <option value="4" {% if client and client.fiscal_iva_condition_id == 4 %}selected{% endif %}>4 · IVA Sujeto Exento</option>
+              <option value="5" {% if client and client.fiscal_iva_condition_id == 5 %}selected{% endif %}>5 · Consumidor Final</option>
+              <option value="6" {% if client and client.fiscal_iva_condition_id == 6 %}selected{% endif %}>6 · Responsable Monotributo</option>
+              <option value="7" {% if client and client.fiscal_iva_condition_id == 7 %}selected{% endif %}>7 · Sujeto No Categorizado</option>
+              <option value="8" {% if client and client.fiscal_iva_condition_id == 8 %}selected{% endif %}>8 · Proveedor del Exterior</option>
+              <option value="9" {% if client and client.fiscal_iva_condition_id == 9 %}selected{% endif %}>9 · Cliente del Exterior</option>
+              <option value="10" {% if client and client.fiscal_iva_condition_id == 10 %}selected{% endif %}>10 · IVA Liberado (Ley 19.640)</option>
+              <option value="13" {% if client and client.fiscal_iva_condition_id == 13 %}selected{% endif %}>13 · Monotributista Social</option>
+              <option value="15" {% if client and client.fiscal_iva_condition_id == 15 %}selected{% endif %}>15 · IVA No Alcanzado</option>
+              <option value="16" {% if client and client.fiscal_iva_condition_id == 16 %}selected{% endif %}>16 · Monotributo Trabajador Independiente Promovido</option>
+            </select>
+          </div>
           <div class="col-md-4"><label class="form-label">Saldo</label><input class="form-control" name="balance" type="number" step="0.01" value="{{ (client.balance or 0) if client else 0 }}"></div>
           <div class="col-md-4"><label class="form-label">Limite credito</label><input class="form-control" name="credit_limit" type="number" step="0.01" value="{{ (client.credit_limit or 0) if client else 0 }}"></div>
           <div class="col-md-4"><label class="form-label">Direccion</label><input class="form-control" name="address" value="{{ (client.address or '') if client else '' }}"></div>
