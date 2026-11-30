@@ -87,7 +87,7 @@ def _receiver_condition_ids(response: dict, document_class: str) -> set[int]:
             continue
         classes = {
             part.strip().upper()
-            for part in __import__("re").split(r"[/|,\\s]+", str(raw_class))
+            for part in __import__("re").split(r"[/|,\s]+", str(raw_class))
             if part.strip()
         }
         try:
