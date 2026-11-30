@@ -151,7 +151,7 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
                 {% if row.can_emit_fiscal and is_admin %}
                 <form class="d-inline" data-fiscal-issue-form data-sale-id="{{ row.id }}" data-fiscal-csrf="{{ csrf_token() }}">
                   <button class="btn btn-sm btn-outline-primary" type="submit">
-                    {% if row.fiscal_status_key in ['pending', 'unknown'] %}Consultar ARCA{% else %}Emitir CAE{% endif %}
+                    {% if row.fiscal_status_key in ['pending', 'unknown'] %}Consultar ARCA{% elif row.fiscal_status_key == 'rejected' %}Reintentar CAE{% else %}Emitir CAE{% endif %}
                   </button>
                 </form>
                 {% endif %}
