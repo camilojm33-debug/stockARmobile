@@ -100,7 +100,7 @@ def store_credentials(db_session, *, company_id: int, connection_id: int, certif
         "certificate_serial": inspected["serial"],
         "certificate_not_before": inspected["not_before"],
         "certificate_not_after": inspected["not_after"],
-        "updated_at": datetime.utcnow(),
+        "updated_at": _utcnow_naive(),
     }
     if row is None:
         row = FiscalCredential(company_id=company_id, connection_id=connection.id, **values)
