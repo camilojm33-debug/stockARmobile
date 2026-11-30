@@ -145,6 +145,9 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
                 {% if row.fiscal_status %}
                 <span class="badge text-bg-info">{{ row.fiscal_status }}</span>
                 {% endif %}
+                {% if row.fiscal_status_key == 'authorized' and row.fiscal_document_id %}
+                <a class="btn btn-sm btn-outline-success" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=row.fiscal_document_id) }}">PDF ARCA</a>
+                {% endif %}
                 {% if row.can_emit_fiscal and is_admin %}
                 <form class="d-inline" data-fiscal-issue-form data-sale-id="{{ row.id }}" data-fiscal-csrf="{{ csrf_token() }}">
                   <button class="btn btn-sm btn-outline-primary" type="submit">
