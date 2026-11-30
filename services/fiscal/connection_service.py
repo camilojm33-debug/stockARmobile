@@ -159,7 +159,7 @@ def load_credentials(*, company_id: int, connection_id: int):
     private_key = decrypt_secret(row.encrypted_private_key, row.key_version)
     # Revalidate on every load so a corrupt or mismatched stored pair fails closed.
     inspect_certificate(certificate, private_key, expected_cuit=expected_certificate_cuit(connection))
-    return {"certificate_pem": certificate, "private_key_pem": private_key, "fingerprint": row.certificate_fingerprint}
+    return {"certificate_pem": certificate, "private_key_pem": private_key, "fingerprint": row.certificate_fingerprint, "key_version": row.key_version}
 
 
 def get_or_refresh_ticket(db_session, *, company_id: int, connection, credentials: dict, wsaa_client):
