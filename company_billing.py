@@ -4823,6 +4823,12 @@ def company_settings_billing_save():
     fiscal["tax_id"] = (request.form.get("tax_id") or "").strip()[:50]
     fiscal["legal_name"] = (request.form.get("legal_name") or "").strip()[:160]
     fiscal["iva_condition"] = (request.form.get("iva_condition") or "Consumidor Final").strip()[:80]
+    issuer_iva_condition = str(request.form.get("iva_condition_id") or "").strip()
+    allowed_issuer_iva_conditions = {"1", "4", "5", "6", "7", "10", "13", "15", "16"}
+    if issuer_iva_condition and issuer_iva_condition not in allowed_issuer_iva_conditions:
+        flash("La condición fiscal del emisor no es válida.", "danger")
+        return redirect(url_for("company_billing.company_settings", panel="billing"))
+    fiscal["iva_condition_id"] = int(issuer_iva_condition) if issuer_iva_condition else None
     fiscal["activity_start"] = (request.form.get("activity_start") or "").strip()[:20]
     fiscal["tax_profile"] = (request.form.get("tax_profile") or "Monotributo").strip()[:60]
     fiscal["gross_income"] = (request.form.get("gross_income") or "").strip()[:80]
