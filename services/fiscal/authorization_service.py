@@ -256,6 +256,7 @@ class FiscalAuthorizationService:
                 existing.result_code = "R"
                 existing.response_summary_json = json.dumps({"result": "R", "observations": _extract_observations(result)}, ensure_ascii=False)
                 _record_event(db_session, document=existing, event_type="reconciled_rejected", summary="ARCA informó rechazo al consultar el comprobante.")
+                FiscalAuthorizationService._release_issuance_lock(db_session, document=existing)
                 db_session.commit()
                 return existing
             raise FiscalAuthorizationUnknown(
@@ -452,6 +453,7 @@ class FiscalAuthorizationService:
                     document.result_code = "R"
                     document.response_summary_json = json.dumps({"result": "R", "observations": _extract_observations(result)}, ensure_ascii=False)
                     _record_event(db_session, document=document, event_type="reconciled_rejected", summary="ARCA confirmó el rechazo al consultar el comprobante.")
+                    FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
                     db_session.commit()
                     return document
             except Exception:
@@ -481,6 +483,7 @@ class FiscalAuthorizationService:
                 "errors": response_errors,
             }, ensure_ascii=False, default=_json_default)
             _record_event(db_session, document=document, event_type="authorization_rejected", summary="ARCA rechazó el comprobante.", details={"result": "R"})
+            FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
             db_session.commit()
             return document
 
