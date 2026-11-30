@@ -46,7 +46,7 @@ def test_fiscal_pdf_uses_persisted_invoice_snapshot_not_mutated_sale(monkeypatch
     monkeypatch.setattr("services.fiscal.pdf_service.SimpleDocTemplate", CaptureDoc)
     snapshot = {
         "issuer": {
-            "cuit": "30123456789",
+            "cuit": "30123456781",
             "legal_name": "Razón social al autorizar",
             "address": "Domicilio fiscal original 123",
             "city": "Resistencia",
@@ -56,7 +56,7 @@ def test_fiscal_pdf_uses_persisted_invoice_snapshot_not_mutated_sale(monkeypatch
         "receiver": {
             "legal_name": "Cliente original",
             "doc_type": 80,
-            "doc_number": "20123456789",
+            "doc_number": "20123456786",
             "iva_condition_id": 1,
             "address": "Domicilio receptor 456",
         },
@@ -90,12 +90,12 @@ def test_fiscal_pdf_uses_persisted_invoice_snapshot_not_mutated_sale(monkeypatch
         cae="70417054367476",
         cae_due_date=date(2026, 12, 15),
         request_payload_json=json.dumps(snapshot),
-        issuer_cuit="30123456789",
+        issuer_cuit="30123456781",
         pos_number=3,
         cbte_tipo=1,
         cbte_number=51,
         receiver_doc_type=80,
-        receiver_doc_number="20123456789",
+        receiver_doc_number="20123456786",
         currency_code="PES",
         exchange_rate=Decimal("1"),
         total_amount=Decimal("229.90"),
