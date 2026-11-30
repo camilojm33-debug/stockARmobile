@@ -9,6 +9,10 @@ from .credential_vault import decrypt_secret, encrypt_secret
 from .exceptions import FiscalConfigurationError, FiscalCredentialError, FiscalTenantError
 
 
+def _utcnow_naive():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 def configure_connection(db_session, *, company, user_id: int | None, mode: str, environment: str):
     from app import FiscalAuthTicket, FiscalConnection, FiscalCredential
 
@@ -54,7 +58,7 @@ def configure_connection(db_session, *, company, user_id: int | None, mode: str,
     if configuration_changed:
         connection.status = "pending_credentials"
     connection.created_by_user_id = user_id
-    connection.updated_at = datetime.utcnow()
+    connection.updated_at = _utcnow_naive()
     db_session.flush()
     return connection
 
