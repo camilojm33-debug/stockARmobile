@@ -553,7 +553,7 @@ class BusinessBillingService:
 
     @staticmethod
     def list_documents(company_id, config, filters):
-        from app import BusinessDocument, Quote, Sale
+        from app import BusinessDocument, FiscalDocument, Quote, Sale
 
         date_from = filters.get("date_from")
         date_to = filters.get("date_to")
@@ -573,6 +573,16 @@ class BusinessBillingService:
         method = (filters.get("payment_method") or "").strip().lower()
 
         rows = []
+        fiscal_docs = (
+            FiscalDocument.query.filter_by(company_id=company_id, source_type="sale")
+            .order_by(FiscalDocument.issued_at.desc(), FiscalDocument.id.desc())
+            .all()
+        )
+        persisted_fiscal_sale = {}
+        for fiscal_doc in fiscal_docs:
+            if fiscal_doc.source_id not in persisted_fiscal_sale:
+                persisted_fiscal_sale[int(fiscal_doc.source_id)] = fiscal_doc
+
         persisted_docs = (
             BusinessDocument.query.filter_by(company_id=company_id)
             .order_by(BusinessDocument.issued_at.desc(), BusinessDocument.id.desc())
@@ -610,6 +620,14 @@ class BusinessBillingService:
             client_text = ((persisted.client_name if persisted is not None else sale.customer) or "Consumidor final").strip()
             payment_method = (sale.payment_method or "").strip().lower()
             amount = BusinessBillingService._safe_float(persisted.total_amount if persisted is not None else sale.total_amount)
+            fiscal_doc = persisted_fiscal_sale.get(int(sale.id))
+            fiscal_status = (fiscal_doc.status or "").lower() if fiscal_doc is not None else ""
+            fiscal_status_labels = {
+                "authorized": "CAE autorizado",
+                "pending": "Pendiente de respuesta",
+                "unknown": "Resultado indeterminado",
+                "rejected": "Rechazado por ARCA",
+            }
 
             if search_number and search_number not in number.lower() and search_number not in str(sale.id):
                 continue
@@ -649,6 +667,15 @@ class BusinessBillingService:
                     "user_name": user_name,
                     "payment_method": sale.payment_method or "-",
                     "can_emit": bool(getattr(sale, "requiere_comprobante", False) and not bool(getattr(sale, "comprobante_emitido", False))),
+                    "fiscal_status": fiscal_status_labels.get(fiscal_status, ""),
+                    "fiscal_status_key": fiscal_status,
+                    "fiscal_document_id": getattr(fiscal_doc, "id", None),
+                    "fiscal_cae": getattr(fiscal_doc, "cae", None),
+                    "can_emit_fiscal": bool(
+                        getattr(sale, "requiere_comprobante", False)
+                        and fiscal_status not in {"authorized", "rejected"}
+                        and (getattr(sale, "status", "") or "").strip().lower() not in {"anulada", "cancelada", "rechazada"}
+                    ),
                     "can_annul": status_key != "anulado",
                     "can_duplicate": False,
                     "can_convert": False,
