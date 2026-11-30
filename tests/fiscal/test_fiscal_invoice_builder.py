@@ -13,7 +13,7 @@ def _sale(*, doc_type="factura_a", receiver=None, items=None, tax="21.00", total
     receiver = receiver or {
         "legal_name": "Cliente Responsable Inscripto",
         "doc_type": 80,
-        "doc_number": "20123456789",
+        "doc_number": "20123456786",
         "iva_condition_id": 1,
         "address": "Calle 123",
     }
@@ -46,7 +46,7 @@ def _sale(*, doc_type="factura_a", receiver=None, items=None, tax="21.00", total
 
 
 def _company(condition=1):
-    return SimpleNamespace(id=4, tax_id="30-12345678-9")
+    return SimpleNamespace(id=4, tax_id="30-12345678-1")
 
 
 def _config(condition=1):
@@ -60,7 +60,7 @@ def test_build_factura_a_uses_recipient_and_issuer_cuits_and_discriminates_iva()
     row = payload["FeDetReq"]["FECAEDetRequest"][0]
     assert payload["FeCabReq"] == {"CantReg": 1, "PtoVta": 7, "CbteTipo": 1}
     assert row["DocTipo"] == 80
-    assert row["DocNro"] == 20123456789
+    assert row["DocNro"] == 20123456786
     assert row["CondicionIVAReceptorId"] == 1
     assert row["ImpNeto"] == Decimal("100.00")
     assert row["ImpIVA"] == Decimal("21.00")
