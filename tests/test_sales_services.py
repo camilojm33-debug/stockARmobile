@@ -431,6 +431,38 @@ def test_arca_authorized_pending_and_unknown_documents_block_sale_mutations(app)
         db.session.rollback()
 
 
+def test_active_arca_preflight_lock_blocks_sale_mutations_before_document_persistence(app):
+    import pytest
+    from datetime import datetime, timedelta
+    from app import Company, FiscalConnection, Sale, db
+
+    with app.app_context():
+        company = Company(name="Fiscal preflight lock", active=True)
+        db.session.add(company)
+        db.session.flush()
+        sale = Sale(
+            customer="Venta mientras prepara ARCA",
+            company_id=company.id,
+            status="confirmada",
+            total_amount=80,
+        )
+        connection = FiscalConnection(
+            company_id=company.id,
+            mode="own",
+            environment="homologacion",
+            issuer_cuit="20123456786",
+            status="ready",
+            issuance_lock_key="sale:other:in-preflight",
+            issuance_lock_acquired_at=datetime.utcnow() - timedelta(seconds=30),
+        )
+        db.session.add_all([sale, connection])
+        db.session.flush()
+
+        with pytest.raises(ValueError, match="preparando una emisión fiscal ARCA"):
+            SaleService._ensure_fiscal_sale_mutable(sale, operation="edit")
+        db.session.rollback()
+
+
 def test_rejected_arca_document_allows_sale_correction_but_preserves_audit_link(app):
     import pytest
     from app import Company, FiscalConnection, FiscalDocument, Sale, db
