@@ -255,11 +255,35 @@ class FiscalInvoiceBuilder:
                 ]
             }
 
+        presentation_lines = []
+        for item in items:
+            product = getattr(item, "product", None)
+            presentation_lines.append({
+                "description": (getattr(product, "name", None) or "Producto")[:200],
+                "quantity": Decimal(str(getattr(item, "quantity", 0) or 0)),
+                "unit_price": _money(getattr(item, "price", 0), "precio unitario"),
+                "discount": _money(getattr(item, "discount", 0), "descuento del renglón"),
+                "line_total": _money(getattr(item, "total_amount", 0), "total del renglón"),
+                "iva_treatment": getattr(item, "fiscal_iva_treatment_snapshot", None),
+                "iva_rate_id": getattr(item, "fiscal_iva_rate_id_snapshot", None),
+                "price_includes_iva": getattr(item, "fiscal_price_includes_iva_snapshot", None),
+            })
+
         return {
             "FeCabReq": {"CantReg": 1, "PtoVta": int(pos_number), "CbteTipo": cbte_tipo},
             "FeDetReq": {"FECAEDetRequest": [detail]},
             "receiver": receiver,
-            "issuer": {"cuit": issuer_cuit, "iva_condition_id": issuer_condition, "document_class": document_class},
+            "issuer": {
+                "cuit": issuer_cuit,
+                "iva_condition_id": issuer_condition,
+                "document_class": document_class,
+                "legal_name": (fiscal.get("legal_name") or getattr(company, "legal_name", None) or getattr(company, "name", None) or "").strip(),
+                "address": (fiscal.get("fiscal_address") or getattr(company, "address", None) or "").strip(),
+                "city": getattr(company, "city", None),
+                "province": getattr(company, "province", None),
+                "postal_code": getattr(company, "postal_code", None),
+            },
+            "presentation": {"lines": presentation_lines},
             "totals": {
                 "ImpTotal": total,
                 "ImpTotConc": non_taxed,
