@@ -7141,7 +7141,7 @@ def arca_fiscal_connection_status():
     credential_summary = None
     if connection.mode == "delegated":
         from services.fiscal.connection_service import operator_credential_summary
-        credential_summary = operator_credential_summary(connection.operator_cuit)
+        credential_summary = operator_credential_summary(connection.operator_cuit, connection.environment)
     elif credential is not None:
         credential_summary = {
             "fingerprint": credential.certificate_fingerprint,
