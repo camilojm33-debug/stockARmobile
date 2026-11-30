@@ -227,6 +227,7 @@ def _default_billing_config(company):
             "tax_id": (getattr(company, "tax_id", None) or "").strip(),
             "legal_name": (getattr(company, "legal_name", None) or getattr(company, "name", None) or "").strip(),
             "iva_condition": "Consumidor Final",
+            "iva_condition_id": None,
             "activity_start": "",
             "tax_profile": "Monotributo",
             "gross_income": "",
@@ -323,8 +324,12 @@ def _load_company_billing_config(company, company_preferences):
 
     electronic = defaults["electronic"].copy()
     electronic.update(stored.get("electronic") or {})
-    electronic["connected"] = bool(electronic.get("connected"))
-    electronic["status"] = str(electronic.get("status") or "coming_soon")
+    # Old free-text certificate/CAE fields are deliberately hidden. All ARCA
+    # secrets now live in the encrypted fiscal credential vault only.
+    for legacy_field in ("certificate", "certificate_pem", "private_key", "private_key_pem", "cae", "caea"):
+        electronic.pop(legacy_field, None)
+    electronic["connected"] = False
+    electronic["status"] = "managed_by_fiscal_gateway"
     electronic["environment"] = str(electronic.get("environment") or "homologacion")
 
     return {
