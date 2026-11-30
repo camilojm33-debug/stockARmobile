@@ -82,14 +82,61 @@ def validate_invoice_request(payload: dict) -> dict:
     if missing:
         raise FiscalAuthorizationError("Faltan campos obligatorios del comprobante: " + ", ".join(missing))
     try:
-        total = Decimal(str(row["ImpTotal"]))
-        components = sum(Decimal(str(row[key])) for key in ("ImpTotConc", "ImpNeto", "ImpOpEx", "ImpIVA", "ImpTrib"))
-    except (InvalidOperation, ValueError, TypeError) as exc:
-        raise FiscalAuthorizationError("Los importes del comprobante no son números decimales válidos.") from exc
-    if total < 0 or any(Decimal(str(row[k])) < 0 for k in ("ImpTotConc", "ImpNeto", "ImpOpEx", "ImpIVA", "ImpTrib")):
-        raise FiscalAuthorizationError("Los importes del comprobante no pueden ser negativos.")
-    if abs(total - components) > Decimal("0.02"):
+        amount_fields = ("ImpTotal", "ImpTotConc", "ImpNeto", "ImpOpEx", "ImpIVA", "ImpTrib", "MonCotiz")
+        amounts = {key: Decimal(str(row[key])) for key in amount_fields}
+        components = sum(amounts[key] for key in ("ImpTotConc", "ImpNeto", "ImpOpEx", "ImpIVA", "ImpTrib"))
+        cbte_from = int(row["CbteDesde"])
+        cbte_to = int(row["CbteHasta"])
+        iva_condition = int(row["CondicionIVAReceptorId"])
+    except (InvalidOperation, ValueError, TypeError, KeyError) as exc:
+        raise FiscalAuthorizationError("Los importes, numeración o condición IVA del comprobante no son válidos.") from exc
+    if any(value < 0 for value in amounts.values()) or amounts["MonCotiz"] <= 0:
+        raise FiscalAuthorizationError("Los importes no pueden ser negativos y la cotización debe ser positiva.")
+    if cbte_from < 1 or cbte_to != cbte_from:
+        raise FiscalAuthorizationError("Una solicitud debe identificar un único número de comprobante positivo.")
+    if iva_condition <= 0:
+        raise FiscalAuthorizationError("CondicionIVAReceptorId debe ser un código positivo.")
+    if abs(amounts["ImpTotal"] - components) > Decimal("0.02"):
         raise FiscalAuthorizationError("El total no coincide con la suma de conceptos, neto, exento, IVA y tributos.")
+
+    def rows_from(container, collection_name):
+        if not isinstance(container, dict):
+            return []
+        value = container.get(collection_name)
+        if isinstance(value, dict):
+            return [value]
+        return value if isinstance(value, list) else []
+
+    iva_rows = rows_from(row.get("Iva"), "AlicIva")
+    if amounts["ImpIVA"] > 0 and not iva_rows:
+        raise FiscalAuthorizationError("ImpIVA es mayor que cero y falta el detalle Iva.AlicIva.")
+    try:
+        iva_total = Decimal("0")
+        for item in iva_rows:
+            base = Decimal(str(item["BaseImp"]))
+            tax = Decimal(str(item["Importe"]))
+            if base < 0 or tax < 0 or item.get("Id") in (None, ""):
+                raise FiscalAuthorizationError("Cada alícuota IVA requiere Id, BaseImp e Importe no negativos.")
+            iva_total += tax
+    except (InvalidOperation, ValueError, TypeError, KeyError) as exc:
+        raise FiscalAuthorizationError("El detalle de alícuotas IVA contiene importes inválidos.") from exc
+    if abs(iva_total - amounts["ImpIVA"]) > Decimal("0.02"):
+        raise FiscalAuthorizationError("La suma de las alícuotas IVA no coincide con ImpIVA.")
+
+    tribute_rows = rows_from(row.get("Tributos"), "Tributo")
+    if amounts["ImpTrib"] > 0 and not tribute_rows:
+        raise FiscalAuthorizationError("ImpTrib es mayor que cero y falta el detalle Tributos.Tributo.")
+    try:
+        tribute_total = Decimal("0")
+        for item in tribute_rows:
+            tax = Decimal(str(item["Importe"]))
+            if tax < 0 or item.get("Id") in (None, ""):
+                raise FiscalAuthorizationError("Cada tributo requiere Id e Importe no negativo.")
+            tribute_total += tax
+    except (InvalidOperation, ValueError, TypeError, KeyError) as exc:
+        raise FiscalAuthorizationError("El detalle de tributos contiene importes inválidos.") from exc
+    if abs(tribute_total - amounts["ImpTrib"]) > Decimal("0.02"):
+        raise FiscalAuthorizationError("La suma de los tributos no coincide con ImpTrib.")
     return {"FeCabReq": dict(header), "FeDetReq": {"FECAEDetRequest": [dict(row)]}}
 
 
