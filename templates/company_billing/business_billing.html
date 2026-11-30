@@ -448,12 +448,11 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
         </div>
       </div>
 
-      <div class="border rounded p-3 mb-4">
-        <h6>Cargar certificado y clave privada</h6>
+      <div id="arca-own-credential-panel" class="border rounded p-3 mb-4">
+        <h6>Cargar certificado y clave privada del comercio</h6>
         <p class="small text-muted mb-3">
-          Los archivos se leen en el navegador y se envían por HTTPS al servidor, que los cifra antes de guardarlos.
-          No se guardan en la configuración del comercio ni se vuelven a mostrar.
-          Usá certificados PEM X.509 y una clave privada PEM sin contraseña.
+          Esta carga corresponde exclusivamente al modo de certificado propio. Los archivos se envían por HTTPS,
+          se validan y se cifran antes de guardarse. Nunca se vuelven a mostrar.
         </p>
         <div class="row g-3">
           <div class="col-md-6">
@@ -468,6 +467,12 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
             <button class="btn btn-primary" id="arca-upload-credentials" type="button">Validar y guardar credenciales cifradas</button>
           </div>
         </div>
+      </div>
+      <div id="arca-delegated-credential-notice" class="alert alert-info d-none mb-4">
+        <strong>Certificado de operador central.</strong>
+        En modalidad delegada, StockArMobile administra el certificado y la clave privada del CUIT operador
+        como secretos internos del servidor. El comercio no debe cargar, copiar ni compartir esas credenciales.
+        El CUIT emisor de la factura sigue siendo el CUIT fiscal del comercio.
       </div>
 
       <div class="border rounded p-3">
@@ -487,6 +492,9 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
     const statusNode = document.getElementById("arca-status");
     const pointsNode = document.getElementById("arca-points-list");
     const confirmButton = document.getElementById("arca-confirm-delegation");
+    const credentialPanel = document.getElementById("arca-own-credential-panel");
+    const delegatedCredentialNotice = document.getElementById("arca-delegated-credential-notice");
+    const modeSelect = document.getElementById("arca-mode");
     const branches = [
       {% for branch in company.branches %}
       {id: {{ branch.id }}, name: {{ branch.name|tojson }}},
@@ -517,6 +525,12 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
       statusNode.textContent = message;
     }
 
+    function updateCredentialModeView() {
+      const delegated = modeSelect.value === "delegated";
+      credentialPanel.classList.toggle("d-none", delegated);
+      delegatedCredentialNotice.classList.toggle("d-none", !delegated);
+    }
+
     function renderStatus(data) {
       currentState = data;
       if (!data.configured) {
@@ -529,6 +543,7 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
       const credential = data.credentials;
       document.getElementById("arca-mode").value = connection.mode;
       document.getElementById("arca-environment").value = connection.environment;
+      updateCredentialModeView();
       const labels = {
         pending_credentials: "Pendiente de credenciales",
         pending_delegation: "Pendiente de confirmar delegación",
@@ -624,6 +639,9 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
         setStatus(error.message, "error");
       }
     }
+
+    modeSelect.addEventListener("change", updateCredentialModeView);
+    updateCredentialModeView();
 
     document.getElementById("arca-save-connection").addEventListener("click", async event => {
       const button = event.currentTarget;
