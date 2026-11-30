@@ -6918,6 +6918,114 @@ def arca_fiscal_map_point_of_sale(point_id):
         "branch_name": branch.name if branch else None,
     })
 
+
+@bp.post("/facturacion/arca/api/ventas/<int:sale_id>/emitir")
+@business_billing_admin_required
+def arca_fiscal_issue_sale(sale_id):
+    import hashlib
+    from decimal import Decimal
+    from app import Company, FiscalDocument, FiscalPointOfSale, Sale, db
+    from services.fiscal.authorization_service import FiscalAuthorizationService
+    from services.fiscal.connection_service import resolve_connection
+    from services.fiscal.exceptions import FiscalAuthorizationUnknown, FiscalError
+    from services.fiscal.invoice_builder import FiscalInvoiceBuilder
+
+    company_id = getattr(current_user, "company_id", None)
+    company = Company.query.filter_by(id=company_id).first_or_404()
+    sale = Sale.query.filter_by(id=sale_id, company_id=company.id).first_or_404()
+
+    previous_authorized = FiscalDocument.query.filter_by(
+        company_id=company.id, source_type="sale", source_id=sale.id, status="authorized"
+    ).first()
+    if previous_authorized is not None:
+        return jsonify({
+            "success": True,
+            "already_authorized": True,
+            "fiscal_document_id": previous_authorized.id,
+            "cbte_tipo": previous_authorized.cbte_tipo,
+            "pos_number": previous_authorized.pos_number,
+            "cbte_number": previous_authorized.cbte_number,
+            "cae": previous_authorized.cae,
+            "cae_due_date": previous_authorized.cae_due_date.isoformat() if previous_authorized.cae_due_date else None,
+        })
+
+    try:
+        _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
+        point = FiscalPointOfSale.query.filter_by(
+            company_id=company.id,
+            connection_id=connection.id,
+            branch_id=sale.branch_id,
+            active=True,
+        ).first()
+        if point is None:
+            raise FiscalError(
+                "No existe un punto de venta ARCA activo asignado a la sucursal de esta venta. Sincronizá los puntos y vinculá la sucursal antes de emitir."
+            )
+
+        config = _billing_business_config(company)
+        fiscal_payload = FiscalInvoiceBuilder.build(
+            company=company,
+            sale=sale,
+            config=config,
+            pos_number=point.pos_number,
+        )
+        canonical = json.dumps(
+            fiscal_payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=lambda value: format(value, "f") if isinstance(value, Decimal) else str(value),
+        ).encode("utf-8")
+        fingerprint = hashlib.sha256(canonical).hexdigest()
+        idempotency_key = f"sale:{sale.id}:{fingerprint[:64]}"
+        document = FiscalAuthorizationService.authorize(
+            db.session,
+            company_id=company.id,
+            pos_number=point.pos_number,
+            cbte_tipo=int(fiscal_payload["FeCabReq"]["CbteTipo"]),
+            payload=fiscal_payload,
+            idempotency_key=idempotency_key,
+            source_type="sale",
+            source_id=sale.id,
+            branch_id=sale.branch_id,
+            total_amount=Decimal(str(sale.total_amount or 0)),
+        )
+        return jsonify({
+            "success": document.status == "authorized",
+            "fiscal_document_id": document.id,
+            "status": document.status,
+            "issuer_cuit": document.issuer_cuit,
+            "environment": document.environment,
+            "cbte_tipo": document.cbte_tipo,
+            "pos_number": document.pos_number,
+            "cbte_number": document.cbte_number,
+            "cae": document.cae,
+            "cae_due_date": document.cae_due_date.isoformat() if document.cae_due_date else None,
+            "message": (
+                "Comprobante autorizado por ARCA."
+                if document.status == "authorized"
+                else "ARCA rechazó el comprobante. Revisá las observaciones antes de corregir y volver a intentar."
+            ),
+        }), (200 if document.status == "authorized" else 422)
+    except FiscalAuthorizationUnknown as exc:
+        # This service commits the pending/unknown state before raising. Do not
+        # roll back that durable record: it is required to reconcile with ARCA.
+        current_app.logger.warning(
+            "Estado de autorización ARCA indeterminado; company_id=%s sale_id=%s",
+            company.id, sale.id,
+        )
+        return jsonify({"success": False, "status": "unknown", "error": str(exc)}), 202
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "No se pudo emitir comprobante fiscal; company_id=%s sale_id=%s",
+            company.id, sale.id,
+        )
+        return jsonify({"success": False, "error": "No se pudo completar la emisión fiscal. Verificá el estado antes de reintentar."}), 500
+
+
 # ---------------------------------------------------------------------------
 # ARCA fiscal gateway configuration. Credentials are accepted only over this
 # authenticated tenant-admin endpoint and encrypted before database storage.
