@@ -118,7 +118,7 @@
                 {% if row.can_emit and is_admin %}
                 <form method="post" action="{{ url_for('company_billing.business_billing_issue_sale_document', sale_id=row.id) }}" class="d-inline">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button class="btn btn-sm btn-outline-success" type="submit">Emitir</button>
+                  <button class="btn btn-sm btn-outline-success" type="submit" title="Crea un documento comercial interno; no solicita un CAE a ARCA.">Comprobante interno</button>
                 </form>
                 {% endif %}
                 {% if row.can_email %}
