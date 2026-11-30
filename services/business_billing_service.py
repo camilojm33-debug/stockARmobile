@@ -673,7 +673,7 @@ class BusinessBillingService:
                     "fiscal_cae": getattr(fiscal_doc, "cae", None),
                     "can_emit_fiscal": bool(
                         getattr(sale, "requiere_comprobante", False)
-                        and fiscal_status not in {"authorized", "rejected"}
+                        and fiscal_status != "authorized"
                         and (getattr(sale, "status", "") or "").strip().lower() not in {"anulada", "cancelada", "rechazada"}
                     ),
                     "can_annul": status_key != "anulado",
