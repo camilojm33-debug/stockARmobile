@@ -6135,36 +6135,14 @@ def business_billing_save_emission():
 @bp.route("/facturacion/electronica", methods=["POST"])
 @business_billing_admin_required
 def business_billing_save_electronic():
-    from app import Company, db, record_audit
-
-    company_id = getattr(current_user, "company_id", None)
-    company = Company.query.filter_by(id=company_id).first_or_404()
-    config = _billing_business_config(company)
-
-    electronic = config.get("electronic") or {}
-    electronic["environment"] = (request.form.get("environment") or "homologacion").strip().lower()[:20]
-    electronic["certificate"] = (request.form.get("certificate") or "").strip()[:160]
-    electronic["certificate_expires_at"] = (request.form.get("certificate_expires_at") or "").strip()[:20]
-    electronic["cae"] = (request.form.get("cae") or "").strip()[:60]
-    electronic["caea"] = (request.form.get("caea") or "").strip()[:60]
-    raw_enabled_points = (request.form.get("enabled_points") or "").strip()
-    electronic["enabled_points"] = [
-        point.strip() for point in raw_enabled_points.split(",") if point.strip()
-    ]
-    electronic["status"] = "coming_soon"
-    electronic["connected"] = False
-    config["electronic"] = electronic
-
-    BusinessBillingService.save_config(company, config)
-    record_audit(
-        action="business_billing_electronic_update",
-        entity="company",
-        entity_id=company.id,
-        detail="Configuracion de facturacion electronica actualizada (modo preparado).",
-        ip_address=request.remote_addr,
+    # The former form stored free-text certificate/CAE placeholders in
+    # Company.preferences_json. Keep the URL for old bookmarked forms, but
+    # refuse writes; the new fiscal gateway uses encrypted, validated storage.
+    flash(
+        "La configuración anterior fue reemplazada. Usá la sección de Integración fiscal ARCA; "
+        "las credenciales se validan y cifran antes de guardarse.",
+        "info",
     )
-    db.session.commit()
-    flash("Configuración electrónica guardada. Integración ARCA próximamente disponible.", "info")
     return redirect(url_for("company_billing.business_billing_hub", tab="electronica"))
 
 
