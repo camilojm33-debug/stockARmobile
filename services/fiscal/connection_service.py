@@ -14,7 +14,7 @@ def _utcnow_naive():
 
 
 def configure_connection(db_session, *, company, user_id: int | None, mode: str, environment: str):
-    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential
+    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential, FiscalDocument, FiscalPointOfSale
 
     normalized_mode = (mode or "").strip().lower()
     normalized_environment = (environment or "").strip().lower()
@@ -45,10 +45,24 @@ def configure_connection(db_session, *, company, user_id: int | None, mode: str,
             connection.operator_cuit != operator_cuit,
         ))
         if configuration_changed:
+            pending_document = FiscalDocument.query.filter(
+                FiscalDocument.company_id == company.id,
+                FiscalDocument.connection_id == connection.id,
+                FiscalDocument.status.in_({"pending", "unknown"}),
+            ).first()
+            if pending_document is not None:
+                raise FiscalConfigurationError(
+                    "No se puede cambiar CUIT, modalidad o ambiente mientras haya un comprobante pendiente/indeterminado. Primero conciliá el resultado con ARCA."
+                )
             # Credentials and WSAA tickets are bound to the prior issuer/operator/environment.
             db_session.query(FiscalAuthTicket).filter_by(company_id=company.id, connection_id=connection.id).delete(synchronize_session=False)
             db_session.query(FiscalCredential).filter_by(company_id=company.id, connection_id=connection.id).delete(synchronize_session=False)
+            db_session.query(FiscalPointOfSale).filter_by(company_id=company.id, connection_id=connection.id).update(
+                {"active": False, "branch_id": None}, synchronize_session=False
+            )
             connection.delegation_confirmed_at = None
+            connection.issuance_lock_key = None
+            connection.issuance_lock_acquired_at = None
 
     connection.mode = normalized_mode
     connection.environment = normalized_environment
