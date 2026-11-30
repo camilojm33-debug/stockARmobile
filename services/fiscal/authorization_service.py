@@ -150,7 +150,7 @@ class FiscalAuthorizationService:
         issuer_cuit = connection.issuer_cuit
         if branch_id is not None:
             from app import Branch
-            if Branch.query.filter_by(id=branch_id, company_id=company_id).first() is None:
+            if Branch.query.filter_by(id=branch_id, company_id=company_id, active=True).first() is None:
                 raise FiscalTenantError("La sucursal indicada no pertenece a esta empresa.")
         pos = FiscalPointOfSale.query.filter_by(
             company_id=company_id, connection_id=connection.id, pos_number=int(pos_number), active=True
@@ -305,7 +305,7 @@ class FiscalAuthorizationService:
             document.result_code = None
             document.observations_json = None
             document.response_summary_json = None
-            document.issued_at = datetime.utcnow()
+            document.issued_at = _utcnow_naive()
             document.authorized_at = None
             _record_event(db_session, document=document, event_type="retry_after_rejection", summary="Se corrigió el comprobante rechazado y se reintentará con el mismo número ARCA.")
         else:
@@ -382,11 +382,27 @@ class FiscalAuthorizationService:
 
     @staticmethod
     def _mark_authorized(db_session, document, result: dict):
+        cae = str(result.get("CAE") or result.get("CodAutorizacion") or "").strip()
+        if len(cae) != 14 or not cae.isdigit():
+            document.status = "unknown"
+            document.result_code = str(result.get("Resultado") or "A")[:8]
+            document.response_summary_json = json.dumps(
+                {"result": document.result_code, "error": "ARCA respondió sin un CAE numérico de 14 dígitos."},
+                ensure_ascii=False,
+            )
+            _record_event(
+                db_session, document=document, event_type="authorization_response_invalid",
+                summary="La respuesta indicó autorización pero no incluyó un CAE válido; requiere revisión.",
+            )
+            db_session.commit()
+            raise FiscalAuthorizationUnknown(
+                "ARCA devolvió una respuesta sin un CAE válido. Se conservó el intento para conciliación; no se generará un comprobante nuevo."
+            )
         document.status = "authorized"
         document.result_code = str(result.get("Resultado") or "A")[:8]
-        document.cae = str(result.get("CAE") or result.get("CodAutorizacion") or "")[:20] or None
+        document.cae = cae
         document.cae_due_date = _parse_date(result.get("CAEFchVto") or result.get("FchVto"))
-        document.authorized_at = datetime.utcnow()
+        document.authorized_at = _utcnow_naive()
         document.response_summary_json = json.dumps({
             "result": document.result_code,
             "cae_due_date": result.get("CAEFchVto") or result.get("FchVto"),
