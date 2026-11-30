@@ -108,8 +108,16 @@ def validate_invoice_request(payload: dict) -> dict:
         raise FiscalAuthorizationError("Concepto, documento del receptor o fecha del comprobante no tienen un formato válido.") from exc
     if concept not in {1, 2, 3}:
         raise FiscalAuthorizationError("Concepto debe ser 1 (productos), 2 (servicios) o 3 (productos y servicios).")
-    if document_type <= 0 or document_number < 0:
+    if document_type not in {80, 86, 87, 96, 99} or document_number < 0:
         raise FiscalAuthorizationError("El tipo y número de documento del receptor no son válidos.")
+    if document_type == 99 and document_number != 0:
+        raise FiscalAuthorizationError("Para Consumidor Final sin identificación, DocNro debe ser 0.")
+    if document_type in {80, 86, 87} and len(str(document_number)) != 11:
+        raise FiscalAuthorizationError("CUIT, CUIL y CDI deben tener 11 dígitos.")
+    if document_type == 96 and not 7 <= len(str(document_number)) <= 8:
+        raise FiscalAuthorizationError("El DNI debe tener 7 u 8 dígitos.")
+    if int(header.get("CbteTipo") or 0) not in {1, 6, 11}:
+        raise FiscalAuthorizationError("Esta integración solo admite Factura A, B o C.")
     if concept in {2, 3}:
         for field in ("FchServDesde", "FchServHasta", "FchVtoPago"):
             try:
