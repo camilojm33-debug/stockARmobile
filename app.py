@@ -1477,6 +1477,7 @@ class FiscalPointOfSale(db.Model):
     __tablename__ = "fiscal_points_of_sale"
     __table_args__ = (
         UniqueConstraint("connection_id", "pos_number", name="uq_fiscal_pos_connection_number"),
+        UniqueConstraint("connection_id", "branch_id", name="uq_fiscal_pos_connection_branch"),
         Index("ix_fiscal_pos_company_active", "company_id", "active"),
     )
 
