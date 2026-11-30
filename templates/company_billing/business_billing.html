@@ -109,7 +109,7 @@
                 <a class="btn btn-sm btn-outline-success" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=row.fiscal_document_id) }}">PDF ARCA</a>
                 {% endif %}
                 {% if row.can_emit_fiscal and is_admin %}
-                <form class="d-inline" data-fiscal-issue-form data-sale-id="{{ row.id }}" data-fiscal-csrf="{{ csrf_token() }}">
+                <form class="d-inline" data-fiscal-issue-form data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_sale', sale_id=row.id) }}" data-fiscal-csrf="{{ csrf_token() }}">
                   <button class="btn btn-sm btn-outline-primary" type="submit">
                     {% if row.fiscal_status_key in ['pending', 'unknown'] %}Consultar ARCA{% elif row.fiscal_status_key == 'rejected' %}Reintentar CAE{% else %}Emitir CAE{% endif %}
                   </button>
@@ -733,13 +733,14 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const button = form.querySelector("button");
-    const saleId = form.dataset.saleId;
+    const fiscalUrl = form.dataset.fiscalUrl;
+    if (!fiscalUrl) return;
     if (!window.confirm("Se enviará o consultará el comprobante fiscal de esta venta en ARCA. ¿Continuar?")) return;
     button.disabled = true;
     const original = button.textContent;
     button.textContent = "Procesando…";
     try {
-      const response = await fetch("/admin/facturacion/arca/api/ventas/" + encodeURIComponent(saleId) + "/emitir", {
+      const response = await fetch(fiscalUrl, {
         method: "POST",
         credentials: "same-origin",
         headers: {
