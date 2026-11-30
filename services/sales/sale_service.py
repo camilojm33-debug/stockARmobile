@@ -78,7 +78,7 @@ class SaleService:
         be reconciled with ARCA. Even rejected documents keep their source
         link for audit and therefore prevent physical deletion.
         """
-        from datetime import datetime, timedelta
+        from datetime import datetime, timedelta, timezone
         from app import FiscalConnection, FiscalDocument
 
         connection = FiscalConnection.query.filter_by(
@@ -86,7 +86,7 @@ class SaleService:
         ).first()
         if connection is not None and connection.issuance_lock_key:
             acquired_at = connection.issuance_lock_acquired_at
-            lock_age = datetime.utcnow() - acquired_at if acquired_at else timedelta.max
+            lock_age = datetime.now(timezone.utc).replace(tzinfo=None) - acquired_at if acquired_at else timedelta.max
             if lock_age < timedelta(minutes=10):
                 raise ValueError(
                     "La empresa está preparando una emisión fiscal ARCA. "
