@@ -1424,6 +1424,8 @@ class FiscalConnection(db.Model):
     service_name = db.Column(db.String(40), nullable=False, default="wsfe")
     status = db.Column(db.String(24), nullable=False, default="pending_credentials")
     delegation_confirmed_at = db.Column(db.DateTime)
+    issuance_lock_key = db.Column(db.String(128))
+    issuance_lock_acquired_at = db.Column(db.DateTime)
     created_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
