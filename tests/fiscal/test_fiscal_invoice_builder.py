@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -38,7 +38,7 @@ def _sale(*, doc_type="factura_a", receiver=None, items=None, tax="21.00", total
         tipo_comprobante=doc_type,
         fiscal_snapshot_captured_at=datetime(2026, 11, 30, 12, 0),
         fiscal_receiver_snapshot_json=json.dumps(receiver),
-        date=datetime(2026, 11, 30, 12, 0),
+        date=datetime.now(timezone.utc),
         tax=Decimal(tax),
         total_amount=Decimal(total),
         items=items,
