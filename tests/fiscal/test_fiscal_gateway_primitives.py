@@ -23,7 +23,7 @@ from services.fiscal.wsfev1_client import WSFEv1Client, validate_invoice_request
 from services.fiscal.qr_service import build_qr_data, build_qr_url, create_qr_png
 
 
-def _certificate_pair(cuit="20-12345678-9", *, valid_days=30):
+def _certificate_pair(cuit="20-12345678-6", *, valid_days=30):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.now(timezone.utc)
     subject = x509.Name([
@@ -76,8 +76,8 @@ def test_credential_vault_rejects_wrong_key(monkeypatch):
 
 def test_certificate_inspection_checks_pair_and_tenant_cuit():
     cert_pem, key_pem = _certificate_pair()
-    result = inspect_certificate(cert_pem, key_pem, expected_cuit="20123456789")
-    assert result["cuit"] == "20123456789"
+    result = inspect_certificate(cert_pem, key_pem, expected_cuit="20123456786")
+    assert result["cuit"] == "20123456786"
     assert len(result["fingerprint"]) == 64
     assert result["not_after"] > result["not_before"]
 
@@ -92,7 +92,7 @@ def test_certificate_inspection_rejects_mismatched_private_key():
     cert_pem, _key_pem = _certificate_pair()
     _other_cert, other_key = _certificate_pair()
     with pytest.raises(FiscalCredentialError, match="no corresponden"):
-        inspect_certificate(cert_pem, other_key, expected_cuit="20123456789")
+        inspect_certificate(cert_pem, other_key, expected_cuit="20123456786")
 
 
 def test_wsaa_tra_has_expected_service_and_validity_window():
@@ -276,7 +276,7 @@ def test_wsfe_last_authorized_builds_auth_with_issuer_cuit_and_parses_response()
     session = _FakeSession(_FakeResponse(xml))
     client = WSFEv1Client(environment="homologacion", session=session)
     result = client.last_authorized(
-        auth={"Token": "token-value", "Sign": "sign-value", "Cuit": "20123456789"},
+        auth={"Token": "token-value", "Sign": "sign-value", "Cuit": "20123456786"},
         pos_number=3,
         cbte_tipo=6,
     )
@@ -286,7 +286,7 @@ def test_wsfe_last_authorized_builds_auth_with_issuer_cuit_and_parses_response()
     operation = soap_root.find(f".//{{http://ar.gov.afip.dif.FEV1/}}FECompUltimoAutorizado")
     assert operation is not None
     auth = operation.find("{http://ar.gov.afip.dif.FEV1/}Auth")
-    assert auth.findtext("{http://ar.gov.afip.dif.FEV1/}Cuit") == "20123456789"
+    assert auth.findtext("{http://ar.gov.afip.dif.FEV1/}Cuit") == "20123456786"
     assert operation.findtext("{http://ar.gov.afip.dif.FEV1/}PtoVta") == "3"
     assert "https://wswhomo.afip.gov.ar/wsfev1/service.asmx" in session.calls[0][0]
 
@@ -299,7 +299,7 @@ def test_wsfe_consulta_uses_correct_request_element():
     session = _FakeSession(_FakeResponse(xml))
     client = WSFEv1Client(environment="homologacion", session=session)
     result = client.consult_document(
-        auth={"Token": "t", "Sign": "s", "Cuit": "20123456789"},
+        auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
         pos_number=3,
         cbte_tipo=6,
         cbte_number=42,
