@@ -4,8 +4,6 @@ from __future__ import annotations
 import os
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy.exc import IntegrityError
-
 from .certificates import inspect_certificate, normalize_cuit
 from .credential_vault import decrypt_secret, encrypt_secret
 from .exceptions import FiscalConfigurationError, FiscalCredentialError, FiscalTenantError
@@ -34,18 +32,27 @@ def configure_connection(db_session, *, company, user_id: int | None, mode: str,
     if connection is None:
         connection = FiscalConnection(company_id=company.id)
         db_session.add(connection)
+        configuration_changed = True
     else:
-        # Changing issuer mode or environment invalidates tickets and credentials.
-        db_session.query(FiscalAuthTicket).filter_by(company_id=company.id, connection_id=connection.id).delete(synchronize_session=False)
-        db_session.query(FiscalCredential).filter_by(company_id=company.id, connection_id=connection.id).delete(synchronize_session=False)
+        configuration_changed = any((
+            connection.mode != normalized_mode,
+            connection.environment != normalized_environment,
+            connection.issuer_cuit != issuer_cuit,
+            connection.operator_cuit != operator_cuit,
+        ))
+        if configuration_changed:
+            # Credentials and WSAA tickets are bound to the prior issuer/operator/environment.
+            db_session.query(FiscalAuthTicket).filter_by(company_id=company.id, connection_id=connection.id).delete(synchronize_session=False)
+            db_session.query(FiscalCredential).filter_by(company_id=company.id, connection_id=connection.id).delete(synchronize_session=False)
+            connection.delegation_confirmed_at = None
 
     connection.mode = normalized_mode
     connection.environment = normalized_environment
     connection.issuer_cuit = issuer_cuit
     connection.operator_cuit = operator_cuit
     connection.service_name = "wsfe"
-    connection.status = "pending_credentials"
-    connection.delegation_confirmed_at = None
+    if configuration_changed:
+        connection.status = "pending_credentials"
     connection.created_by_user_id = user_id
     connection.updated_at = datetime.utcnow()
     db_session.flush()
@@ -71,6 +78,7 @@ def store_credentials(db_session, *, company_id: int, connection_id: int, certif
     expected_cuit = expected_certificate_cuit(connection)
     inspected = inspect_certificate(certificate_pem, private_key_pem, expected_cuit=expected_cuit)
     # A changed certificate invalidates the previous WSAA ticket cache.
+    from app import FiscalAuthTicket
     db_session.query(FiscalAuthTicket).filter_by(company_id=company_id, connection_id=connection.id).delete(synchronize_session=False)
     encrypted_certificate, key_version = encrypt_secret(inspected["certificate_pem"])
     encrypted_private_key, private_key_version = encrypt_secret(inspected["private_key_pem"])
