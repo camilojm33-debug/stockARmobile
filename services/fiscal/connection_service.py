@@ -22,6 +22,8 @@ def configure_connection(db_session, *, company, user_id: int | None, mode: str,
         raise FiscalConfigurationError("El modo fiscal debe ser own o delegated.")
     if normalized_environment not in {"homologacion", "produccion"}:
         raise FiscalConfigurationError("El ambiente debe ser homologacion o produccion.")
+    if normalized_environment == "produccion" and (os.environ.get("ARCA_PRODUCTION_ENABLED") or "").strip().lower() not in {"1", "true", "yes"}:
+        raise FiscalConfigurationError("La emisión fiscal en producción está bloqueada hasta completar y aprobar la homologación.")
     issuer_cuit = normalize_cuit(getattr(company, "tax_id", None))
     operator_cuit = None
     if normalized_mode == "delegated":
@@ -87,6 +89,60 @@ def expected_certificate_cuit(connection) -> str:
     raise FiscalConfigurationError("Modo fiscal desconocido.")
 
 
+def _operator_credentials_from_environment(operator_cuit: str) -> dict:
+    """Load the platform operator pair from Render secret environment variables.
+
+    The central private key is never copied into tenant tables or exposed through
+    tenant APIs. Store the PEM files as base64-encoded Render secret env vars.
+    """
+    import base64
+    import binascii
+
+    configured_cuit = normalize_cuit(os.environ.get("ARCA_OPERATOR_CUIT"))
+    if configured_cuit != normalize_cuit(operator_cuit):
+        raise FiscalCredentialError("La CUIT operadora central no coincide con la configurada para esta conexión.")
+
+    certificate_b64 = (os.environ.get("ARCA_OPERATOR_CERTIFICATE_B64") or "").strip()
+    private_key_b64 = (os.environ.get("ARCA_OPERATOR_PRIVATE_KEY_B64") or "").strip()
+    if not certificate_b64 or not private_key_b64:
+        raise FiscalCredentialError(
+            "La plataforma todavía no configuró ARCA_OPERATOR_CERTIFICATE_B64 y ARCA_OPERATOR_PRIVATE_KEY_B64 como secretos del servidor."
+        )
+    try:
+        certificate_pem = base64.b64decode(certificate_b64, validate=True)
+        private_key_pem = base64.b64decode(private_key_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise FiscalCredentialError("Las credenciales centrales del operador no están codificadas en base64 válido.") from exc
+
+    inspected = inspect_certificate(
+        certificate_pem,
+        private_key_pem,
+        expected_cuit=configured_cuit,
+    )
+    return {
+        "certificate_pem": inspected["certificate_pem"],
+        "private_key_pem": inspected["private_key_pem"],
+        "fingerprint": inspected["fingerprint"],
+        "certificate_cuit": inspected["cuit"],
+        "certificate_not_after": inspected["not_after"],
+        "key_version": "render-secret",
+    }
+
+
+def operator_credential_summary(operator_cuit: str) -> dict | None:
+    """Return non-secret certificate metadata for the tenant status screen."""
+    try:
+        loaded = _operator_credentials_from_environment(operator_cuit)
+    except FiscalCredentialError:
+        return None
+    return {
+        "fingerprint": loaded["fingerprint"],
+        "certificate_cuit": loaded["certificate_cuit"],
+        "not_after": loaded["certificate_not_after"].isoformat(),
+        "source": "platform",
+    }
+
+
 def store_credentials(db_session, *, company_id: int, connection_id: int, certificate_pem: str, private_key_pem: str):
     from app import FiscalConnection, FiscalCredential
 
@@ -102,6 +158,10 @@ def store_credentials(db_session, *, company_id: int, connection_id: int, certif
     if pending_document is not None:
         raise FiscalConfigurationError(
             "No se puede reemplazar el certificado mientras haya un comprobante pendiente/indeterminado. Primero conciliá el CAE con ARCA."
+        )
+    if connection.mode != "own":
+        raise FiscalConfigurationError(
+            "Las credenciales del operador delegado se administran centralmente por StockArMobile; no se cargan desde la cuenta del comercio."
         )
     expected_cuit = expected_certificate_cuit(connection)
     inspected = inspect_certificate(certificate_pem, private_key_pem, expected_cuit=expected_cuit)
@@ -151,9 +211,9 @@ def confirm_delegation(db_session, *, company_id: int, connection_id: int):
         raise FiscalConfigurationError("La confirmación de delegación solo aplica al modo delegado.")
     if not connection.operator_cuit:
         raise FiscalConfigurationError("No se configuró la CUIT operadora.")
-    credentials = FiscalCredential.query.filter_by(company_id=company_id, connection_id=connection.id).first()
-    if credentials is None:
-        raise FiscalConfigurationError("Primero cargá y validá el certificado de la CUIT operadora.")
+    # The operator certificate and private key are platform-owned Render
+    # secrets. A tenant administrator must never upload or receive them.
+    _operator_credentials_from_environment(connection.operator_cuit)
     connection.delegation_confirmed_at = datetime.utcnow()
     connection.status = "ready"
     db_session.flush()
@@ -176,8 +236,11 @@ def resolve_connection(*, company_id: int, require_ready: bool = True):
         raise FiscalConfigurationError("La delegación formal todavía no fue confirmada.")
     if require_ready and connection.status != "ready":
         raise FiscalConfigurationError("La conexión ARCA todavía no está lista.")
-    if require_ready and not FiscalCredential.query.filter_by(company_id=company.id, connection_id=connection.id).first():
-        raise FiscalConfigurationError("La conexión ARCA no tiene credenciales cargadas.")
+    if require_ready:
+        if connection.mode == "delegated":
+            _operator_credentials_from_environment(connection.operator_cuit)
+        elif not FiscalCredential.query.filter_by(company_id=company.id, connection_id=connection.id).first():
+            raise FiscalConfigurationError("La conexión ARCA no tiene credenciales cargadas.")
     return company, connection
 
 
@@ -187,6 +250,11 @@ def load_credentials(*, company_id: int, connection_id: int):
     connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company_id).first()
     if connection is None:
         raise FiscalTenantError("La conexión fiscal no pertenece a esta empresa.")
+    if connection.mode == "delegated":
+        # Central operator material is fetched only into process memory from
+        # Render secrets. No per-company duplicate of the operator private key.
+        return _operator_credentials_from_environment(connection.operator_cuit)
+
     row = FiscalCredential.query.filter_by(connection_id=connection.id, company_id=company_id).first()
     if row is None:
         raise FiscalCredentialError("La conexión no tiene credenciales fiscales cargadas.")
