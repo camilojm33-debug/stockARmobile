@@ -1,9 +1,10 @@
 """Build legally explicit WSFEv1 requests from immutable POS sale snapshots."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .certificates import normalize_cuit
 from .exceptions import FiscalAuthorizationError, FiscalConfigurationError
@@ -204,7 +205,14 @@ class FiscalInvoiceBuilder:
         sale_date = getattr(sale, "date", None)
         if not isinstance(sale_date, datetime):
             raise FiscalAuthorizationError("La venta no tiene fecha válida para emitir el comprobante.")
-        cbte_date = sale_date.strftime("%Y%m%d")
+        timezone_name = str(getattr(company, "timezone", None) or "America/Argentina/Buenos_Aires")
+        try:
+            local_timezone = ZoneInfo(timezone_name)
+        except ZoneInfoNotFoundError as exc:
+            raise FiscalConfigurationError("La zona horaria de la empresa no es válida para emitir comprobantes.") from exc
+        if sale_date.tzinfo is None:
+            sale_date = sale_date.replace(tzinfo=timezone.utc)
+        cbte_date = sale_date.astimezone(local_timezone).strftime("%Y%m%d")
 
         detail = {
             "Concepto": 1,
