@@ -554,6 +554,8 @@ def post():
         credit_limit=_float_form("credit_limit"),
         address=request.form.get("address") or None,
         city=request.form.get("city") or None,
+        province=request.form.get("province") or None,
+        postal_code=request.form.get("postal_code") or None,
         notes=request.form.get("notes") or None,
         observations=request.form.get("observations") or None,
         account_current_enabled=bool(request.form.get("account_current_enabled")),
@@ -622,6 +624,8 @@ def edit(client_id=None, id=None):
         client.credit_limit = _float_form("credit_limit")
         client.address = request.form.get("address") or None
         client.city = request.form.get("city") or None
+        client.province = request.form.get("province") or None
+        client.postal_code = request.form.get("postal_code") or None
         client.notes = request.form.get("notes") or None
         client.observations = request.form.get("observations") or None
         try:
