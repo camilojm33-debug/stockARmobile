@@ -98,6 +98,23 @@ def validate_invoice_request(payload: dict) -> dict:
         raise FiscalAuthorizationError("Una solicitud debe identificar un único número de comprobante positivo.")
     if iva_condition <= 0:
         raise FiscalAuthorizationError("CondicionIVAReceptorId debe ser un código positivo.")
+    try:
+        concept = int(row["Concepto"])
+        document_type = int(row["DocTipo"])
+        document_number = int(row["DocNro"])
+        datetime.strptime(str(row["CbteFch"]), "%Y%m%d")
+    except (TypeError, ValueError) as exc:
+        raise FiscalAuthorizationError("Concepto, documento del receptor o fecha del comprobante no tienen un formato válido.") from exc
+    if concept not in {1, 2, 3}:
+        raise FiscalAuthorizationError("Concepto debe ser 1 (productos), 2 (servicios) o 3 (productos y servicios).")
+    if document_type <= 0 or document_number < 0:
+        raise FiscalAuthorizationError("El tipo y número de documento del receptor no son válidos.")
+    if concept in {2, 3}:
+        for field in ("FchServDesde", "FchServHasta", "FchVtoPago"):
+            try:
+                datetime.strptime(str(row.get(field) or ""), "%Y%m%d")
+            except ValueError as exc:
+                raise FiscalAuthorizationError(f"{field} es obligatorio y debe tener formato YYYYMMDD para conceptos de servicios.") from exc
     if abs(amounts["ImpTotal"] - components) > Decimal("0.02"):
         raise FiscalAuthorizationError("El total no coincide con la suma de conceptos, neto, exento, IVA y tributos.")
 
@@ -132,8 +149,14 @@ def validate_invoice_request(payload: dict) -> dict:
         tribute_total = Decimal("0")
         for item in tribute_rows:
             tax = Decimal(str(item["Importe"]))
-            if not tax.is_finite() or tax < 0 or item.get("Id") in (None, "") or item.get("Desc") in (None, "") or "BaseImp" not in item or "Alic" not in item:
-                raise FiscalAuthorizationError("Cada tributo requiere Id e Importe no negativo.")
+            base = Decimal(str(item["BaseImp"]))
+            rate = Decimal(str(item["Alic"]))
+            if (
+                not tax.is_finite() or not base.is_finite() or not rate.is_finite()
+                or tax < 0 or base < 0 or rate < 0
+                or item.get("Id") in (None, "") or item.get("Desc") in (None, "")
+            ):
+                raise FiscalAuthorizationError("Cada tributo requiere Id, Desc, BaseImp, Alic e Importe válidos.")
             tribute_total += tax
     except (InvalidOperation, ValueError, TypeError, KeyError) as exc:
         raise FiscalAuthorizationError("El detalle de tributos contiene importes inválidos.") from exc
