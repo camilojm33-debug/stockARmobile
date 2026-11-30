@@ -127,21 +127,40 @@ def validate_invoice_request(payload: dict) -> dict:
             return [value]
         return value if isinstance(value, list) else []
 
+    document_type = int(header.get("CbteTipo"))
     iva_rows = rows_from(row.get("Iva"), "AlicIva")
-    if amounts["ImpIVA"] > 0 and not iva_rows:
-        raise FiscalAuthorizationError("ImpIVA es mayor que cero y falta el detalle Iva.AlicIva.")
-    try:
-        iva_total = Decimal("0")
-        for item in iva_rows:
-            base = Decimal(str(item["BaseImp"]))
-            tax = Decimal(str(item["Importe"]))
-            if not base.is_finite() or not tax.is_finite() or base < 0 or tax < 0 or item.get("Id") in (None, ""):
-                raise FiscalAuthorizationError("Cada alícuota IVA requiere Id, BaseImp e Importe no negativos.")
-            iva_total += tax
-    except (InvalidOperation, ValueError, TypeError, KeyError) as exc:
-        raise FiscalAuthorizationError("El detalle de alícuotas IVA contiene importes inválidos.") from exc
-    if abs(iva_total - amounts["ImpIVA"]) > Decimal("0.02"):
-        raise FiscalAuthorizationError("La suma de las alícuotas IVA no coincide con ImpIVA.")
+    if document_type == 11:
+        if iva_rows or amounts["ImpIVA"] != 0 or amounts["ImpOpEx"] != 0 or amounts["ImpTotConc"] != 0:
+            raise FiscalAuthorizationError("Factura C exige ImpIVA, ImpOpEx e ImpTotConc en cero y no admite detalle Iva.")
+        if abs(amounts["ImpTotal"] - (amounts["ImpNeto"] + amounts["ImpTrib"])) > Decimal("0.02"):
+            raise FiscalAuthorizationError("Para Factura C, ImpTotal debe coincidir con ImpNeto más tributos.")
+    else:
+        if amounts["ImpIVA"] > 0 and not iva_rows:
+            raise FiscalAuthorizationError("ImpIVA es mayor que cero y falta el detalle Iva.AlicIva.")
+        seen_rate_ids = set()
+        try:
+            iva_total = Decimal("0")
+            for item in iva_rows:
+                base = Decimal(str(item["BaseImp"]))
+                tax = Decimal(str(item["Importe"]))
+                rate_id = int(item["Id"])
+                if (
+                    not base.is_finite() or not tax.is_finite() or base <= 0 or tax < 0
+                    or rate_id in seen_rate_ids
+                ):
+                    raise FiscalAuthorizationError("Cada alícuota IVA requiere Id único, BaseImp mayor a cero e Importe no negativo.")
+                seen_rate_ids.add(rate_id)
+                iva_total += tax
+            if amounts["ImpIVA"] == 0 and iva_rows and seen_rate_ids != {3}:
+                raise FiscalAuthorizationError("Cuando ImpIVA es cero, solo se admite el código ARCA de IVA 0% (Id 3).")
+            if amounts["ImpIVA"] > 0 and 3 in seen_rate_ids:
+                raise FiscalAuthorizationError("No mezcles la alícuota de IVA 0% con alícuotas positivas en el mismo desglose.")
+        except (InvalidOperation, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, FiscalAuthorizationError):
+                raise
+            raise FiscalAuthorizationError("El detalle de alícuotas IVA contiene importes inválidos.") from exc
+        if abs(iva_total - amounts["ImpIVA"]) > Decimal("0.02"):
+            raise FiscalAuthorizationError("La suma de las alícuotas IVA no coincide con ImpIVA.")
 
     tribute_rows = rows_from(row.get("Tributos"), "Tributo")
     if amounts["ImpTrib"] > 0 and not tribute_rows:
