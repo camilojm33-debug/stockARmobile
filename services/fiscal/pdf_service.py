@@ -49,7 +49,14 @@ def build_fiscal_pdf(*, company, document, sale, billing_config: dict) -> BytesI
     if not details:
         raise FiscalAuthorizationError("El comprobante no tiene el detalle de importes original para generar el PDF.")
     detail = details[0]
-    receiver = _parse_json(getattr(sale, "fiscal_receiver_snapshot_json", None))
+    receiver = payload.get("receiver") if isinstance(payload.get("receiver"), dict) else {}
+    issuer = payload.get("issuer") if isinstance(payload.get("issuer"), dict) else {}
+    presentation = payload.get("presentation") if isinstance(payload.get("presentation"), dict) else {}
+    presentation_lines = presentation.get("lines")
+    if not isinstance(presentation_lines, list) or not presentation_lines:
+        raise FiscalAuthorizationError(
+            "El comprobante no conserva la fotografía inmutable de sus renglones y datos fiscales. No se generará un PDF potencialmente distinto de lo autorizado."
+        )
     fiscal = (billing_config or {}).get("fiscal") or {}
     output = BytesIO()
 
@@ -71,13 +78,15 @@ def build_fiscal_pdf(*, company, document, sale, billing_config: dict) -> BytesI
     styles.add(ParagraphStyle(name="FiscalTitle", parent=styles["Heading1"], alignment=TA_CENTER, fontSize=17, leading=20))
 
     story = []
-    issuer_name = escape((fiscal.get("legal_name") or getattr(company, "legal_name", None) or company.name or "").strip())
-    issuer_address = escape((fiscal.get("fiscal_address") or getattr(company, "address", None) or "").strip())
-    issuer_city = escape(" · ".join(item for item in (
-        getattr(company, "city", None),
-        getattr(company, "province", None),
-        getattr(company, "postal_code", None),
-    ) if item))
+    issuer_name = escape((issuer.get("legal_name") or fiscal.get("legal_name") or getattr(company, "legal_name", None) or company.name or "").strip())
+    issuer_address = escape((issuer.get("address") or fiscal.get("fiscal_address") or getattr(company, "address", None) or "").strip())
+    issuer_city = escape(" · ".join(
+        str(item) for item in (
+            issuer.get("city") or getattr(company, "city", None),
+            issuer.get("province") or getattr(company, "province", None),
+            issuer.get("postal_code") or getattr(company, "postal_code", None),
+        ) if item
+    ))
     doc_type = DOC_LABELS.get(document.cbte_tipo, f"COMPROBANTE {document.cbte_tipo}")
     number = f"{int(document.pos_number):05d}-{int(document.cbte_number):08d}"
     cbte_date = str(detail.get("CbteFch") or "")
@@ -98,7 +107,7 @@ def build_fiscal_pdf(*, company, document, sale, billing_config: dict) -> BytesI
     ]))
     story.extend([top_table, Spacer(1, 5 * mm)])
 
-    receiver_name = escape((receiver.get("legal_name") or sale.customer or "Consumidor final").strip())
+    receiver_name = escape((receiver.get("legal_name") or "Consumidor final").strip())
     receiver_doc = f"{receiver.get('doc_type') or document.receiver_doc_type or ''} · {receiver.get('doc_number') or document.receiver_doc_number or ''}"
     receiver_condition = receiver.get("iva_condition_id") or detail.get("CondicionIVAReceptorId") or ""
     receiver_address = escape((receiver.get("address") or "").strip())
@@ -125,12 +134,19 @@ def build_fiscal_pdf(*, company, document, sale, billing_config: dict) -> BytesI
         Paragraph("<b>Descuento</b>", styles["FiscalSmall"]),
         Paragraph("<b>Total</b>", styles["FiscalSmall"]),
     ]]
-    for item in list(getattr(sale, "items", None) or []):
-        product_name = escape(getattr(getattr(item, "product", None), "name", None) or "Producto")
-        quantity = Decimal(str(getattr(item, "quantity", 0) or 0))
-        unit_price = _money(getattr(item, "price", 0))
-        discount = _money(getattr(item, "discount", 0))
-        total = _money(getattr(item, "total_amount", 0))
+    for item in presentation_lines:
+        if not isinstance(item, dict):
+            raise FiscalAuthorizationError("La fotografía de un renglón del comprobante está dañada.")
+        product_name = escape(str(item.get("description") or "Producto"))
+        try:
+            quantity = Decimal(str(item.get("quantity", 0)))
+            unit_price = _money(item.get("unit_price", 0))
+            discount = _money(item.get("discount", 0))
+            total = _money(item.get("line_total", 0))
+            if not quantity.is_finite() or quantity < 0:
+                raise ValueError("quantity")
+        except (ArithmeticError, TypeError, ValueError) as exc:
+            raise FiscalAuthorizationError("La fotografía de importes de un renglón no es válida.") from exc
         data.append([
             Paragraph(product_name, styles["FiscalSmall"]),
             f"{quantity.normalize():f}",
