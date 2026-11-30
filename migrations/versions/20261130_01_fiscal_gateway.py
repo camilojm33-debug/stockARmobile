@@ -82,6 +82,7 @@ def upgrade():
             sa.Column("service_name", sa.String(40), nullable=False),
             sa.Column("encrypted_token", sa.LargeBinary(), nullable=False),
             sa.Column("encrypted_sign", sa.LargeBinary(), nullable=False),
+            sa.Column("key_version", sa.String(40), nullable=False),
             sa.Column("expires_at", sa.DateTime(), nullable=False),
             sa.Column("created_at", sa.DateTime(), nullable=False, server_default=sa.func.now()),
             sa.UniqueConstraint("connection_id", "environment", "service_name", name="uq_fiscal_ticket_scope"),
