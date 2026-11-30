@@ -80,11 +80,15 @@ class SaleService:
         """
         from app import FiscalDocument
 
-        documents = FiscalDocument.query.filter_by(
-            company_id=getattr(sale, "company_id", None),
-            source_type="sale",
-            source_id=getattr(sale, "id", None),
-        ).all()
+        documents = (
+            FiscalDocument.query.filter_by(
+                company_id=getattr(sale, "company_id", None),
+                source_type="sale",
+                source_id=getattr(sale, "id", None),
+            )
+            .order_by(FiscalDocument.id.desc())
+            .all()
+        )
         if operation == "delete" and documents:
             raise ValueError(
                 "No se puede eliminar físicamente una venta vinculada a un intento fiscal ARCA. "
