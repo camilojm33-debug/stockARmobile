@@ -118,6 +118,8 @@ class FiscalInvoiceBuilder:
         else:
             raise FiscalAuthorizationError("El tipo de documento del receptor no está habilitado para este flujo.")
 
+        if receiver_doc_type == 80 and receiver_doc_number == issuer_cuit:
+            raise FiscalAuthorizationError("El CUIT receptor no puede coincidir con el CUIT emisor.")
         if document_class == "A" and (receiver_doc_type != 80 or len(receiver_doc_number) != 11):
             raise FiscalAuthorizationError("Factura A requiere identificar al receptor con CUIT de 11 dígitos.")
 
@@ -212,7 +214,17 @@ class FiscalInvoiceBuilder:
             raise FiscalConfigurationError("La zona horaria de la empresa no es válida para emitir comprobantes.") from exc
         if sale_date.tzinfo is None:
             sale_date = sale_date.replace(tzinfo=timezone.utc)
-        cbte_date = sale_date.astimezone(local_timezone).strftime("%Y%m%d")
+        local_sale_date = sale_date.astimezone(local_timezone).date()
+        today_local = datetime.now(local_timezone).date()
+        if local_sale_date < today_local - __import__("datetime").timedelta(days=5) or local_sale_date > today_local + __import__("datetime").timedelta(days=1):
+            raise FiscalAuthorizationError(
+                "La fecha de la venta está fuera del rango permitido para solicitar CAE. ARCA admite facturas con fecha desde 5 días anteriores hasta 1 día posterior a la fecha de generación."
+            )
+        if receiver_doc_type == 99 and receiver_doc_number == "0" and total >= Decimal("10000000.00"):
+            raise FiscalAuthorizationError(
+                "Para operaciones de consumidor final desde $10.000.000, ARCA exige identificar al comprador con CUIT, CUIL, CDI o DNI."
+            )
+        cbte_date = local_sale_date.strftime("%Y%m%d")
 
         detail = {
             "Concepto": 1,
