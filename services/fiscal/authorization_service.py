@@ -1,7 +1,7 @@
 """CAЕ authorization orchestration with tenant isolation and timeout reconciliation."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 import hashlib
 import json
@@ -124,7 +124,7 @@ class FiscalAuthorizationService:
     """Authorize one invoice at a time and never blindly repeat an ambiguous request."""
 
     @staticmethod
-    def _acquire_issuance_lock(db_session, *, company_id: int, connection_id: int, idempotency_key: str):
+    def _acquire_issuance_lock(db_session, *, company_id: int, connection_id: int, idempotency_key: str, reconciliation: bool = False):
         from app import FiscalConnection, FiscalDocument
 
         connection = FiscalConnection.query.filter_by(
@@ -133,12 +133,33 @@ class FiscalAuthorizationService:
         if connection is None:
             raise FiscalTenantError("La conexión fiscal dejó de pertenecer a esta empresa.")
         current_key = (connection.issuance_lock_key or "").strip()
-        if current_key and current_key != idempotency_key:
+        if current_key:
             previous = FiscalDocument.query.filter_by(
                 company_id=company_id, idempotency_key=current_key
             ).first()
-            # A rejected number can be corrected and re-used after ARCA rejected it.
-            if previous is None or previous.status != "rejected":
+            lock_age = (
+                _utcnow_naive() - connection.issuance_lock_acquired_at
+                if connection.issuance_lock_acquired_at else timedelta.max
+            )
+            if previous is None:
+                # The request has not been durably persisted yet, so ARCA was
+                # never called. Recover a crash-abandoned preflight lock safely.
+                if lock_age < timedelta(minutes=10):
+                    raise FiscalAuthorizationUnknown(
+                        "Hay otra preparación de comprobante en curso. Esperá unos minutos y consultá nuevamente."
+                    )
+                connection.issuance_lock_key = None
+                connection.issuance_lock_acquired_at = None
+            elif current_key == idempotency_key:
+                if previous.status in {"pending", "unknown"} and not reconciliation:
+                    raise FiscalAuthorizationUnknown(
+                        "Ya existe un intento fiscal con esta misma clave. Primero debe consultarse con ARCA; no se iniciará otra solicitud."
+                    )
+                if previous.status not in {"pending", "unknown"}:
+                    raise FiscalAuthorizationUnknown(
+                        "La clave de idempotencia ya tiene un resultado registrado; no puede iniciar una nueva solicitud."
+                    )
+            elif previous.status != "rejected":
                 raise FiscalAuthorizationUnknown(
                     "Hay una emisión fiscal pendiente o indeterminada para esta empresa. "
                     "Primero debe reconciliarse con ARCA usando la misma clave de idempotencia."
@@ -218,7 +239,8 @@ class FiscalAuthorizationService:
             factory = wsfe_client_factory or (lambda env: WSFEv1Client(environment=env))
             client = factory(connection.environment)
             FiscalAuthorizationService._acquire_issuance_lock(
-                db_session, company_id=company_id, connection_id=connection.id, idempotency_key=key
+                db_session, company_id=company_id, connection_id=connection.id,
+                idempotency_key=key, reconciliation=True,
             )
             try:
                 consult = client.consult_document(
