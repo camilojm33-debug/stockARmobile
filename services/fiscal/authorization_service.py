@@ -276,6 +276,7 @@ class FiscalAuthorizationService:
             exchange_rate=Decimal(str(detail.get("MonCotiz") or "1")),
             total_amount=amount,
             request_fingerprint=fingerprint,
+            request_payload_json=json.dumps(normalized, ensure_ascii=False, default=_json_default),
         )
         if prior_number_document is not None:
             # Keep the rejected attempt and its event history, but reuse its
@@ -293,6 +294,7 @@ class FiscalAuthorizationService:
             document.exchange_rate = Decimal(str(detail.get("MonCotiz") or "1"))
             document.total_amount = amount
             document.request_fingerprint = fingerprint
+            document.request_payload_json = json.dumps(normalized, ensure_ascii=False, default=_json_default)
             document.cae = None
             document.cae_due_date = None
             document.result_code = None
