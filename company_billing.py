@@ -6892,7 +6892,7 @@ def arca_fiscal_map_point_of_sale(point_id):
             branch_id = int(raw_branch_id)
         except (TypeError, ValueError):
             return jsonify({"success": False, "error": "La sucursal indicada no es válida."}), 400
-        branch = Branch.query.filter_by(id=branch_id, company_id=company_id).first()
+        branch = Branch.query.filter_by(id=branch_id, company_id=company_id, active=True).first()
         if branch is None:
             return jsonify({"success": False, "error": "La sucursal no pertenece a esta empresa."}), 400
         duplicate = FiscalPointOfSale.query.filter(
