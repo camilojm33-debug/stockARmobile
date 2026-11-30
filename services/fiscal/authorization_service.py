@@ -55,6 +55,46 @@ def _extract_result(response: dict) -> dict:
     return _first_item(response.get("ResultGet"))
 
 
+def _walk_dicts(value):
+    if isinstance(value, dict):
+        yield value
+        for nested in value.values():
+            yield from _walk_dicts(nested)
+    elif isinstance(value, list):
+        for nested in value:
+            yield from _walk_dicts(nested)
+
+
+def _parameter_ids(response: dict) -> set[int]:
+    ids = set()
+    for item in _walk_dicts(response):
+        raw = item.get("Id")
+        try:
+            if raw not in (None, ""):
+                ids.add(int(raw))
+        except (TypeError, ValueError):
+            continue
+    return ids
+
+
+def _receiver_condition_ids(response: dict, document_class: str) -> set[int]:
+    expected = (document_class or "").strip().upper()
+    allowed = set()
+    for item in _walk_dicts(response):
+        raw_id = item.get("Id")
+        raw_class = item.get("Cmp_Clase") or item.get("CmpClase") or item.get("ClaseCmp")
+        if raw_id in (None, "") or raw_class in (None, ""):
+            continue
+        classes = {part.strip().upper() for part in str(raw_class).replace(",", "|").split("|") if part.strip()}
+        try:
+            condition_id = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        if expected in classes or not classes:
+            allowed.add(condition_id)
+    return allowed
+
+
 def _extract_observations(result: dict) -> list:
     container = result.get("Observaciones") or {}
     rows = container.get("Obs") if isinstance(container, dict) else None
@@ -228,6 +268,38 @@ class FiscalAuthorizationService:
         auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": issuer_cuit}
         factory = wsfe_client_factory or (lambda env: WSFEv1Client(environment=env))
         client = factory(connection.environment)
+
+        # Validate recipient IVA condition and VAT rate IDs against ARCA's own
+        # reference tables before reserving an invoice number.
+        condition_method = getattr(client, "receiver_iva_conditions", None)
+        if not callable(condition_method):
+            raise FiscalConfigurationError("El cliente WSFEv1 no permite validar condiciones IVA del receptor.")
+        conditions_response = condition_method(
+            auth=auth, document_class={1: "A", 6: "B", 11: "C"}.get(int(cbte_tipo), "")
+        )
+        allowed_conditions = _receiver_condition_ids(
+            conditions_response, {1: "A", 6: "B", 11: "C"}.get(int(cbte_tipo), "")
+        )
+        receiver_condition = int(detail["CondicionIVAReceptorId"])
+        if receiver_condition not in allowed_conditions:
+            raise FiscalAuthorizationError(
+                "La condición frente al IVA seleccionada no está habilitada por ARCA para este tipo de comprobante."
+            )
+        if int(cbte_tipo) != 11:
+            vat_rows = detail.get("Iva") or {}
+            vat_items = vat_rows.get("AlicIva") if isinstance(vat_rows, dict) else None
+            if isinstance(vat_items, dict):
+                vat_items = [vat_items]
+            if not isinstance(vat_items, list):
+                vat_items = []
+            if vat_items:
+                rate_method = getattr(client, "available_vat_rates", None)
+                if not callable(rate_method):
+                    raise FiscalConfigurationError("El cliente WSFEv1 no permite validar alícuotas IVA.")
+                allowed_rate_ids = _parameter_ids(rate_method(auth=auth))
+                requested_rate_ids = {int(item.get("Id")) for item in vat_items if item.get("Id") not in (None, "")}
+                if not requested_rate_ids.issubset(allowed_rate_ids):
+                    raise FiscalAuthorizationError("El pedido contiene una alícuota IVA que no figura en la tabla vigente de ARCA.")
 
         FiscalAuthorizationService._acquire_issuance_lock(
             db_session, company_id=company_id, connection_id=connection.id, idempotency_key=key
