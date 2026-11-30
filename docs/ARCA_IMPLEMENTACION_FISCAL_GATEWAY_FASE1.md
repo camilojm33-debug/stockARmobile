@@ -28,13 +28,13 @@ La clave maestra Fernet no se guarda en PostgreSQL, `preferences_json`, logs ni 
 - `ARCA_CREDENTIALS_KEY_VERSION`: versión activa, por defecto `v1`.
 - `ARCA_CREDENTIALS_MASTER_KEY_<VERSION>`: nombre usado para conservar claves históricas versionadas.
 - `ARCA_OPERATOR_CUIT`: CUIT del operador de StockArMobile, requerido solo para modo delegado.
-- `ARCA_OPERATOR_CERTIFICATE_B64`: certificado X.509 del operador en PEM codificado en base64; secreto central de Render.
-- `ARCA_OPERATOR_PRIVATE_KEY_B64`: clave privada PEM del operador codificada en base64; secreto central de Render.
+- `ARCA_OPERATOR_CERTIFICATE_B64_HOMOLOGACION` y `ARCA_OPERATOR_PRIVATE_KEY_B64_HOMOLOGACION`: par certificado/clave del operador para homologación.
+- `ARCA_OPERATOR_CERTIFICATE_B64_PRODUCCION` y `ARCA_OPERATOR_PRIVATE_KEY_B64_PRODUCCION`: par certificado/clave separado para producción. Nunca se reutiliza el certificado de homologación en producción.
 - `ARCA_PRODUCTION_ENABLED`: debe permanecer apagado/ausente hasta completar homologación y aprobar el paso a producción.
 
 Perder una clave histórica impide descifrar las credenciales y tickets que se cifraron con ella. La rotación de claves requiere una migración/re-cifrado controlado que conserve temporalmente ambas versiones.
 
-El endpoint autenticado de administración valida PEM X.509, vigencia, CUIT titular y correspondencia entre certificado y clave antes de cifrar. En modalidad propia, el comercio carga su certificado y se cifra en `fiscal_credentials`. En modalidad delegada, el certificado y la clave del operador se cargan una sola vez como secretos centrales de Render y solo se leen en memoria del proceso; nunca se copian a la base de datos de cada comercio. La clave privada no vuelve en respuestas ni se registra en logs. Los viejos campos libres de certificado/CAE en `billing_business.electronic` se ocultan y dejaron de ser el mecanismo de credenciales.
+El endpoint autenticado de administración valida PEM X.509, vigencia, CUIT titular y correspondencia entre certificado y clave antes de cifrar. En modalidad propia, el comercio carga su certificado y se cifra en `fiscal_credentials`. En modalidad delegada, el certificado y la clave del operador se cargan una sola vez como secretos centrales de Render y solo se leen en memoria del proceso; nunca se copian a la base de datos de cada comercio. La clave privada no vuelve en respuestas ni se registra en logs. Los certificados del operador se seleccionan estrictamente por ambiente (homologación o producción); la conexión de producción no puede recurrir a una credencial de homologación. Los viejos campos libres de certificado/CAE en `billing_business.electronic` se ocultan y dejaron de ser el mecanismo de credenciales.
 
 ## Pantalla y API administrativa
 
