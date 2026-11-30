@@ -6211,6 +6211,15 @@ def business_billing_annul_sale(sale_id):
     company = Company.query.filter_by(id=company_id).first_or_404()
     sale = Sale.query.filter_by(id=sale_id, company_id=company_id).first_or_404()
 
+    # The legacy internal-document action must never mark a sale as annulled
+    # while an ARCA CAE is authorized or its result remains indeterminate.
+    from services.sales.sale_service import SaleService
+    try:
+        SaleService._ensure_fiscal_sale_mutable(sale, operation="annul")
+    except ValueError as exc:
+        flash(str(exc), "warning")
+        return redirect(url_for("company_billing.business_billing_hub", tab="dashboard"))
+
     if (sale.status or "").strip().lower() in {"anulada", "cancelada", "rechazada"}:
         flash("La venta ya estaba anulada.", "warning")
         return redirect(url_for("company_billing.business_billing_hub", tab="dashboard"))
@@ -6225,7 +6234,7 @@ def business_billing_annul_sale(sale_id):
         ip_address=request.remote_addr,
     )
     db.session.commit()
-    flash("Comprobante anulado correctamente.", "success")
+    flash("Comprobante comercial interno anulado. Esta acción no anula una factura autorizada por ARCA.", "success")
     return redirect(url_for("company_billing.business_billing_hub", tab="dashboard"))
 
 
@@ -6272,7 +6281,7 @@ def business_billing_issue_sale_document(sale_id):
         flash("No se pudo emitir el comprobante por conflicto de numeración. Reintenta.", "danger")
         return redirect(url_for("company_billing.business_billing_hub", tab="dashboard"))
 
-    flash("Comprobante emitido correctamente.", "success")
+    flash("Comprobante comercial interno creado. No es una factura electrónica autorizada por ARCA ni contiene CAE.", "success")
     return redirect(url_for("company_billing.business_billing_hub", tab="dashboard"))
 
 
