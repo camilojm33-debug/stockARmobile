@@ -1467,6 +1467,7 @@ class FiscalAuthTicket(db.Model):
     service_name = db.Column(db.String(40), nullable=False)
     encrypted_token = db.Column(db.LargeBinary, nullable=False)
     encrypted_sign = db.Column(db.LargeBinary, nullable=False)
+    key_version = db.Column(db.String(40), nullable=False)
     expires_at = db.Column(db.DateTime, nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
