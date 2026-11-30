@@ -60,34 +60,34 @@ def _company(name, cuit):
 
 
 def test_own_connection_uses_company_cuit_as_issuer(app):
-    company = _company("Comercio propio", "20-12345678-9")
+    company = _company("Comercio propio", "20-12345678-6")
     connection = configure_connection(
         db.session, company=company, user_id=None, mode="own", environment="homologacion"
     )
     db.session.commit()
 
-    assert connection.issuer_cuit == "20123456789"
+    assert connection.issuer_cuit == "20123456786"
     assert connection.operator_cuit is None
-    assert expected_certificate_cuit(connection) == "20123456789"
+    assert expected_certificate_cuit(connection) == "20123456786"
     assert connection.status == "pending_credentials"
 
 
 def test_delegated_connection_uses_operator_certificate_but_keeps_tenant_as_issuer(app, monkeypatch):
     monkeypatch.setenv("ARCA_OPERATOR_CUIT", "30-76543210-9")
-    company = _company("Comercio delegado", "20-12345678-9")
+    company = _company("Comercio delegado", "20-12345678-6")
     connection = configure_connection(
         db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
     )
     db.session.commit()
 
-    assert connection.issuer_cuit == "20123456789"
+    assert connection.issuer_cuit == "20123456786"
     assert connection.operator_cuit == "30765432109"
     assert expected_certificate_cuit(connection) == "30765432109"
 
 
 def test_delegated_connection_fails_without_operator_cuit(app, monkeypatch):
     monkeypatch.delenv("ARCA_OPERATOR_CUIT", raising=False)
-    company = _company("Comercio sin operador", "20-12345678-9")
+    company = _company("Comercio sin operador", "20-12345678-6")
 
     with pytest.raises(FiscalConfigurationError, match="ARCA_OPERATOR_CUIT"):
         configure_connection(
@@ -98,11 +98,11 @@ def test_delegated_connection_fails_without_operator_cuit(app, monkeypatch):
 def test_storing_credentials_encrypts_them_and_never_persists_plaintext(app, monkeypatch):
     monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
     monkeypatch.setenv("ARCA_CREDENTIALS_KEY_VERSION", "v1")
-    company = _company("Comercio con credencial", "20-12345678-9")
+    company = _company("Comercio con credencial", "20-12345678-6")
     connection = configure_connection(
         db.session, company=company, user_id=None, mode="own", environment="homologacion"
     )
-    certificate, private_key = _make_certificate("20-12345678-9")
+    certificate, private_key = _make_certificate("20-12345678-6")
     row = store_credentials(
         db.session,
         company_id=company.id,
@@ -123,12 +123,12 @@ def test_storing_credentials_encrypts_them_and_never_persists_plaintext(app, mon
 
 def test_credentials_for_different_tenant_are_rejected(app, monkeypatch):
     monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
-    first = _company("Primer comercio", "20-12345678-9")
-    second = _company("Segundo comercio", "27-12345678-6")
+    first = _company("Primer comercio", "20-12345678-6")
+    second = _company("Segundo comercio", "27-12345678-0")
     connection = configure_connection(
         db.session, company=first, user_id=None, mode="own", environment="homologacion"
     )
-    certificate, private_key = _make_certificate("20-12345678-9")
+    certificate, private_key = _make_certificate("20-12345678-6")
     store_credentials(
         db.session,
         company_id=first.id,
@@ -145,7 +145,7 @@ def test_credentials_for_different_tenant_are_rejected(app, monkeypatch):
 def test_reapplying_same_delegated_configuration_preserves_credential_and_delegation(app, monkeypatch):
     monkeypatch.setenv("ARCA_OPERATOR_CUIT", "30-76543210-9")
     monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
-    company = _company("Comercio delegado persistente", "20-12345678-9")
+    company = _company("Comercio delegado persistente", "20-12345678-6")
     connection = configure_connection(
         db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
     )
@@ -170,17 +170,17 @@ def test_reapplying_same_delegated_configuration_preserves_credential_and_delega
     assert same_connection.status == "ready"
     assert same_connection.delegation_confirmed_at == confirmed_at
     assert FiscalCredential.query.filter_by(company_id=company.id, connection_id=connection.id).count() == 1
-    assert same_connection.issuer_cuit == "20123456789"
+    assert same_connection.issuer_cuit == "20123456786"
     assert credential.certificate_cuit == "30765432109"
 
 
 def test_changing_environment_invalidates_old_certificate_and_ticket(app, monkeypatch):
     monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
-    company = _company("Comercio cambio ambiente", "20-12345678-9")
+    company = _company("Comercio cambio ambiente", "20-12345678-6")
     connection = configure_connection(
         db.session, company=company, user_id=None, mode="own", environment="homologacion"
     )
-    certificate, private_key = _make_certificate("20-12345678-9")
+    certificate, private_key = _make_certificate("20-12345678-6")
     store_credentials(
         db.session,
         company_id=company.id,
