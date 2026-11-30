@@ -70,6 +70,8 @@ def store_credentials(db_session, *, company_id: int, connection_id: int, certif
         raise FiscalTenantError("La conexión fiscal no pertenece a esta empresa.")
     expected_cuit = expected_certificate_cuit(connection)
     inspected = inspect_certificate(certificate_pem, private_key_pem, expected_cuit=expected_cuit)
+    # A changed certificate invalidates the previous WSAA ticket cache.
+    db_session.query(FiscalAuthTicket).filter_by(company_id=company_id, connection_id=connection.id).delete(synchronize_session=False)
     encrypted_certificate, key_version = encrypt_secret(inspected["certificate_pem"])
     encrypted_private_key, private_key_version = encrypt_secret(inspected["private_key_pem"])
     if key_version != private_key_version:
