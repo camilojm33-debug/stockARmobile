@@ -135,6 +135,7 @@ def upgrade():
             sa.Column("cae_due_date", sa.Date()),
             sa.Column("result_code", sa.String(8)),
             sa.Column("observations_json", sa.Text()),
+            sa.Column("request_payload_json", sa.Text()),
             sa.Column("request_fingerprint", sa.String(64), nullable=False),
             sa.Column("response_summary_json", sa.Text()),
             sa.Column("issued_at", sa.DateTime(), nullable=False, server_default=sa.func.now()),
