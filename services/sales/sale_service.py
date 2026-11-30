@@ -1,6 +1,7 @@
 """Sale workflow orchestrator."""
 
 from decimal import Decimal
+import json
 
 from flask import current_app, flash, jsonify, redirect, session, url_for
 from flask_login import current_user
@@ -16,6 +17,40 @@ from .pricing_service import PricingService
 from .totals_service import TotalsService
 from .validation_service import ValidationService
 from services.promotion_service import PromotionEngine
+
+
+def _fiscal_receiver_snapshot(client):
+    """Capture the receiver identity at sale time; never infer missing tax data."""
+    if client is None:
+        return {
+            "legal_name": "Consumidor Final",
+            "doc_type": 99,
+            "doc_number": "0",
+            "iva_condition_id": 5,
+            "address": None,
+            "city": None,
+            "province": None,
+            "postal_code": None,
+        }
+    return {
+        "legal_name": (getattr(client, "fiscal_legal_name", None) or getattr(client, "name", None) or "").strip() or None,
+        "doc_type": getattr(client, "fiscal_doc_type", None),
+        "doc_number": getattr(client, "fiscal_doc_number", None),
+        "iva_condition_id": getattr(client, "fiscal_iva_condition_id", None),
+        "address": getattr(client, "address", None),
+        "city": getattr(client, "city", None),
+        "province": getattr(client, "province", None),
+        "postal_code": getattr(client, "postal_code", None),
+    }
+
+
+def _fiscal_product_snapshot(product):
+    """Copy the product's explicit ARCA tax profile onto a sale line."""
+    return {
+        "fiscal_iva_treatment_snapshot": getattr(product, "fiscal_iva_treatment", None),
+        "fiscal_iva_rate_id_snapshot": getattr(product, "fiscal_iva_rate_id", None),
+        "fiscal_price_includes_iva_snapshot": getattr(product, "fiscal_price_includes_iva", None),
+    }
 
 
 class SaleService:
@@ -349,6 +384,8 @@ class SaleService:
                 qr_reference=data.get("qr_reference"),
                 note=data.get("note"),
                 client_id=client.id if client else None,
+                fiscal_receiver_snapshot_json=json.dumps(_fiscal_receiver_snapshot(client), ensure_ascii=False),
+                fiscal_snapshot_captured_at=utcnow(),
                 seller_id=current_user.id,
                 company_id=company_id,
                 branch_id=(getattr(cash_session, "branch_id", None) or operation_branch_id),
@@ -394,6 +431,7 @@ class SaleService:
                         price_list_id=line.get("price_list_id"),
                         wholesale_discount_percent=line.get("wholesale_discount_percent"),
                         wholesale_reference_price=line.get("wholesale_reference_price"),
+                        **_fiscal_product_snapshot(product),
                     )
                 )
 
@@ -507,7 +545,7 @@ class SaleService:
         sale_snapshot,
         json_dumps,
     ):
-        from app import CashMovement, Client, Product, SaleItem, SaleModificationHistory, db, record_audit, scope_query_to_company
+        from app import CashMovement, Client, Product, SaleItem, SaleModificationHistory, db, record_audit, scope_query_to_company, utcnow
 
         # Validate cheap input before acquiring locks, then refresh and lock the
         # authoritative sale row before reading its items or touching stock/cash.
@@ -625,6 +663,8 @@ class SaleService:
 
         sale.customer = client.name if client else (sale.customer or "Consumidor final")
         sale.client_id = client.id if client else None
+        sale.fiscal_receiver_snapshot_json = json.dumps(_fiscal_receiver_snapshot(client), ensure_ascii=False)
+        sale.fiscal_snapshot_captured_at = utcnow()
         sale.note = note
         sale.subtotal = sale_totals["subtotal"]
         sale.discount = sale_totals["line_discount_total"] + sale_totals["general_discount"]
@@ -656,6 +696,7 @@ class SaleService:
                     price=line["price"],
                     cost_price=self._to_decimal(line["product"].cost_price),
                     discount=line["discount"],
+                    **_fiscal_product_snapshot(line["product"]),
                 )
             )
 
