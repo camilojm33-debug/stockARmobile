@@ -3,12 +3,16 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import base64
+import os
+import shutil
+import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 
 import requests
 from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.serialization import pkcs7
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from .exceptions import FiscalCredentialError, FiscalTransportError
 
@@ -50,20 +54,83 @@ def build_tra(service: str, *, now: datetime | None = None) -> bytes:
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
+def _write_private_file(path: str, content: bytes) -> None:
+    """Create a private temporary file without exposing key material to other users."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "wb") as stream:
+        stream.write(content)
+
+
 def sign_tra_cms(tra_xml: bytes, certificate_pem: bytes, private_key_pem: bytes) -> bytes:
+    """Create the attached CMS SignedData required by WSAA (SHA1+RSA).
+
+    The cryptography PKCS7 builder no longer permits SHA-1 for new signatures.
+    ARCA's WSAA technical specification still mandates SHA1+RSA for the TRA,
+    so OpenSSL's CMS command is used directly. All inputs live in a private,
+    short-lived directory and command output is never logged.
+    """
     try:
         certificate = x509.load_pem_x509_certificate(certificate_pem)
         private_key = serialization.load_pem_private_key(private_key_pem, password=None)
-        # ARCA's current WSAA technical specification explicitly requires
-        # CMS SignedData with SHA1+RSA for the TRA signature. This protocol
-        # requirement is separate from TLS and the certificate's own signature.
-        cms = (
-            pkcs7.PKCS7SignatureBuilder()
-            .set_data(tra_xml)
-            .add_signer(certificate, private_key, hashes.SHA1())
-            .sign(serialization.Encoding.DER, [pkcs7.PKCS7Options.Binary])
-        )
-        return cms
+        certificate_public_key = certificate.public_key()
+        if not isinstance(private_key, rsa.RSAPrivateKey) or not isinstance(certificate_public_key, rsa.RSAPublicKey):
+            raise ValueError("WSAA exige una pareja de claves RSA.")
+        public_format = serialization.PublicFormat.SubjectPublicKeyInfo
+        encoding = serialization.Encoding.DER
+        cert_public_bytes = certificate_public_key.public_bytes(encoding, public_format)
+        key_public_bytes = private_key.public_key().public_bytes(encoding, public_format)
+        if cert_public_bytes != key_public_bytes:
+            raise ValueError("El certificado y la clave privada no corresponden.")
+
+        openssl = shutil.which("openssl")
+        if not openssl:
+            raise FileNotFoundError("No está disponible el ejecutable OpenSSL.")
+
+        with tempfile.TemporaryDirectory(prefix="stockarmobile-wsaa-") as directory:
+            os.chmod(directory, 0o700)
+            tra_path = os.path.join(directory, "request.xml")
+            certificate_path = os.path.join(directory, "certificate.pem")
+            key_path = os.path.join(directory, "private-key.pem")
+            cms_path = os.path.join(directory, "request.cms")
+
+            _write_private_file(tra_path, tra_xml)
+            _write_private_file(certificate_path, certificate_pem)
+            _write_private_file(key_path, private_key_pem)
+
+            result = subprocess.run(
+                [
+                    openssl,
+                    "cms",
+                    "-sign",
+                    "-in",
+                    tra_path,
+                    "-signer",
+                    certificate_path,
+                    "-inkey",
+                    key_path,
+                    "-md",
+                    "sha1",
+                    "-nodetach",
+                    "-binary",
+                    "-outform",
+                    "DER",
+                    "-out",
+                    cms_path,
+                ],
+                check=False,
+                capture_output=True,
+                timeout=20,
+                shell=False,
+            )
+            if result.returncode != 0:
+                raise ValueError("OpenSSL no pudo construir el CMS solicitado por WSAA.")
+            with open(cms_path, "rb") as signed_file:
+                cms = signed_file.read()
+            if not cms:
+                raise ValueError("OpenSSL generó un CMS vacío.")
+            return cms
+    except FiscalCredentialError:
+        raise
     except Exception as exc:
         raise FiscalCredentialError("No se pudo firmar el TRA de WSAA con el certificado cargado.") from exc
 
