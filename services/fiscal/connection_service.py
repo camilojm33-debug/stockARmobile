@@ -13,6 +13,10 @@ def _utcnow_naive():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def _production_enabled():
+    return (os.environ.get("ARCA_PRODUCTION_ENABLED") or "").strip().lower() in {"1", "true", "yes"}
+
+
 def configure_connection(db_session, *, company, user_id: int | None, mode: str, environment: str):
     from app import FiscalAuthTicket, FiscalConnection, FiscalCredential, FiscalDocument, FiscalPointOfSale
 
@@ -22,7 +26,7 @@ def configure_connection(db_session, *, company, user_id: int | None, mode: str,
         raise FiscalConfigurationError("El modo fiscal debe ser own o delegated.")
     if normalized_environment not in {"homologacion", "produccion"}:
         raise FiscalConfigurationError("El ambiente debe ser homologacion o produccion.")
-    if normalized_environment == "produccion" and (os.environ.get("ARCA_PRODUCTION_ENABLED") or "").strip().lower() not in {"1", "true", "yes"}:
+    if normalized_environment == "produccion" and not _production_enabled():
         raise FiscalConfigurationError("La emisión fiscal en producción está bloqueada hasta completar y aprobar la homologación.")
     issuer_cuit = normalize_cuit(getattr(company, "tax_id", None))
     operator_cuit = None
@@ -47,6 +51,8 @@ def configure_connection(db_session, *, company, user_id: int | None, mode: str,
             connection.operator_cuit != operator_cuit,
         ))
         if configuration_changed:
+            if connection.issuance_lock_key:
+                raise FiscalConfigurationError("No se puede cambiar la conexión durante una emisión fiscal en curso.")
             pending_document = FiscalDocument.query.filter(
                 FiscalDocument.company_id == company.id,
                 FiscalDocument.connection_id == connection.id,
@@ -161,6 +167,8 @@ def store_credentials(db_session, *, company_id: int, connection_id: int, certif
     connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company_id).with_for_update().first()
     if connection is None:
         raise FiscalTenantError("La conexión fiscal no pertenece a esta empresa.")
+    if connection.issuance_lock_key:
+        raise FiscalConfigurationError("No se pueden reemplazar credenciales durante una emisión fiscal en curso.")
     from app import FiscalDocument
     pending_document = FiscalDocument.query.filter(
         FiscalDocument.company_id == company_id,
@@ -241,6 +249,8 @@ def resolve_connection(*, company_id: int, require_ready: bool = True):
     connection = FiscalConnection.query.filter_by(company_id=company.id).first()
     if connection is None:
         raise FiscalConfigurationError("La empresa todavía no configuró una conexión ARCA.")
+    if require_ready and connection.environment == "produccion" and not _production_enabled():
+        raise FiscalConfigurationError("La emisión fiscal en producción está bloqueada hasta completar y aprobar la homologación.")
     issuer_cuit = normalize_cuit(getattr(company, "tax_id", None))
     if issuer_cuit != connection.issuer_cuit:
         raise FiscalConfigurationError("La CUIT fiscal de la empresa cambió. Revisá la conexión antes de emitir.")

@@ -93,7 +93,11 @@ class SaleService:
         if connection is not None and connection.issuance_lock_key:
             acquired_at = connection.issuance_lock_acquired_at
             lock_age = datetime.now(timezone.utc).replace(tzinfo=None) - acquired_at if acquired_at else timedelta.max
-            if lock_age < timedelta(minutes=10):
+            lock_document = FiscalDocument.query.filter_by(
+                company_id=company_id, connection_id=connection.id,
+                idempotency_key=connection.issuance_lock_key,
+            ).first()
+            if lock_age < timedelta(minutes=10) or lock_document is None:
                 raise ValueError(
                     "La empresa está preparando una emisión fiscal ARCA. "
                     "Esperá a que termine o conciliá el intento antes de modificar otra venta."

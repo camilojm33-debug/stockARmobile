@@ -82,6 +82,43 @@ def test_production_environment_is_locked_by_default(app, monkeypatch):
         )
 
 
+def test_existing_production_connection_cannot_be_used_when_flag_is_disabled(app, monkeypatch):
+    monkeypatch.delenv("ARCA_PRODUCTION_ENABLED", raising=False)
+    company = _company("Conexión productiva existente", "20-12345678-6")
+    db.session.add(FiscalConnection(
+        company_id=company.id, mode="own", environment="produccion",
+        issuer_cuit="20123456786", status="ready",
+    ))
+    db.session.commit()
+
+    with pytest.raises(FiscalConfigurationError, match="bloqueada"):
+        resolve_connection(company_id=company.id, require_ready=True)
+
+
+def test_preflight_lock_blocks_connection_and_credential_changes(app, monkeypatch):
+    monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
+    company = _company("Conexión en emisión", "20-12345678-6")
+    connection = configure_connection(
+        db.session, company=company, user_id=None, mode="own", environment="homologacion"
+    )
+    connection.issuance_lock_key = "in-flight"
+    connection.issuance_lock_acquired_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.session.commit()
+
+    monkeypatch.setenv("ARCA_OPERATOR_CUIT", "30-76543210-9")
+    with pytest.raises(FiscalConfigurationError, match="emisión"):
+        configure_connection(
+            db.session, company=company, user_id=None, mode="delegated",
+            environment="homologacion",
+        )
+    certificate, private_key = _make_certificate("20-12345678-6")
+    with pytest.raises(FiscalConfigurationError, match="emisión"):
+        store_credentials(
+            db.session, company_id=company.id, connection_id=connection.id,
+            certificate_pem=certificate, private_key_pem=private_key,
+        )
+
+
 def test_own_connection_uses_company_cuit_as_issuer(app):
     company = _company("Comercio propio", "20-12345678-6")
     connection = configure_connection(

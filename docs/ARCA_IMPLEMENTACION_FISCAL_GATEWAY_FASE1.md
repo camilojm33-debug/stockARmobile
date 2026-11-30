@@ -82,6 +82,31 @@ Las ventas históricas que no tienen fotografía fiscal no se completan retroact
 
 La integración deberá superar las pruebas de CI, compilación, migraciones y regresión antes de habilitarse. Después habrá que probarla con certificados de homologación y CUITs de prueba, revisar cada resultado/CAE/QR y recién entonces planificar producción.
 
+## Bloqueos y validación adicional
+
+- La bandera de producción también se verifica al utilizar una conexión ya configurada; retirarla bloquea nuevas operaciones ARCA de esa conexión.
+- Una respuesta de autorización sin CAE numérico de 14 dígitos **y** fecha de vencimiento válida queda indeterminada, conserva el bloqueo y requiere conciliación. Una respuesta inválida al consultar el último número no se interpreta como cero.
+- Para conciliar una autorización, la respuesta de `FECompConsultar` debe coincidir con la solicitud guardada en numeración, receptor, fecha, moneda e importes; una respuesta incompleta o distinta queda indeterminada. Se contrastó la estructura con el [WSDL de homologación WSFEv1](https://wswhomo.afip.gov.ar/wsfev1/service.asmx?wsdl), pero falta verificar respuestas reales en homologación.
+- No se libera automáticamente un bloqueo de preparación solo por haber transcurrido diez minutos: el proceso original podría seguir activo. Un bloqueo interrumpido sin documento requiere intervención de soporte después de verificar que ningún proceso siga ejecutándolo; aún no existe un procedimiento automatizado seguro de recuperación.
+- La actualización directa de Alembic desde una base SQLite completamente vacía se detuvo en la revisión anterior `20260806_01_harden_purchases_company_scope`, por ausencia de la tabla `branches`. Debe validarse el procedimiento de instalación y la cadena completa antes del despliegue; una cabeza Alembic única no demuestra que la instalación funcione.
+- Al reintentar un comprobante rechazado con el mismo número, actualmente se reutiliza el registro y se sobrescriben datos de la solicitud anterior. Aunque quedan eventos, no se conserva íntegra la fotografía del intento rechazado: debe corregirse antes de considerar completa la trazabilidad fiscal.
+- Faltan pruebas integrales de concurrencia real en PostgreSQL, recuperación ante timeouts, reconciliación y revisiones independientes de seguridad y de conformidad fiscal. Las pruebas existentes y los mocks no sustituyen la homologación con ARCA.
+
+## Registro de validación local
+
+En Codespaces, con `DATABASE_URL=sqlite:///:memory:`:
+
+- `python -m pytest -q tests/fiscal`: 62 aprobadas, 0 fallidas.
+- `python -m pytest -q tests/fiscal tests/test_sales_services.py`: 85 aprobadas, 0 fallidas.
+- `python -m pytest -q`: 1.343 aprobadas, 4 omitidas, 0 fallidas.
+- `python -m flask --app app db heads`: una cabeza, `20261201_01_fiscal_sales`.
+- `python -m flask --app app db upgrade` sobre un archivo SQLite nuevo: **falló** en la revisión anterior `20260806_01_harden_purchases_company_scope`, `NoSuchTableError: branches`. Se eliminó el archivo de prueba.
+- Las dos migraciones fiscales se ejecutaron por separado sobre un esquema SQLite mínimo y se verificaron las tablas y columnas creadas; esto no valida la cadena completa ni PostgreSQL.
+- Se compilaron 26 archivos Python del diff, se verificó el registro de rutas ARCA y se generaron PDF y QR con datos ficticios. Un certificado sintético vencido fue rechazado.
+- Una búsqueda de patrones evidentes en el diff no encontró claves privadas PEM ni patrones seleccionados de tokens. No reemplaza una auditoría de secretos o seguridad completa.
+
+Para homologar, se necesitan CUIT y certificados de prueba válidos, relación/delegación y servicio WSFE habilitados en ARCA, puntos de venta de homologación y secretos configurados en el servidor mediante su gestor seguro. Deben verificarse autorización y rechazo A/B/C, numeración, resultados inciertos, CAE/vencimiento y QR contra ARCA, sin introducir credenciales por chat ni activar producción.
+
 ## Referencias oficiales
 
 - ARCA — Webservices y documentación de factura electrónica: https://www.arca.gob.ar/ws/documentacion/ws-factura-electronica.asp

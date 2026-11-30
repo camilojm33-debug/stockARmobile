@@ -1,8 +1,8 @@
 """CAЕ authorization orchestration with tenant isolation and timeout reconciliation."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from decimal import Decimal
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 
@@ -53,6 +53,47 @@ def _parse_date(value):
 
 def _extract_result(response: dict) -> dict:
     return _first_item(response.get("ResultGet"))
+
+
+def _last_authorized_number(response: dict) -> int:
+    if not isinstance(response, dict) or response.get("Errors"):
+        raise FiscalAuthorizationError("ARCA no confirmó el último número autorizado; no se puede reservar numeración.")
+    raw_number = response.get("CbteNro")
+    if not isinstance(raw_number, (int, str)) or isinstance(raw_number, bool):
+        raise FiscalAuthorizationError("ARCA devolvió un último número de comprobante inválido.")
+    text = str(raw_number)
+    if not text.isascii() or not text.isdigit():
+        raise FiscalAuthorizationError("ARCA devolvió un último número de comprobante inválido.")
+    return int(text)
+
+
+def _validate_consulted_document(document, result: dict):
+    """Do not attach another issuer-side system's invoice to this sale."""
+    try:
+        payload = json.loads(document.request_payload_json or "")
+        request = _first_item(payload["FeDetReq"]["FECAEDetRequest"])
+        expected_ints = {
+            "PtoVta": document.pos_number, "CbteTipo": document.cbte_tipo,
+            "CbteDesde": document.cbte_number, "CbteHasta": document.cbte_number,
+            "Concepto": request["Concepto"], "DocTipo": request["DocTipo"],
+            "DocNro": request["DocNro"],
+        }
+        for field, expected in expected_ints.items():
+            if int(result[field]) != int(expected):
+                raise ValueError(field)
+        for field in ("CbteFch", "MonId"):
+            if not request.get(field) or str(result[field]) != str(request[field]):
+                raise ValueError(field)
+        for field in ("ImpTotal", "ImpTotConc", "ImpNeto", "ImpOpEx", "ImpIVA", "ImpTrib", "MonCotiz"):
+            expected = Decimal(str(request[field]))
+            actual = Decimal(str(result[field]))
+            if not expected.is_finite() or not actual.is_finite() or actual != expected:
+                raise ValueError(field)
+    except (AttributeError, KeyError, TypeError, ValueError, InvalidOperation) as exc:
+        raise FiscalAuthorizationUnknown(
+            "Los datos consultados en ARCA no coinciden con la solicitud original o están incompletos. "
+            "El intento requiere revisión y no se reenviará automáticamente."
+        ) from exc
 
 
 def _walk_dicts(value):
@@ -137,19 +178,11 @@ class FiscalAuthorizationService:
             previous = FiscalDocument.query.filter_by(
                 company_id=company_id, idempotency_key=current_key
             ).first()
-            lock_age = (
-                _utcnow_naive() - connection.issuance_lock_acquired_at
-                if connection.issuance_lock_acquired_at else timedelta.max
-            )
             if previous is None:
-                # The request has not been durably persisted yet, so ARCA was
-                # never called. Recover a crash-abandoned preflight lock safely.
-                if lock_age < timedelta(minutes=10):
-                    raise FiscalAuthorizationUnknown(
-                        "Hay otra preparación de comprobante en curso. Esperá unos minutos y consultá nuevamente."
-                    )
-                connection.issuance_lock_key = None
-                connection.issuance_lock_acquired_at = None
+                raise FiscalAuthorizationUnknown(
+                    "Hay una preparación de comprobante en curso o interrumpida. "
+                    "Contactá a soporte para verificarla antes de liberar el bloqueo."
+                )
             elif current_key == idempotency_key:
                 if previous.status in {"pending", "unknown"} and not reconciliation:
                     raise FiscalAuthorizationUnknown(
@@ -249,6 +282,7 @@ class FiscalAuthorizationService:
                 ) from exc
             result = _extract_result(consult)
             if result.get("Resultado") == "A" and result.get("CodAutorizacion"):
+                _validate_consulted_document(existing, result)
                 FiscalAuthorizationService._mark_authorized(db_session, existing, result)
                 return existing
             if result.get("Resultado") == "R":
@@ -348,6 +382,7 @@ class FiscalAuthorizationService:
             if locked is None:
                 raise FiscalTenantError("La conexión fiscal dejó de pertenecer a esta empresa.")
             last_result = client.last_authorized(auth=auth, pos_number=int(pos_number), cbte_tipo=int(cbte_tipo))
+            last_number = _last_authorized_number(last_result)
         except Exception:
             db_session.rollback()
             FiscalAuthorizationService._release_issuance_lock_by_key(
@@ -355,7 +390,6 @@ class FiscalAuthorizationService:
             )
             db_session.commit()
             raise
-        last_number = int(last_result.get("CbteNro") or 0)
         next_number = last_number + 1
         detail["CbteDesde"] = next_number
         detail["CbteHasta"] = next_number
@@ -365,7 +399,7 @@ class FiscalAuthorizationService:
             "pos_number": int(pos_number), "cbte_tipo": int(cbte_tipo), "payload": normalized,
         })
         prior_number_document = FiscalDocument.query.filter_by(
-            company_id=company_id, connection_id=connection.id, cbte_tipo=int(cbte_tipo),
+            company_id=company_id, connection_id=connection.id, environment=connection.environment, cbte_tipo=int(cbte_tipo),
             pos_number=int(pos_number), cbte_number=next_number,
         ).first()
         if prior_number_document is not None and prior_number_document.status != "rejected":
@@ -446,6 +480,7 @@ class FiscalAuthorizationService:
                 )
                 result = _extract_result(consult)
                 if result.get("Resultado") == "A" and result.get("CodAutorizacion"):
+                    _validate_consulted_document(document, result)
                     FiscalAuthorizationService._mark_authorized(db_session, document, result)
                     return document
                 if result.get("Resultado") == "R":
@@ -495,25 +530,26 @@ class FiscalAuthorizationService:
     @staticmethod
     def _mark_authorized(db_session, document, result: dict):
         cae = str(result.get("CAE") or result.get("CodAutorizacion") or "").strip()
-        if len(cae) != 14 or not cae.isdigit():
+        due_date = _parse_date(result.get("CAEFchVto") or result.get("FchVto"))
+        if len(cae) != 14 or not cae.isdigit() or due_date is None:
             document.status = "unknown"
             document.result_code = str(result.get("Resultado") or "A")[:8]
             document.response_summary_json = json.dumps(
-                {"result": document.result_code, "error": "ARCA respondió sin un CAE numérico de 14 dígitos."},
+                {"result": document.result_code, "error": "ARCA respondió sin un CAE válido o una fecha de vencimiento válida."},
                 ensure_ascii=False,
             )
             _record_event(
                 db_session, document=document, event_type="authorization_response_invalid",
-                summary="La respuesta indicó autorización pero no incluyó un CAE válido; requiere revisión.",
+                summary="La respuesta indicó autorización pero no incluyó un CAE válido y vencimiento válido; requiere revisión.",
             )
             db_session.commit()
             raise FiscalAuthorizationUnknown(
-                "ARCA devolvió una respuesta sin un CAE válido. Se conservó el intento para conciliación; no se generará un comprobante nuevo."
+                "ARCA devolvió una respuesta sin un CAE válido o su vencimiento. Se conservó el intento para conciliación; no se generará un comprobante nuevo."
             )
         document.status = "authorized"
         document.result_code = str(result.get("Resultado") or "A")[:8]
         document.cae = cae
-        document.cae_due_date = _parse_date(result.get("CAEFchVto") or result.get("FchVto"))
+        document.cae_due_date = due_date
         document.authorized_at = _utcnow_naive()
         document.response_summary_json = json.dumps({
             "result": document.result_code,

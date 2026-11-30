@@ -460,6 +460,10 @@ def test_active_arca_preflight_lock_blocks_sale_mutations_before_document_persis
 
         with pytest.raises(ValueError, match="preparando una emisión fiscal ARCA"):
             SaleService._ensure_fiscal_sale_mutable(sale, operation="edit")
+        connection.issuance_lock_acquired_at = datetime.utcnow() - timedelta(minutes=11)
+        db.session.flush()
+        with pytest.raises(ValueError, match="preparando una emisión fiscal ARCA"):
+            SaleService._ensure_fiscal_sale_mutable(sale, operation="edit")
         db.session.rollback()
 
 
