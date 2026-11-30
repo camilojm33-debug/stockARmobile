@@ -6998,7 +6998,6 @@ def arca_fiscal_issue_sale(sale_id):
 
     try:
         _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
-        _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
         pending_document = (
             FiscalDocument.query.filter(
                 FiscalDocument.company_id == company.id,
