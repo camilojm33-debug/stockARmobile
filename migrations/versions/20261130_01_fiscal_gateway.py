@@ -144,7 +144,7 @@ def upgrade():
             sa.Column("created_at", sa.DateTime(), nullable=False, server_default=sa.func.now()),
             sa.Column("updated_at", sa.DateTime(), nullable=False, server_default=sa.func.now()),
             sa.UniqueConstraint("company_id", "idempotency_key", name="uq_fiscal_document_idempotency"),
-            sa.UniqueConstraint("connection_id", "cbte_tipo", "pos_number", "cbte_number", name="uq_fiscal_document_number"),
+            sa.UniqueConstraint("connection_id", "environment", "cbte_tipo", "pos_number", "cbte_number", name="uq_fiscal_document_number"),
         )
     _index("ix_fiscal_documents_company_id", "fiscal_documents", ["company_id"])
     _index("ix_fiscal_documents_connection_id", "fiscal_documents", ["connection_id"])
