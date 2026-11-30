@@ -281,9 +281,13 @@ def test_wsfe_last_authorized_builds_auth_with_issuer_cuit_and_parses_response()
         cbte_tipo=6,
     )
     assert result["CbteNro"] == "42"
-    body = session.calls[0][1]["data"].decode("utf-8")
-    assert "<Cuit>20123456789</Cuit>" in body
-    assert "<PtoVta>3</PtoVta>" in body
+    body = session.calls[0][1]["data"]
+    soap_root = ET.fromstring(body)
+    operation = soap_root.find(f".//{{http://ar.gov.afip.dif.FEV1/}}FECompUltimoAutorizado")
+    assert operation is not None
+    auth = operation.find("{http://ar.gov.afip.dif.FEV1/}Auth")
+    assert auth.findtext("{http://ar.gov.afip.dif.FEV1/}Cuit") == "20123456789"
+    assert operation.findtext("{http://ar.gov.afip.dif.FEV1/}PtoVta") == "3"
     assert "https://wswhomo.afip.gov.ar/wsfev1/service.asmx" in session.calls[0][0]
 
 
@@ -301,7 +305,9 @@ def test_wsfe_consulta_uses_correct_request_element():
         cbte_number=42,
     )
     assert result["ResultGet"]["Resultado"] == "A"
-    body = session.calls[0][1]["data"].decode("utf-8")
-    assert "<FeCompConsReq>" in body
-    assert "<CbteNro>42</CbteNro>" in body
-    assert "< FeCompConsReq>" not in body
+    soap_root = ET.fromstring(session.calls[0][1]["data"])
+    operation = soap_root.find(".//{http://ar.gov.afip.dif.FEV1/}FECompConsultar")
+    assert operation is not None
+    request_node = operation.find("{http://ar.gov.afip.dif.FEV1/}FeCompConsReq")
+    assert request_node is not None
+    assert request_node.findtext("{http://ar.gov.afip.dif.FEV1/}CbteNro") == "42"
