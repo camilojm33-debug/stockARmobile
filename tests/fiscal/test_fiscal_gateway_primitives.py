@@ -6,6 +6,7 @@ import pytest
 from cryptography import x509
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.serialization import pkcs7
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
@@ -106,9 +107,10 @@ def test_wsaa_tra_has_expected_service_and_validity_window():
 def test_wsaa_cms_contains_signing_certificate():
     cert_pem, key_pem = _certificate_pair()
     cms = sign_tra_cms(build_tra("wsfe"), cert_pem, key_pem)
-    certificates = x509.load_der_x509_certificate(cert_pem)
-    assert cms
-    assert certificates.subject
+    expected = x509.load_pem_x509_certificate(cert_pem)
+    embedded = pkcs7.load_der_pkcs7_certificates(cms)
+    assert len(embedded) == 1
+    assert embedded[0].fingerprint(hashes.SHA256()) == expected.fingerprint(hashes.SHA256())
 
 
 def _valid_invoice_payload():
@@ -147,6 +149,29 @@ def test_wsfe_invoice_validation_requires_receiver_iva_condition():
     payload = _valid_invoice_payload()
     del payload["FeDetReq"]["FECAEDetRequest"][0]["CondicionIVAReceptorId"]
     with pytest.raises(FiscalAuthorizationError, match="CondicionIVAReceptorId"):
+        validate_invoice_request(payload)
+
+
+def test_wsfe_invoice_validation_rejects_missing_iva_breakdown():
+    payload = _valid_invoice_payload()
+    payload["FeDetReq"]["FECAEDetRequest"][0]["Iva"] = {}
+    with pytest.raises(FiscalAuthorizationError, match="falta el detalle Iva"):
+        validate_invoice_request(payload)
+
+
+def test_wsfe_invoice_validation_rejects_iva_sum_mismatch():
+    payload = _valid_invoice_payload()
+    payload["FeDetReq"]["FECAEDetRequest"][0]["Iva"]["AlicIva"][0]["Importe"] = "20.00"
+    with pytest.raises(FiscalAuthorizationError, match="no coincide con ImpIVA"):
+        validate_invoice_request(payload)
+
+
+def test_wsfe_invoice_validation_requires_tribute_detail_when_amount_is_positive():
+    payload = _valid_invoice_payload()
+    row = payload["FeDetReq"]["FECAEDetRequest"][0]
+    row["ImpTotal"] = "123.00"
+    row["ImpTrib"] = "2.00"
+    with pytest.raises(FiscalAuthorizationError, match="falta el detalle Tributos"):
         validate_invoice_request(payload)
 
 
