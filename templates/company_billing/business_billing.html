@@ -1,6 +1,46 @@
 {% extends "base_master.html" %}
 
-{% block title %}Facturación - StockArmobile{% endblock %}
+{% block title %}Facturación - StockArmobile
+<script>
+document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = form.querySelector("button");
+    const saleId = form.dataset.saleId;
+    if (!window.confirm("Se enviará o consultará el comprobante fiscal de esta venta en ARCA. ¿Continuar?")) return;
+    button.disabled = true;
+    const original = button.textContent;
+    button.textContent = "Procesando…";
+    try {
+      const response = await fetch("/admin/facturacion/arca/api/ventas/" + encodeURIComponent(saleId) + "/emitir", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "X-CSRFToken": form.dataset.fiscalCsrf,
+          "X-CSRF-Token": form.dataset.fiscalCsrf,
+          "Accept": "application/json"
+        }
+      });
+      const data = await response.json();
+      if (data.status === "unknown" || response.status === 202) {
+        alert(data.error || "La respuesta de ARCA es indeterminada. No vuelvas a emitir otra vez; usá Consultar ARCA.");
+      } else if (data.success) {
+        alert("Comprobante autorizado. CAE: " + data.cae + (data.cae_due_date ? "\\nVencimiento CAE: " + data.cae_due_date : ""));
+        window.location.reload();
+      } else {
+        alert(data.error || data.message || "ARCA rechazó la solicitud. Revisá la información fiscal de la venta.");
+        window.location.reload();
+      }
+    } catch (error) {
+      alert("No se pudo confirmar el resultado. Consultá el estado antes de realizar otro intento.");
+    } finally {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  });
+});
+</script>
+{% endblock %}
 
 {% block content %}
 <div class="app-shell">
@@ -102,6 +142,16 @@
                 {% if row.source == 'sale' %}
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales.view_sale', sale_id=row.id) }}">Ver</a>
                 <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales.thermal_ticket', sale_id=row.id) }}">Reimprimir</a>
+                {% if row.fiscal_status %}
+                <span class="badge text-bg-info">{{ row.fiscal_status }}</span>
+                {% endif %}
+                {% if row.can_emit_fiscal and is_admin %}
+                <form class="d-inline" data-fiscal-issue-form data-sale-id="{{ row.id }}" data-fiscal-csrf="{{ csrf_token() }}">
+                  <button class="btn btn-sm btn-outline-primary" type="submit">
+                    {% if row.fiscal_status_key in ['pending', 'unknown'] %}Consultar ARCA{% else %}Emitir CAE{% endif %}
+                  </button>
+                </form>
+                {% endif %}
                 {% if row.can_emit and is_admin %}
                 <form method="post" action="{{ url_for('company_billing.business_billing_issue_sale_document', sale_id=row.id) }}" class="d-inline">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
