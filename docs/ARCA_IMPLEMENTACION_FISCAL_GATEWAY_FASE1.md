@@ -1,87 +1,87 @@
-# Gateway fiscal ARCA multiempresa — implementación inicial
+# Gateway fiscal ARCA multiempresa — Fase 1
 
-**Estado:** infraestructura de conexión, credenciales, autenticación WSAA, cliente WSFEv1, numeración segura, reconciliación, puntos de venta y QR implementados en rama de trabajo. La emisión automática desde ventas y el PDF fiscal completo quedan bloqueados hasta completar el modelo fiscal de clientes/productos y la validación funcional de los comprobantes.
+**Estado de código:** implementado en la rama `feat/arca-fiscal-gateway-implementation` y Pull Request #412 Draft. Incluye configuración propia/delegada, bóveda cifrada, WSAA/WSFEv1, datos fiscales de emisor/receptor/productos, snapshots por venta, solicitud de CAE, conciliación, consulta de puntos de venta y PDF con QR. **No está desplegado ni validado todavía en homologación.** No cargar certificados reales hasta que CI, pruebas automatizadas y revisión estén aprobados.
 
-## Principio de identidad fiscal
+## Identidad fiscal y modalidades
 
-Cada conexión pertenece a una única empresa StockArMobile (company_id). El CUIT emisor se obtiene del CUIT fiscal de esa empresa y se vuelve a validar antes de usar la conexión.
+Cada conexión pertenece a una única empresa StockArMobile (`company_id`). El CUIT emisor se obtiene del CUIT fiscal del comercio y se vuelve a validar antes de cada operación.
 
-- **Propia:** el titular del certificado debe coincidir con el CUIT emisor de la empresa.
-- **Delegada:** el certificado pertenece al CUIT operador configurado por StockArMobile; la autenticación WSFE se efectúa en nombre del CUIT emisor de la empresa representada. La delegación formal del servicio debe existir en ARCA.
-- El CUIT operador nunca reemplaza al CUIT emisor en Auth.Cuit ni en el comprobante.
+- **Propia:** el titular del certificado debe coincidir con el CUIT emisor del comercio.
+- **Delegada:** el certificado debe pertenecer al CUIT operador configurado en `ARCA_OPERATOR_CUIT`; la solicitud WSFE se realiza en nombre del CUIT emisor del comercio representado.
+- El CUIT operador no reemplaza al CUIT emisor en `Auth.Cuit`, el comprobante, el QR ni el PDF.
+- La confirmación de delegación en StockArMobile registra que el administrador completó el trámite formal. No consulta automáticamente el Administrador de Relaciones de ARCA.
 
-## Persistencia y seguridad
+## Persistencia y secretos
 
-Se separa el ciclo fiscal del centro de documentos comerciales existente. BusinessDocument continúa siendo un documento interno y no representa una autorización ARCA. Los documentos fiscales se registran en fiscal_documents y su historial en fiscal_document_events.
+La integración fiscal se separa de los documentos comerciales internos. `BusinessDocument` no es un comprobante autorizado por ARCA. El ciclo fiscal se conserva en estas tablas:
 
-Las tablas nuevas son:
+- `fiscal_connections`: modo, ambiente, CUIT emisor/operador, estado y bloqueo durable de emisión.
+- `fiscal_credentials`: certificado X.509 y clave privada cifrados, huella, titular, CUIT y vigencia.
+- `fiscal_auth_tickets`: token/firma WSAA cifrados, expiración y versión de clave.
+- `fiscal_points_of_sale`: puntos de venta ARCA asociados opcionalmente a sucursales.
+- `fiscal_documents`: idempotencia, ambiente, tipo, punto de venta, número, CAE, importes, solicitud y estado.
+- `fiscal_document_events`: eventos de auditoría sin guardar tokens, firmas ni claves.
 
-- fiscal_connections: modo propio/delegado, ambiente, CUIT emisor/operador, estado y bloqueo duradero de emisión.
-- fiscal_credentials: certificado y clave privada cifrados, huella, titular, CUIT y vigencia.
-- fiscal_auth_tickets: tickets WSAA cifrados, vencimiento y versión de clave de cifrado.
-- fiscal_points_of_sale: puntos de venta ARCA asignables a sucursales.
-- fiscal_documents: idempotencia, numeración, importes, CAE, estado y huella/payload de la solicitud.
-- fiscal_document_events: historial operativo sin tokens, firmas ni claves.
+La clave maestra Fernet no se guarda en PostgreSQL, `preferences_json`, logs ni Git. Variables que deberán configurarse en el gestor seguro del entorno cuando se autorice esa etapa:
 
-La clave maestra Fernet no se guarda en la base. En cada entorno debe configurarse en el almacén seguro de variables:
+- `ARCA_CREDENTIALS_MASTER_KEY`: clave Fernet para la versión `v1`.
+- `ARCA_CREDENTIALS_KEY_VERSION`: versión activa, por defecto `v1`.
+- `ARCA_CREDENTIALS_MASTER_KEY_<VERSION>`: nombre usado para conservar claves históricas versionadas.
+- `ARCA_OPERATOR_CUIT`: CUIT del operador de StockArMobile, requerido solo para modo delegado.
 
-- ARCA_CREDENTIALS_MASTER_KEY: clave Fernet para la versión v1.
-- ARCA_CREDENTIALS_KEY_VERSION: versión activa; por defecto v1.
-- Para versionado futuro, las claves históricas se configuran como ARCA_CREDENTIALS_MASTER_KEY_<VERSION_EN_MAYÚSCULAS>.
-- ARCA_OPERATOR_CUIT: CUIT del operador de StockArMobile, requerido únicamente para el modo delegado.
+Perder una clave histórica impide descifrar las credenciales y tickets que se cifraron con ella. La rotación de claves requiere una migración/re-cifrado controlado que conserve temporalmente ambas versiones.
 
-La clave Fernet debe generarse fuera del repositorio, guardarse en el gestor de secretos del entorno y conservarse mediante un procedimiento seguro de recuperación. Perderla impide descifrar las credenciales cifradas con esa versión. No agregarla a .env, GitHub, logs, tickets de soporte ni preferencias del comercio. El cambio de versión requiere conservar la clave antigua durante la migración/re-cifrado de todas las credenciales y tickets.
+El endpoint autenticado de administración valida PEM X.509, vigencia, CUIT titular y correspondencia entre certificado y clave antes de cifrar. La clave privada no vuelve en respuestas ni se registra en logs. Los viejos campos libres de certificado/CAE en `billing_business.electronic` se ocultan y dejaron de ser el mecanismo de credenciales.
 
-Las credenciales se reciben únicamente por el endpoint autenticado de administración de la empresa, se validan (PEM X.509, vigencia, CUIT, correspondencia certificado/clave) y se cifran antes de persistirse. La clave privada nunca se devuelve en respuestas ni se escribe en logs.
+## Pantalla y API administrativa
 
-## Rutas de configuración
+Las rutas usan el blueprint de administración bajo `/admin`, requieren autenticación de administrador de la empresa y CSRF en POST/PATCH.
 
-Las siguientes rutas están montadas bajo /admin y requieren una sesión autenticada de administrador de la empresa. Las operaciones POST/PATCH están protegidas por CSRF.
+- `GET /admin/facturacion/arca/api/estado`: estado, huella, vigencia, CUITs y puntos sincronizados; no devuelve secretos.
+- `POST /admin/facturacion/arca/api/conexion`: `{"mode":"own|delegated","environment":"homologacion|produccion"}`.
+- `POST /admin/facturacion/arca/api/credenciales`: recibe `certificate_pem` y `private_key_pem`; la pantalla lee los archivos localmente y los envía por HTTPS para validación/cifrado.
+- `POST /admin/facturacion/arca/api/delegacion/confirmar`: `{"confirm":true}`, solamente después de la delegación formal en ARCA.
+- `POST /admin/facturacion/arca/api/probar`: prueba WSAA y una consulta WSFEv1.
+- `POST /admin/facturacion/arca/api/puntos-de-venta/sincronizar`: sincroniza los puntos informados por ARCA.
+- `PATCH /admin/facturacion/arca/api/puntos-de-venta/<id>/sucursal`: asigna un punto a una sucursal de la misma empresa; cada sucursal solo puede quedar asociada a un punto por conexión.
 
-- GET /admin/facturacion/arca/api/estado: estado, huella, vigencia, CUITs y puntos sincronizados; nunca devuelve material de credenciales.
-- POST /admin/facturacion/arca/api/conexion: JSON { "mode": "own|delegated", "environment": "homologacion|produccion" }.
-- POST /admin/facturacion/arca/api/credenciales: JSON con certificate_pem y private_key_pem. Se recomienda cargar los archivos PEM desde la pantalla de integración; no copiar claves a chats.
-- POST /admin/facturacion/arca/api/delegacion/confirmar: JSON { "confirm": true }. Solo se ejecuta después de completar la delegación real del servicio WSFE en ARCA.
-- POST /admin/facturacion/arca/api/probar: autentica con WSAA y llama a WSFEv1 para comprobar la conexión y consultar los puntos de venta.
-- POST /admin/facturacion/arca/api/puntos-de-venta/sincronizar: trae los puntos informados por ARCA y conserva la asignación local de sucursal.
-- PATCH /admin/facturacion/arca/api/puntos-de-venta/<id>/sucursal: JSON { "branch_id": <id|null> }; el backend valida que la sucursal pertenezca al mismo comercio.
+Al cambiar modo, ambiente o CUIT, la configuración invalida credenciales, tickets y mapeos de POS anteriores. No permite cambiar la identidad/ambiente mientras existan intentos fiscales pendientes o indeterminados.
 
-## Clientes SOAP y emisión segura
+## Datos fiscales de clientes, productos y ventas
 
-- WSAAClient genera un TRA de corta duración, lo firma como CMS/PKCS#7 con el certificado y clave privada y obtiene el ticket de acceso.
-- WSFEv1Client implementa llamadas SOAP 1.1, consulta de último comprobante autorizado, consulta de comprobante, consulta de puntos de venta y solicitud de CAE.
-- El validador exige una sola factura por llamada, fecha y concepto válidos, CondicionIVAReceptorId, importes finitos, cuadre de totales y consistencia de las líneas de IVA/tributos.
-- FiscalAuthorizationService toma el siguiente número desde ARCA, persiste el intento antes del envío y usa clave idempotente. Ante un timeout no reenvía a ciegas: consulta el comprobante y conserva el estado indeterminado si no puede confirmar el resultado.
-- Una conexión mantiene un bloqueo fiscal hasta que se resuelve el intento. Un rechazo permite corregir y volver a intentar con otra clave idempotente, reutilizando el mismo número solo cuando ARCA confirmó el rechazo.
-- qr_service.py genera el JSON/URL/PNG QR oficial únicamente para documentos con estado authorized y CAE de 14 dígitos.
+Se añadieron campos explícitos, distintos de los impuestos comerciales existentes:
 
-## Ambientes y delegación formal
+- En clientes: razón social/nombre fiscal, tipo y número de documento y condición frente al IVA.
+- En productos: tratamiento (gravado, exento o no gravado), código de alícuota ARCA y si el precio ya incluye IVA.
+- En ventas y renglones: snapshots de identidad del receptor y de tratamiento/alícuota por producto, capturados al crear o actualizar la operación.
 
-Los endpoints SOAP están separados para homologación y producción. El certificado de homologación debe obtenerse y asociarse al servicio WSFE desde las herramientas de prueba de ARCA. En producción, el certificado y la relación de servicio deben habilitarse mediante los mecanismos oficiales de ARCA. En el modo delegado, el CUIT emisor debe delegar el servicio WSFE al CUIT operador; la marca de confirmación en StockArMobile es una constancia operativa, no una validación automática de la delegación en los sistemas de ARCA.
+Las ventas históricas que no tienen fotografía fiscal no se completan retroactivamente ni se facturan automáticamente: el constructor las rechaza hasta que exista una venta nueva con datos verificables. Tampoco infiere IVA ARCA desde `Product.tax` ni desde el total comercial.
 
-No cargar certificados de producción ni cambiar el entorno de una empresa hasta completar pruebas de homologación. Cambiar modo, ambiente, CUIT emisor u operador invalida las credenciales/tickets de la conexión anterior.
+## Solicitud de autorización y control de duplicados
 
-## Alcance que sigue bloqueado deliberadamente
+- `WSAAClient` genera un TRA de corta duración y lo firma CMS/PKCS#7 con el certificado de la conexión.
+- `WSFEv1Client` implementa SOAP 1.1 para WSFEv1, obtiene parámetros de IVA, consulta puntos de venta, último comprobante y comprobante, y solicita CAE.
+- `FiscalInvoiceBuilder` arma Factura A/B/C con los datos fiscales capturados. Verifica CUIT emisor/receptor, condición IVA, alícuotas, importes, fechas, tratamiento de líneas, IVA y cuadre con el total comercial. No cubre aún notas de crédito/débito.
+- La condición IVA del receptor y las alícuotas se contrastan con tablas consultadas a ARCA antes de reservar numeración.
+- `FiscalAuthorizationService` serializa la emisión por conexión, toma el número desde ARCA, persiste el intento antes de solicitar CAE y usa idempotencia. Ante timeout o respuesta incierta consulta el comprobante; no reenvía a ciegas.
+- Un resultado pendiente/indeterminado bloquea nuevas emisiones en esa conexión hasta conciliar. Solo un rechazo confirmado permite corregir y volver a intentar con otro fingerprint, reutilizando el número no consumido.
+- El botón **Emitir CAE / Consultar ARCA** está separado del documento comercial interno.
+- El PDF fiscal se genera únicamente para documentos con estado `authorized`, CAE válido y QR versión 1 según el esquema oficial de ARCA.
 
-El gateway ya puede recibir un payload WSFEv1 completo desde un servicio de negocio confiable, pero no se conectó todavía al botón actual de emisión de ventas. El modelo comercial actual no aporta de forma completa y confiable, para cada venta histórica/nueva:
+## Alcance no habilitado todavía
 
-- documento y condición frente al IVA del receptor;
-- nombre/razón social y domicilio fiscal del receptor;
-- tratamiento tributario y alícuota aplicable por ítem;
-- discriminación de bases imponibles, IVA y tributos;
-- snapshot inmutable de los renglones y totales que se autorizarán.
+- No se conectaron certificados ni CUITs reales.
+- No se validó la delegación consultando ARCA; la confirmación es administrativa y exige completar el trámite externo.
+- No se ejecutaron todavía pruebas de homologación con WSAA/WSFEv1 reales.
+- No se habilitó emisión en producción ni se desplegó la migración en Render.
+- No se implementaron CAEA, notas de crédito/débito, Factura E, WSMTXCA ni envío automático fiscal por email/WhatsApp.
+- El flujo actual se limita a Facturas A/B/C por WSFEv1 y totales globales de impuesto; no transmite detalle comercial completo por línea como WSMTXCA.
 
-No se debe inferir esta información desde el campo comercial Product.tax o desde el total de la venta. Antes de habilitar emisión desde el POS hay que incorporar los campos fiscales al maestro de clientes/productos, guardar snapshots de impuestos por línea al confirmar la venta y validar la letra/tipo de comprobante contra las condiciones fiscales de emisor y receptor. La autorización fiscal debe ser un paso explícito distinto del documento interno existente.
+La integración deberá superar las pruebas de CI, compilación, migraciones y regresión antes de habilitarse. Después habrá que probarla con certificados de homologación y CUITs de prueba, revisar cada resultado/CAE/QR y recién entonces planificar producción.
 
-Tampoco se activó CAEA ni se implementó WSMTXCA. WSFEv1 se usa para comprobantes sin detalle de ítems; cuando el requisito sea transmitir detalle de ítems para los tipos alcanzados, evaluar WSMTXCA con su manual y pruebas específicas.
+## Referencias oficiales
 
-## Validación y despliegue
-
-El baseline anterior a esta implementación en Codespaces fue: **1.278 passed, 4 skipped, 0 failed**. Es una referencia inicial, no valida estos cambios nuevos. La rama debe pasar Actions (compilación, auditoría de dependencias, seguridad estática, chequeo de una sola cabeza Alembic y suite completa) y las nuevas pruebas fiscales deben ejecutarse en Codespaces. No ejecutar migraciones contra producción ni desplegar hasta que esas verificaciones estén verdes y se revise el diff.
-
-## Fuentes oficiales de referencia
-
-- ARCA — Webservices de factura electrónica: https://www.arca.gob.ar/ws/documentacion/ws-factura-electronica.asp
-- ARCA — Homologación externa y manuales de desarrollador: https://www.arca.gob.ar/ws/documentacion/homologacion-externa.asp
-- ARCA — Especificación QR: https://www.arca.gob.ar/fe/qr/documentos/QRespecificaciones.pdf
-- ARCA — Consideraciones para solicitud de autorización y puesta a disposición del comprobante: https://www.arca.gob.ar/fe/emision-autorizacion/consideraciones.asp
+- ARCA — Webservices y documentación de factura electrónica: https://www.arca.gob.ar/ws/documentacion/ws-factura-electronica.asp
+- ARCA — Homologación externa y manuales: https://www.arca.gob.ar/ws/documentacion/homologacion-externa.asp
+- ARCA — Especificación del QR: https://www.arca.gob.ar/fe/qr/documentos/QRespecificaciones.pdf
+- ARCA — Comprobantes según condición del emisor/receptor: https://www.arca.gob.ar/fe/ayuda/comprobantes.asp
