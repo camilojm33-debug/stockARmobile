@@ -100,7 +100,7 @@ En Codespaces, con bases exclusivamente locales y credenciales ficticias:
 
 - `python -m pytest -q tests/fiscal tests/test_sales_services.py`: 97 aprobadas, 0 fallidas.
 - `python -m pytest -q tests/fiscal`: 74 aprobadas, 0 fallidas.
-- `python -m pytest -q`: una ejecución anterior a los últimos ajustes fiscales obtuvo 1.346 aprobadas, 4 omitidas y 0 fallidas; la ejecución del estado final está pendiente de completar.
+- `python -m pytest -q`: 1.355 aprobadas, 4 omitidas y 0 fallidas.
 - `python -m pytest -q tests/postgresql_fiscal_scenarios.py` con PostgreSQL 16 desechable: 4 aprobadas; incluye procesos simultáneos con claves iguales/distintas, independencia entre empresas y lectura de bloqueo previamente cargado. No cubre todos los escenarios de concurrencia.
 - `python -m flask --app app db heads`: una cabeza, `20261202_01_fiscal_attempts`.
 - `python -m flask --app app db upgrade`: cadena completa desde bases vacías SQLite y PostgreSQL 16. En ambos motores se probó además la migración fiscal con un rechazo existente, conservación de su contenido y restricción de número activo duplicado.
