@@ -135,7 +135,7 @@ class FiscalInvoiceBuilder:
             treatment = getattr(item, "fiscal_iva_treatment_snapshot", None)
             rate_id_raw = getattr(item, "fiscal_iva_rate_id_snapshot", None)
             includes_iva = getattr(item, "fiscal_price_includes_iva_snapshot", None)
-            if treatment not in {"gravado", "exento", "no_gravado"}:
+            if document_class != "C" and treatment not in {"gravado", "exento", "no_gravado"}:
                 raise FiscalAuthorizationError(
                     f"El producto del renglón {index} no tenía tratamiento fiscal IVA configurado al confirmar la venta."
                 )
