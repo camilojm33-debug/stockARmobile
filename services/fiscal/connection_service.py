@@ -93,6 +93,16 @@ def store_credentials(db_session, *, company_id: int, connection_id: int, certif
     connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company_id).with_for_update().first()
     if connection is None:
         raise FiscalTenantError("La conexión fiscal no pertenece a esta empresa.")
+    from app import FiscalDocument
+    pending_document = FiscalDocument.query.filter(
+        FiscalDocument.company_id == company_id,
+        FiscalDocument.connection_id == connection.id,
+        FiscalDocument.status.in_({"pending", "unknown"}),
+    ).first()
+    if pending_document is not None:
+        raise FiscalConfigurationError(
+            "No se puede reemplazar el certificado mientras haya un comprobante pendiente/indeterminado. Primero conciliá el CAE con ARCA."
+        )
     expected_cuit = expected_certificate_cuit(connection)
     inspected = inspect_certificate(certificate_pem, private_key_pem, expected_cuit=expected_cuit)
     # A changed certificate invalidates the previous WSAA ticket cache.
