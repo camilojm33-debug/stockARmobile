@@ -219,6 +219,18 @@ class WSFEv1Client:
     def available_points(self, *, auth: dict) -> dict:
         return self.call("FEParamGetPtosVenta", arguments={"Auth": auth})
 
+    def available_vat_rates(self, *, auth: dict) -> dict:
+        return self.call("FEParamGetTiposIva", arguments={"Auth": auth})
+
+    def receiver_iva_conditions(self, *, auth: dict, document_class: str) -> dict:
+        normalized = (document_class or "").strip().upper()
+        if normalized not in {"A", "B", "C", "M"}:
+            raise ValueError("Clase de comprobante no válida para consultar condiciones IVA.")
+        return self.call("FEParamGetCondicionIvaReceptor", arguments={
+            "Auth": auth,
+            "ClaseCmp": normalized,
+        })
+
     def last_authorized(self, *, auth: dict, pos_number: int, cbte_tipo: int) -> dict:
         return self.call("FECompUltimoAutorizado", arguments={
             "Auth": auth, "PtoVta": int(pos_number), "CbteTipo": int(cbte_tipo),
