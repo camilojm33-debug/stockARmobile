@@ -328,6 +328,9 @@ def test_sale_service_cancel_sale_and_delete_sale_unit(monkeypatch):
     )
 
     service._lock_sale_for_update = lambda sale: sale
+    # The unit test isolates inventory/cash mechanics; fiscal-document
+    # lifecycle protection is exercised with the real database below.
+    service._ensure_fiscal_sale_mutable = lambda sale, *, operation: None
 
     # This test isolates the sale service's cancellation mechanics; CRM state
     # synchronization is covered separately with a real app/database context.
@@ -375,6 +378,106 @@ def test_sale_service_cancel_sale_and_delete_sale_unit(monkeypatch):
     assert float(draft_product.stock) == 4.0
     assert sale_delete in session.deleted
     assert any(call.get("action") == "sale_delete" for call in audit_calls)
+
+
+def test_arca_authorized_pending_and_unknown_documents_block_sale_mutations(app):
+    import pytest
+    from app import Company, FiscalConnection, FiscalDocument, Sale, db
+
+    with app.app_context():
+        company = Company(name="Fiscal sale mutation guard", active=True)
+        db.session.add(company)
+        db.session.flush()
+        sale = Sale(
+            customer="Cliente fiscal",
+            company_id=company.id,
+            status="confirmada",
+            total_amount=121,
+        )
+        connection = FiscalConnection(
+            company_id=company.id,
+            mode="own",
+            environment="homologacion",
+            issuer_cuit="20123456786",
+            status="ready",
+        )
+        db.session.add_all([sale, connection])
+        db.session.flush()
+        for index, status in enumerate(("authorized", "pending", "unknown"), start=1):
+            db.session.add(FiscalDocument(
+                company_id=company.id,
+                connection_id=connection.id,
+                source_type="sale",
+                source_id=sale.id,
+                idempotency_key=f"sale:{sale.id}:guard:{index}",
+                issuer_cuit=connection.issuer_cuit,
+                environment=connection.environment,
+                cbte_tipo=6,
+                pos_number=1,
+                cbte_number=index,
+                status=status,
+                currency_code="PES",
+                exchange_rate=1,
+                total_amount=121,
+                request_fingerprint=f"{index:064d}",
+            ))
+        db.session.flush()
+
+        for operation in ("edit", "cancel", "annul"):
+            with pytest.raises(ValueError, match="ARCA|CAE"):
+                SaleService._ensure_fiscal_sale_mutable(sale, operation=operation)
+        with pytest.raises(ValueError, match="eliminar físicamente"):
+            SaleService._ensure_fiscal_sale_mutable(sale, operation="delete")
+        db.session.rollback()
+
+
+def test_rejected_arca_document_allows_sale_correction_but_preserves_audit_link(app):
+    import pytest
+    from app import Company, FiscalConnection, FiscalDocument, Sale, db
+
+    with app.app_context():
+        company = Company(name="Fiscal rejected sale guard", active=True)
+        db.session.add(company)
+        db.session.flush()
+        sale = Sale(
+            customer="Cliente fiscal rechazado",
+            company_id=company.id,
+            status="confirmada",
+            total_amount=121,
+        )
+        connection = FiscalConnection(
+            company_id=company.id,
+            mode="own",
+            environment="homologacion",
+            issuer_cuit="20123456786",
+            status="ready",
+        )
+        db.session.add_all([sale, connection])
+        db.session.flush()
+        db.session.add(FiscalDocument(
+            company_id=company.id,
+            connection_id=connection.id,
+            source_type="sale",
+            source_id=sale.id,
+            idempotency_key=f"sale:{sale.id}:rejected",
+            issuer_cuit=connection.issuer_cuit,
+            environment=connection.environment,
+            cbte_tipo=6,
+            pos_number=1,
+            cbte_number=1,
+            status="rejected",
+            currency_code="PES",
+            exchange_rate=1,
+            total_amount=121,
+            request_fingerprint="r" * 64,
+        ))
+        db.session.flush()
+
+        for operation in ("edit", "cancel", "annul"):
+            SaleService._ensure_fiscal_sale_mutable(sale, operation=operation)
+        with pytest.raises(ValueError, match="eliminar físicamente"):
+            SaleService._ensure_fiscal_sale_mutable(sale, operation="delete")
+        db.session.rollback()
 
 def test_sale_lifecycle_lock_refreshes_authoritative_sale_state_and_items(app):
     from sqlalchemy import update
