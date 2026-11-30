@@ -77,7 +77,7 @@ def validate_invoice_request(payload: dict) -> dict:
     if count != 1 or len(detail_rows) != 1:
         raise FiscalAuthorizationError("Por seguridad, cada solicitud autoriza exactamente un comprobante.")
     row = detail_rows[0]
-    required = ("Concepto", "DocTipo", "DocNro", "CbteDesde", "CbteHasta", "CbteFch", "ImpTotal", "ImpTotConc", "ImpNeto", "ImpOpEx", "ImpIVA", "ImpTrib", "MonId", "MonCotiz")
+    required = ("Concepto", "DocTipo", "DocNro", "CbteDesde", "CbteHasta", "CbteFch", "ImpTotal", "ImpTotConc", "ImpNeto", "ImpOpEx", "ImpIVA", "ImpTrib", "MonId", "MonCotiz", "CondicionIVAReceptorId")
     missing = [field for field in required if row.get(field) in (None, "")]
     if missing:
         raise FiscalAuthorizationError("Faltan campos obligatorios del comprobante: " + ", ".join(missing))
@@ -149,7 +149,7 @@ class WSFEv1Client:
     def consult_document(self, *, auth: dict, pos_number: int, cbte_tipo: int, cbte_number: int) -> dict:
         return self.call("FECompConsultar", arguments={
             "Auth": auth,
-            " FeCompConsReq": {
+            "FeCompConsReq": {
                 "CbteTipo": int(cbte_tipo),
                 "CbteNro": int(cbte_number),
                 "PtoVta": int(pos_number),
