@@ -6840,6 +6840,100 @@ def cancel_branch_vendor_checkout():
     return redirect(url_for("ai_agents.agent", agent="vendedor", branch_id=branch.id, _anchor="branch-vendors"))
 
 
+
+
+@bp.post("/facturacion/arca/api/puntos-de-venta/sincronizar")
+@business_billing_admin_required
+def arca_fiscal_sync_points_of_sale():
+    from app import FiscalConnection, FiscalPointOfSale, db
+    from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
+    from services.fiscal.exceptions import FiscalError
+    from services.fiscal.wsaa_client import WSAAClient
+    from services.fiscal.wsfev1_client import WSFEv1Client
+
+    company_id = getattr(current_user, "company_id", None)
+    try:
+        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        credentials = load_credentials(company_id=company_id, connection_id=connection.id)
+        ticket = get_or_refresh_ticket(
+            db.session, company_id=company_id, connection=connection,
+            credentials=credentials, wsaa_client=WSAAClient(),
+        )
+        auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
+        response = WSFEv1Client(environment=connection.environment).available_points(auth=auth)
+        result = response.get("ResultGet") or {}
+        remote_points = result.get("PtoVenta") or []
+        if isinstance(remote_points, dict):
+            remote_points = [remote_points]
+        synced = []
+        for remote in remote_points:
+            try:
+                number = int(remote.get("Nro"))
+            except (TypeError, ValueError):
+                continue
+            blocked = str(remote.get("Bloqueado") or "").strip().upper() in {"S", "SI", "TRUE", "1"}
+            baja = str(remote.get("FchBaja") or "").strip()
+            is_active = not blocked and baja in {"", "0", "00000000"}
+            row = FiscalPointOfSale.query.filter_by(
+                company_id=company_id, connection_id=connection.id, pos_number=number
+            ).first()
+            if row is None:
+                row = FiscalPointOfSale(
+                    company_id=company_id, connection_id=connection.id,
+                    pos_number=number, description=f"Punto de venta {number}",
+                    active=is_active,
+                )
+                db.session.add(row)
+            else:
+                row.active = is_active
+            row.description = row.description or f"Punto de venta {number}"
+            synced.append({"number": number, "active": bool(row.active), "branch_id": row.branch_id})
+        db.session.commit()
+        return jsonify({"success": True, "synced_count": len(synced), "points_of_sale": synced})
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("No se pudieron sincronizar puntos de venta ARCA para company_id=%s", company_id)
+        return jsonify({"success": False, "error": "No se pudieron sincronizar los puntos de venta de ARCA."}), 502
+
+
+@bp.patch("/facturacion/arca/api/puntos-de-venta/<int:point_id>/sucursal")
+@business_billing_admin_required
+def arca_fiscal_map_point_of_sale(point_id):
+    from app import Branch, FiscalPointOfSale, db
+
+    company_id = getattr(current_user, "company_id", None)
+    point = FiscalPointOfSale.query.filter_by(id=point_id, company_id=company_id).first_or_404()
+    payload = request.get_json(silent=True) or {}
+    raw_branch_id = payload.get("branch_id")
+    branch = None
+    if raw_branch_id not in (None, "", 0, "0"):
+        try:
+            branch_id = int(raw_branch_id)
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "La sucursal indicada no es válida."}), 400
+        branch = Branch.query.filter_by(id=branch_id, company_id=company_id).first()
+        if branch is None:
+            return jsonify({"success": False, "error": "La sucursal no pertenece a esta empresa."}), 400
+        duplicate = FiscalPointOfSale.query.filter(
+            FiscalPointOfSale.company_id == company_id,
+            FiscalPointOfSale.connection_id == point.connection_id,
+            FiscalPointOfSale.branch_id == branch.id,
+            FiscalPointOfSale.id != point.id,
+        ).first()
+        if duplicate:
+            return jsonify({"success": False, "error": "La sucursal ya está asignada a otro punto de venta."}), 409
+    point.branch_id = branch.id if branch else None
+    db.session.commit()
+    return jsonify({
+        "success": True,
+        "point_of_sale": point.pos_number,
+        "branch_id": point.branch_id,
+        "branch_name": branch.name if branch else None,
+    })
+
 # ---------------------------------------------------------------------------
 # ARCA fiscal gateway configuration. Credentials are accepted only over this
 # authenticated tenant-admin endpoint and encrypted before database storage.
