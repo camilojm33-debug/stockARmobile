@@ -69,6 +69,51 @@ class SaleService:
         self._cart_key = cart_key
         self._to_decimal = to_decimal
 
+    @staticmethod
+    def _ensure_fiscal_sale_mutable(sale, *, operation: str) -> None:
+        """Protect a sale linked to an ARCA document from silent mutation.
+
+        An authorized CAE must be corrected with a credit note, not by
+        rewriting the originating sale. Pending/unknown attempts must first
+        be reconciled with ARCA. Even rejected documents keep their source
+        link for audit and therefore prevent physical deletion.
+        """
+        from app import FiscalDocument
+
+        documents = FiscalDocument.query.filter_by(
+            company_id=getattr(sale, "company_id", None),
+            source_type="sale",
+            source_id=getattr(sale, "id", None),
+        ).all()
+        if operation == "delete" and documents:
+            raise ValueError(
+                "No se puede eliminar físicamente una venta vinculada a un intento fiscal ARCA. "
+                "Conservá el historial del comprobante y su auditoría."
+            )
+
+        blocking = next(
+            (
+                document for document in reversed(documents)
+                if (getattr(document, "status", "") or "").strip().lower()
+                in {"authorized", "pending", "unknown"}
+            ),
+            None,
+        )
+        if blocking is None:
+            return
+
+        status = (getattr(blocking, "status", "") or "").strip().lower()
+        if status == "authorized":
+            raise ValueError(
+                "La venta tiene un comprobante autorizado por ARCA (CAE). "
+                "No se puede editar ni anular la venta original: la corrección fiscal requiere una nota de crédito "
+                "y un nuevo comprobante. Esa función todavía no está habilitada."
+            )
+        raise ValueError(
+            "La venta tiene un intento ARCA pendiente o indeterminado. "
+            "Primero consultá y conciliá su resultado con ARCA; no edites ni anules la operación mientras tanto."
+        )
+
     def create_sale_from_items(self, *, items, data, json_response=False, trusted_line_snapshots=None):
         from app import CashMovement, Client, Payment, Sale, SaleItem, db, record_audit, scope_query_to_company, utcnow
 
@@ -551,6 +596,7 @@ class SaleService:
         # authoritative sale row before reading its items or touching stock/cash.
         ValidationService.validate_edit_reason(reason)
         sale = self._lock_sale_for_update(sale)
+        self._ensure_fiscal_sale_mutable(sale, operation="edit")
 
         # A cancelled sale is immutable: editing it would reverse/reapply stock and
         # rewrite cash movements while leaving its cancelled status intact.
@@ -835,6 +881,7 @@ class SaleService:
         from app import db, record_audit
 
         sale = self._lock_sale_for_update(sale)
+        self._ensure_fiscal_sale_mutable(sale, operation="cancel")
         ValidationService.validate_cancel_status(getattr(sale, "status", None))
         from cash_treasury import reverse_sale_financial_movements
         reverse_sale_financial_movements(sale, reason="cancelación")
@@ -854,6 +901,7 @@ class SaleService:
 
         ValidationService.validate_delete_role(getattr(current_user, "role", None))
         sale = self._lock_sale_for_update(sale)
+        self._ensure_fiscal_sale_mutable(sale, operation="annul")
         ValidationService.validate_annul_status(
             getattr(sale, "status", None),
             comprobante_emitido=bool(getattr(sale, "comprobante_emitido", False)),
@@ -888,6 +936,7 @@ class SaleService:
 
         ValidationService.validate_delete_role(getattr(current_user, "role", None))
         sale = self._lock_sale_for_update(sale)
+        self._ensure_fiscal_sale_mutable(sale, operation="delete")
         if not ValidationService.can_hard_delete(getattr(sale, "status", None)):
             raise ValueError(
                 "Las ventas confirmadas no se eliminan físicamente. Deben anularse para conservar el historial."
