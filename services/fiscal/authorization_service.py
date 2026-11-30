@@ -213,17 +213,13 @@ class FiscalAuthorizationService:
             raise FiscalAuthorizationError("Se requiere una clave de idempotencia de hasta 128 caracteres.")
         company, connection = resolve_connection(company_id=company_id, require_ready=True)
         issuer_cuit = connection.issuer_cuit
-        if branch_id is not None:
-            from app import Branch
-            if Branch.query.filter_by(id=branch_id, company_id=company_id, active=True).first() is None:
-                raise FiscalTenantError("La sucursal indicada no pertenece a esta empresa.")
-        pos = FiscalPointOfSale.query.filter_by(
-            company_id=company_id, connection_id=connection.id, pos_number=int(pos_number), active=True
-        ).first()
-        if pos is None:
-            raise FiscalConfigurationError("El punto de venta ARCA no está registrado y activo para esta empresa.")
-
         existing = FiscalDocument.query.filter_by(company_id=company_id, idempotency_key=key).first()
+        if existing is not None and (
+            existing.connection_id != connection.id
+            or existing.source_type != (source_type or "sale")[:24]
+            or existing.source_id != source_id
+        ):
+            raise FiscalTenantError("La clave de idempotencia ya está asociada a otro origen fiscal de esta empresa.")
         if existing and existing.status == "authorized":
             return existing
         if existing and existing.status == "rejected":
@@ -265,6 +261,16 @@ class FiscalAuthorizationService:
             raise FiscalAuthorizationUnknown(
                 "ARCA todavía no confirma el comprobante. Se conservó el intento y no se enviará otra vez automáticamente."
             )
+
+        if branch_id is not None:
+            from app import Branch
+            if Branch.query.filter_by(id=branch_id, company_id=company_id, active=True).first() is None:
+                raise FiscalTenantError("La sucursal indicada no pertenece a esta empresa o está inactiva.")
+        pos = FiscalPointOfSale.query.filter_by(
+            company_id=company_id, connection_id=connection.id, pos_number=int(pos_number), active=True
+        ).first()
+        if pos is None:
+            raise FiscalConfigurationError("El punto de venta ARCA no está registrado y activo para esta empresa.")
 
         try:
             normalized = validate_invoice_request(payload)
