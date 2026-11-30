@@ -1,0 +1,223 @@
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import xml.etree.ElementTree as ET
+
+import pytest
+from cryptography import x509
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+
+from services.fiscal.certificates import inspect_certificate
+from services.fiscal.credential_vault import decrypt_secret, encrypt_secret
+from services.fiscal.exceptions import (
+    FiscalConfigurationError,
+    FiscalCredentialError,
+    FiscalAuthorizationError,
+)
+from services.fiscal.wsaa_client import build_tra, sign_tra_cms
+from services.fiscal.wsfev1_client import WSFEv1Client, validate_invoice_request
+
+
+def _certificate_pair(cuit="20-12345678-9", *, valid_days=30):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.now(timezone.utc)
+    subject = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, "StockArMobile test certificate"),
+        x509.NameAttribute(NameOID.SERIAL_NUMBER, f"CUIT {cuit}"),
+    ])
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=valid_days))
+        .sign(key, hashes.SHA256())
+    )
+    return (
+        certificate.public_bytes(serialization.Encoding.PEM),
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ),
+    )
+
+
+def test_credential_vault_encrypts_and_decrypts_with_explicit_version(monkeypatch):
+    monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setenv("ARCA_CREDENTIALS_KEY_VERSION", "v1")
+    encrypted, version = encrypt_secret("sensitive-ticket")
+    assert version == "v1"
+    assert encrypted != b"sensitive-ticket"
+    assert decrypt_secret(encrypted, version) == b"sensitive-ticket"
+
+
+def test_credential_vault_fails_closed_without_master_key(monkeypatch):
+    monkeypatch.delenv("ARCA_CREDENTIALS_MASTER_KEY", raising=False)
+    monkeypatch.setenv("ARCA_CREDENTIALS_KEY_VERSION", "v1")
+    with pytest.raises(FiscalConfigurationError):
+        encrypt_secret("private-material")
+
+
+def test_credential_vault_rejects_wrong_key(monkeypatch):
+    monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
+    encrypted, version = encrypt_secret("ticket")
+    monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
+    with pytest.raises(FiscalCredentialError):
+        decrypt_secret(encrypted, version)
+
+
+def test_certificate_inspection_checks_pair_and_tenant_cuit():
+    cert_pem, key_pem = _certificate_pair()
+    result = inspect_certificate(cert_pem, key_pem, expected_cuit="20123456789")
+    assert result["cuit"] == "20123456789"
+    assert len(result["fingerprint"]) == 64
+    assert result["not_after"] > result["not_before"]
+
+
+def test_certificate_inspection_rejects_mismatched_cuit():
+    cert_pem, key_pem = _certificate_pair()
+    with pytest.raises(FiscalCredentialError, match="CUIT titular"):
+        inspect_certificate(cert_pem, key_pem, expected_cuit="30765432109")
+
+
+def test_certificate_inspection_rejects_mismatched_private_key():
+    cert_pem, _key_pem = _certificate_pair()
+    _other_cert, other_key = _certificate_pair()
+    with pytest.raises(FiscalCredentialError, match="no corresponden"):
+        inspect_certificate(cert_pem, other_key, expected_cuit="20123456789")
+
+
+def test_wsaa_tra_has_expected_service_and_validity_window():
+    now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+    root = ET.fromstring(build_tra("wsfe", now=now))
+    assert root.tag == "loginTicketRequest"
+    assert root.findtext("./service") == "wsfe"
+    generated = datetime.fromisoformat(root.findtext("./header/generationTime"))
+    expires = datetime.fromisoformat(root.findtext("./header/expirationTime"))
+    assert generated == now - timedelta(minutes=5)
+    assert expires == now + timedelta(minutes=10)
+
+
+def test_wsaa_cms_contains_signing_certificate():
+    cert_pem, key_pem = _certificate_pair()
+    cms = sign_tra_cms(build_tra("wsfe"), cert_pem, key_pem)
+    certificates = x509.load_der_x509_certificate(cert_pem)
+    assert cms
+    assert certificates.subject
+
+
+def _valid_invoice_payload():
+    return {
+        "FeCabReq": {"CantReg": 1, "PtoVta": 3, "CbteTipo": 6},
+        "FeDetReq": {
+            "FECAEDetRequest": [{
+                "Concepto": 1,
+                "DocTipo": 99,
+                "DocNro": 0,
+                "CbteDesde": 1,
+                "CbteHasta": 1,
+                "CbteFch": "20261130",
+                "ImpTotal": "121.00",
+                "ImpTotConc": "0.00",
+                "ImpNeto": "100.00",
+                "ImpOpEx": "0.00",
+                "ImpIVA": "21.00",
+                "ImpTrib": "0.00",
+                "MonId": "PES",
+                "MonCotiz": "1",
+                "CondicionIVAReceptorId": 5,
+                "Iva": {"AlicIva": [{"Id": 5, "BaseImp": "100.00", "Importe": "21.00"}]},
+            }]
+        },
+    }
+
+
+def test_wsfe_invoice_validation_accepts_complete_single_invoice():
+    payload = validate_invoice_request(_valid_invoice_payload())
+    assert payload["FeCabReq"]["CantReg"] == 1
+    assert payload["FeDetReq"]["FECAEDetRequest"][0]["CondicionIVAReceptorId"] == 5
+
+
+def test_wsfe_invoice_validation_requires_receiver_iva_condition():
+    payload = _valid_invoice_payload()
+    del payload["FeDetReq"]["FECAEDetRequest"][0]["CondicionIVAReceptorId"]
+    with pytest.raises(FiscalAuthorizationError, match="CondicionIVAReceptorId"):
+        validate_invoice_request(payload)
+
+
+def test_wsfe_invoice_validation_rejects_total_mismatch():
+    payload = _valid_invoice_payload()
+    payload["FeDetReq"]["FECAEDetRequest"][0]["ImpTotal"] = "120.00"
+    with pytest.raises(FiscalAuthorizationError, match="total no coincide"):
+        validate_invoice_request(payload)
+
+
+def test_wsfe_invoice_validation_rejects_multiple_documents_per_request():
+    payload = _valid_invoice_payload()
+    payload["FeCabReq"]["CantReg"] = 2
+    payload["FeDetReq"]["FECAEDetRequest"].append(dict(payload["FeDetReq"]["FECAEDetRequest"][0]))
+    with pytest.raises(FiscalAuthorizationError, match="exactamente un comprobante"):
+        validate_invoice_request(payload)
+
+
+class _FakeResponse:
+    def __init__(self, content):
+        self.content = content
+
+    def raise_for_status(self):
+        return None
+
+
+class _FakeSession:
+    def __init__(self, response):
+        self.response = response
+        self.calls = []
+
+    def post(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        return self.response
+
+
+def test_wsfe_last_authorized_builds_auth_with_issuer_cuit_and_parses_response():
+    xml = b"""<?xml version="1.0"?>
+    <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+      <soap:Body><FECompUltimoAutorizadoResponse xmlns="http://ar.gov.afip.dif.FEV1/">
+        <FECompUltimoAutorizadoResult><PtoVta>3</PtoVta><CbteTipo>6</CbteTipo><CbteNro>42</CbteNro></FECompUltimoAutorizadoResult>
+      </FECompUltimoAutorizadoResponse></soap:Body></soap:Envelope>"""
+    session = _FakeSession(_FakeResponse(xml))
+    client = WSFEv1Client(environment="homologacion", session=session)
+    result = client.last_authorized(
+        auth={"Token": "token-value", "Sign": "sign-value", "Cuit": "20123456789"},
+        pos_number=3,
+        cbte_tipo=6,
+    )
+    assert result["CbteNro"] == "42"
+    body = session.calls[0][1]["data"].decode("utf-8")
+    assert "<Cuit>20123456789</Cuit>" in body
+    assert "<PtoVta>3</PtoVta>" in body
+    assert "https://wswhomo.afip.gov.ar/wsfev1/service.asmx" in session.calls[0][0]
+
+
+def test_wsfe_consulta_uses_correct_request_element():
+    xml = b"""<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+    <soap:Body><FECompConsultarResponse xmlns="http://ar.gov.afip.dif.FEV1/">
+    <FECompConsultarResult><ResultGet><Resultado>A</Resultado><CodAutorizacion>12345678901234</CodAutorizacion></ResultGet></FECompConsultarResult>
+    </FECompConsultarResponse></soap:Body></soap:Envelope>"""
+    session = _FakeSession(_FakeResponse(xml))
+    client = WSFEv1Client(environment="homologacion", session=session)
+    result = client.consult_document(
+        auth={"Token": "t", "Sign": "s", "Cuit": "20123456789"},
+        pos_number=3,
+        cbte_tipo=6,
+        cbte_number=42,
+    )
+    assert result["ResultGet"]["Resultado"] == "A"
+    body = session.calls[0][1]["data"].decode("utf-8")
+    assert "<FeCompConsReq>" in body
+    assert "<CbteNro>42</CbteNro>" in body
+    assert "< FeCompConsReq>" not in body
