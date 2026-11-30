@@ -1,6 +1,7 @@
 """Small SOAP 1.1 client for the ARCA WSFEv1 business service."""
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import xml.etree.ElementTree as ET
 
