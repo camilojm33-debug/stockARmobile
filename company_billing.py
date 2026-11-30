@@ -6919,6 +6919,42 @@ def arca_fiscal_map_point_of_sale(point_id):
     })
 
 
+@bp.get("/facturacion/arca/api/comprobantes/<int:fiscal_document_id>/pdf")
+@business_billing_view_required
+def arca_fiscal_document_pdf(fiscal_document_id):
+    from app import Company, FiscalDocument, Sale
+    from services.fiscal.exceptions import FiscalAuthorizationError
+    from services.fiscal.pdf_service import build_fiscal_pdf
+
+    company_id = getattr(current_user, "company_id", None)
+    company = Company.query.filter_by(id=company_id).first_or_404()
+    document = FiscalDocument.query.filter_by(
+        id=fiscal_document_id, company_id=company.id, status="authorized"
+    ).first_or_404()
+    if document.source_type != "sale":
+        abort(404)
+    sale = Sale.query.filter_by(id=document.source_id, company_id=company.id).first_or_404()
+    config = _billing_business_config(company)
+    try:
+        pdf = build_fiscal_pdf(
+            company=company,
+            document=document,
+            sale=sale,
+            billing_config=config,
+        )
+    except FiscalAuthorizationError as exc:
+        flash(str(exc), "danger")
+        return redirect(url_for("company_billing.business_billing_hub", tab="dashboard"))
+    filename = f"ARCA_{document.issuer_cuit}_{document.pos_number:05d}_{document.cbte_number:08d}.pdf"
+    return send_file(
+        pdf,
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name=filename,
+        max_age=0,
+    )
+
+
 @bp.post("/facturacion/arca/api/ventas/<int:sale_id>/emitir")
 @business_billing_admin_required
 def arca_fiscal_issue_sale(sale_id):
