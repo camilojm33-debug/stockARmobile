@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-import os
+import base64
 
 import pytest
 from cryptography import x509
@@ -52,11 +52,34 @@ def _make_certificate(cuit):
     )
 
 
+def _set_operator_secret_env(monkeypatch, cuit):
+    certificate, private_key = _make_certificate(cuit)
+    monkeypatch.setenv("ARCA_OPERATOR_CUIT", cuit)
+    monkeypatch.setenv(
+        "ARCA_OPERATOR_CERTIFICATE_B64",
+        base64.b64encode(certificate.encode("ascii")).decode("ascii"),
+    )
+    monkeypatch.setenv(
+        "ARCA_OPERATOR_PRIVATE_KEY_B64",
+        base64.b64encode(private_key.encode("ascii")).decode("ascii"),
+    )
+    return certificate, private_key
+
+
 def _company(name, cuit):
     company = Company(name=name, tax_id=cuit, active=True)
     db.session.add(company)
     db.session.flush()
     return company
+
+
+def test_production_environment_is_locked_by_default(app, monkeypatch):
+    monkeypatch.delenv("ARCA_PRODUCTION_ENABLED", raising=False)
+    company = _company("Comercio no productivo", "20-12345678-6")
+    with pytest.raises(FiscalConfigurationError, match="bloqueada"):
+        configure_connection(
+            db.session, company=company, user_id=None, mode="own", environment="produccion"
+        )
 
 
 def test_own_connection_uses_company_cuit_as_issuer(app):
@@ -142,39 +165,75 @@ def test_credentials_for_different_tenant_are_rejected(app, monkeypatch):
         load_credentials(company_id=second.id, connection_id=connection.id)
 
 
-def test_reapplying_same_delegated_configuration_preserves_credential_and_delegation(app, monkeypatch):
-    monkeypatch.setenv("ARCA_OPERATOR_CUIT", "30-76543210-9")
+def test_delegated_operator_key_is_loaded_from_platform_secrets_not_tenant_db(app, monkeypatch):
     monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
-    company = _company("Comercio delegado persistente", "20-12345678-6")
+    certificate, private_key = _set_operator_secret_env(monkeypatch, "30-76543210-9")
+    company = _company("Comercio delegado central", "20-12345678-6")
     connection = configure_connection(
         db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
     )
-    certificate, private_key = _make_certificate("30-76543210-9")
-    credential = store_credentials(
-        db.session,
-        company_id=company.id,
-        connection_id=connection.id,
-        certificate_pem=certificate,
-        private_key_pem=private_key,
-    )
+
     confirm_delegation(db.session, company_id=company.id, connection_id=connection.id)
     db.session.commit()
-    confirmed_at = connection.delegation_confirmed_at
+    loaded = load_credentials(company_id=company.id, connection_id=connection.id)
+
+    assert connection.issuer_cuit == "20123456786"
+    assert connection.operator_cuit == "30765432109"
+    assert loaded["certificate_pem"] == certificate.encode("ascii")
+    assert loaded["private_key_pem"] == private_key.encode("ascii")
+    assert FiscalCredential.query.filter_by(company_id=company.id, connection_id=connection.id).count() == 0
 
     same_connection = configure_connection(
         db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
     )
     db.session.commit()
-
     assert same_connection.id == connection.id
     assert same_connection.status == "ready"
-    assert same_connection.delegation_confirmed_at == confirmed_at
-    assert FiscalCredential.query.filter_by(company_id=company.id, connection_id=connection.id).count() == 1
-    assert same_connection.issuer_cuit == "20123456786"
-    assert credential.certificate_cuit == "30765432109"
+    assert same_connection.delegation_confirmed_at is not None
+
+
+def test_tenant_cannot_upload_central_operator_private_key(app, monkeypatch):
+    _set_operator_secret_env(monkeypatch, "30-76543210-9")
+    company = _company("Comercio delegado", "20-12345678-6")
+    connection = configure_connection(
+        db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
+    )
+    certificate, private_key = _make_certificate("30-76543210-9")
+    with pytest.raises(FiscalConfigurationError, match="administran centralmente"):
+        store_credentials(
+            db.session,
+            company_id=company.id,
+            connection_id=connection.id,
+            certificate_pem=certificate,
+            private_key_pem=private_key,
+        )
+
+
+def test_delegation_requires_platform_operator_certificate_secrets(app, monkeypatch):
+    monkeypatch.setenv("ARCA_OPERATOR_CUIT", "30-76543210-9")
+    monkeypatch.delenv("ARCA_OPERATOR_CERTIFICATE_B64", raising=False)
+    monkeypatch.delenv("ARCA_OPERATOR_PRIVATE_KEY_B64", raising=False)
+    company = _company("Comercio sin secreto central", "20-12345678-6")
+    connection = configure_connection(
+        db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
+    )
+    with pytest.raises(FiscalCredentialError, match="ARCA_OPERATOR_CERTIFICATE_B64"):
+        confirm_delegation(db.session, company_id=company.id, connection_id=connection.id)
+
+
+def test_delegated_connection_refuses_wrong_operator_certificate_cuit(app, monkeypatch):
+    _set_operator_secret_env(monkeypatch, "20-12345678-6")
+    company = _company("Comercio con operador incorrecto", "20-12345678-6")
+    connection = configure_connection(
+        db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
+    )
+    with pytest.raises(FiscalCredentialError, match="debe ser distinta"):
+        # The configured operator and issuer are also rejected at connection creation.
+        load_credentials(company_id=company.id, connection_id=connection.id)
 
 
 def test_changing_environment_invalidates_old_certificate_and_ticket(app, monkeypatch):
+    monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
     monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
     company = _company("Comercio cambio ambiente", "20-12345678-6")
     connection = configure_connection(
