@@ -178,7 +178,13 @@ class WSFEv1Client:
     def call(self, method: str, *, arguments: dict | None = None):
         if not method or not method.replace("_", "").isalnum():
             raise ValueError("Método WSFEv1 inválido.")
+        ET.register_namespace("soap", SOAP_ENV)
+        # Put the WSFE namespace as the default namespace on the operation so
+        # its unprefixed descendants inherit the qualified form required by
+        # the official SOAP 1.1 WSDL examples.
+        ET.register_namespace("", WSFE_NS)
         envelope = ET.Element(f"{{{SOAP_ENV}}}Envelope")
+        ET.SubElement(envelope, f"{{{SOAP_ENV}}}Header")
         body = ET.SubElement(envelope, f"{{{SOAP_ENV}}}Body")
         operation = ET.SubElement(body, f"{{{WSFE_NS}}}{method}")
         for key, value in (arguments or {}).items():
