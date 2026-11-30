@@ -18,6 +18,15 @@ def normalize_cuit(value: str | int | None) -> str:
     digits = "".join(ch for ch in str(value or "") if ch.isdigit())
     if len(digits) != 11:
         raise FiscalCredentialError("La CUIT debe contener exactamente 11 dígitos.")
+    weights = (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)
+    checksum = sum(int(digit) * weight for digit, weight in zip(digits[:10], weights))
+    verifier = 11 - (checksum % 11)
+    if verifier == 11:
+        verifier = 0
+    elif verifier == 10:
+        verifier = 9
+    if int(digits[-1]) != verifier:
+        raise FiscalCredentialError("La CUIT no supera la validación de dígito verificador.")
     return digits
 
 
