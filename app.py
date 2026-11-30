@@ -3039,6 +3039,33 @@ class ClientForm(FlaskForm):
     credit_limit = DecimalField("Limite de credito", validators=[Optional(), NumberRange(min=0)], default=0)
     address = TextAreaField("Direccion", validators=[Optional()])
     city = StringField("Ciudad", validators=[Optional(), Length(max=100)])
+    fiscal_legal_name = StringField("Razón social / nombre fiscal", validators=[Optional(), Length(max=200)])
+    fiscal_doc_type = SelectField(
+        "Tipo de documento fiscal",
+        choices=[("", "Sin definir"), ("80", "CUIT"), ("86", "CUIL"), ("87", "CDI"), ("96", "DNI"), ("99", "Consumidor final")],
+        validators=[Optional()],
+        default="",
+    )
+    fiscal_doc_number = StringField("Número de documento fiscal", validators=[Optional(), Length(max=20)])
+    fiscal_iva_condition_id = SelectField(
+        "Condición frente al IVA (ARCA)",
+        choices=[
+            ("", "Sin definir"),
+            ("1", "IVA Responsable Inscripto"),
+            ("4", "IVA Sujeto Exento"),
+            ("5", "Consumidor Final"),
+            ("6", "Responsable Monotributo"),
+            ("7", "Sujeto No Categorizado"),
+            ("8", "Proveedor del Exterior"),
+            ("9", "Cliente del Exterior"),
+            ("10", "IVA Liberado - Ley 19.640"),
+            ("13", "Monotributista Social"),
+            ("15", "IVA No Alcanzado"),
+            ("16", "Monotributo Trabajador Independiente Promovido"),
+        ],
+        validators=[Optional()],
+        default="",
+    )
     notes = TextAreaField("Notas", validators=[Optional()])
     observations = TextAreaField("Observaciones", validators=[Optional()])
     account_current_enabled = BooleanField("Cuenta corriente")
