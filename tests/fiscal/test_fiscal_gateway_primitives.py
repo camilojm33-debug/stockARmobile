@@ -19,6 +19,7 @@ from services.fiscal.exceptions import (
 )
 from services.fiscal.wsaa_client import build_tra, sign_tra_cms
 from services.fiscal.wsfev1_client import WSFEv1Client, validate_invoice_request
+from services.fiscal.qr_service import build_qr_data, build_qr_url, create_qr_png
 
 
 def _certificate_pair(cuit="20-12345678-9", *, valid_days=30):
@@ -174,6 +175,63 @@ def test_wsfe_invoice_validation_requires_tribute_detail_when_amount_is_positive
     with pytest.raises(FiscalAuthorizationError, match="falta el detalle Tributos"):
         validate_invoice_request(payload)
 
+
+
+def test_wsfe_invoice_validation_rejects_non_finite_amounts():
+    payload = _valid_invoice_payload()
+    payload["FeDetReq"]["FECAEDetRequest"][0]["ImpTotal"] = "NaN"
+    with pytest.raises(FiscalAuthorizationError, match="finitos"):
+        validate_invoice_request(payload)
+
+
+def test_qr_contains_official_version_one_fields_for_authorized_cae_document():
+    from types import SimpleNamespace
+
+    document = SimpleNamespace(
+        status="authorized",
+        cae="70417054367476",
+        issuer_cuit="30-00000000-7",
+        pos_number=10,
+        cbte_tipo=1,
+        cbte_number=94,
+        total_amount=Decimal("12100.00"),
+        currency_code="PES",
+        exchange_rate=Decimal("1.000000"),
+        receiver_doc_type=80,
+        receiver_doc_number="20000000001",
+        request_payload_json='{"FeDetReq":{"FECAEDetRequest":[{"CbteFch":"20261130"}]}}',
+        issued_at=datetime(2026, 11, 30),
+    )
+    data = build_qr_data(document)
+    assert data == {
+        "ver": 1,
+        "fecha": "2026-11-30",
+        "cuit": 30000000007,
+        "ptoVta": 10,
+        "tipoCmp": 1,
+        "nroCmp": 94,
+        "importe": 12100.0,
+        "moneda": "PES",
+        "ctz": 1.0,
+        "tipoCodAut": "E",
+        "codAut": 70417054367476,
+        "tipoDocRec": 80,
+        "nroDocRec": 20000000001,
+    }
+    url = build_qr_url(document)
+    from urllib.parse import parse_qs, urlsplit
+    import base64
+    encoded = parse_qs(urlsplit(url).query)["p"][0]
+    assert json.loads(base64.b64decode(encoded).decode("utf-8")) == data
+    image = create_qr_png(document)
+    assert image.read(8) == b"\\x89PNG\\r\\n\\x1a\\n"
+
+
+def test_qr_refuses_non_authorized_document():
+    from types import SimpleNamespace
+    document = SimpleNamespace(status="pending")
+    with pytest.raises(FiscalAuthorizationError, match="Solo se puede generar QR"):
+        build_qr_data(document)
 
 def test_wsfe_invoice_validation_rejects_total_mismatch():
     payload = _valid_invoice_payload()
