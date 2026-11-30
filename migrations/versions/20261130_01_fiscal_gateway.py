@@ -104,6 +104,7 @@ def upgrade():
             sa.Column("created_at", sa.DateTime(), nullable=False, server_default=sa.func.now()),
             sa.Column("updated_at", sa.DateTime(), nullable=False, server_default=sa.func.now()),
             sa.UniqueConstraint("connection_id", "pos_number", name="uq_fiscal_pos_connection_number"),
+            sa.UniqueConstraint("connection_id", "branch_id", name="uq_fiscal_pos_connection_branch"),
         )
     _index("ix_fiscal_points_of_sale_company_id", "fiscal_points_of_sale", ["company_id"])
     _index("ix_fiscal_points_of_sale_connection_id", "fiscal_points_of_sale", ["connection_id"])
