@@ -18,7 +18,7 @@ from services.fiscal.exceptions import (
     FiscalCredentialError,
     FiscalAuthorizationError,
 )
-from services.fiscal.wsaa_client import build_tra, sign_tra_cms
+from services.fiscal.wsaa_client import WSAAClient, build_tra, sign_tra_cms
 from services.fiscal.wsfev1_client import WSFEv1Client, validate_invoice_request
 from services.fiscal.qr_service import build_qr_data, build_qr_url, create_qr_png
 
@@ -145,6 +145,54 @@ def test_wsaa_cms_contains_signing_certificate():
         assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
         with open(output_path, "rb") as stream:
             assert stream.read() == tra
+
+        metadata = subprocess.run(
+            [openssl, "cms", "-cmsout", "-print", "-inform", "DER", "-in", cms_path],
+            check=False, capture_output=True, text=True, timeout=20, shell=False,
+        )
+        assert metadata.returncode == 0
+        assert "sha1" in metadata.stdout.lower()
+
+
+def test_wsaa_login_uses_official_empty_soap_action_and_returns_ticket():
+    from datetime import datetime, timedelta, timezone
+    from urllib.parse import urlparse
+    import base64
+
+    cert_pem, key_pem = _certificate_pair()
+    expires = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(timespec="seconds")
+    ticket_xml = (
+        "<loginTicketResponse><header><expirationTime>"
+        + expires
+        + "</expirationTime></header><credentials><token>token-value</token>"
+        "<sign>sign-value</sign></credentials></loginTicketResponse>"
+    )
+    soap_response = (
+        '<?xml version="1.0"?>'
+        '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
+        '<soap:Body><loginCmsResponse xmlns="http://wsaa.view.sua.dvadac.desein.afip.gov">'
+        "<loginCmsReturn><![CDATA["
+        + ticket_xml
+        + "]]></loginCmsReturn></loginCmsResponse></soap:Body></soap:Envelope>"
+    ).encode("utf-8")
+    session = _FakeSession(_FakeResponse(soap_response))
+    result = WSAAClient(session=session).login(
+        certificate_pem=cert_pem,
+        private_key_pem=key_pem,
+        environment="homologacion",
+        service="wsfe",
+    )
+
+    assert result["token"] == "token-value"
+    assert result["sign"] == "sign-value"
+    assert result["expires_at"] > datetime.now(timezone.utc).replace(tzinfo=None)
+    url, request_kwargs = session.calls[0]
+    assert url == "https://wsaahomo.afip.gov.ar/ws/services/LoginCms"
+    assert request_kwargs["headers"]["SOAPAction"] == '""'
+    request_xml = ET.fromstring(request_kwargs["data"])
+    cms_b64 = request_xml.findtext(".//{http://wsaa.view.sua.dvadac.desein.afip.gov}in0")
+    assert cms_b64
+    assert pkcs7.load_der_pkcs7_certificates(base64.b64decode(cms_b64))
 
 
 def _valid_invoice_payload():
