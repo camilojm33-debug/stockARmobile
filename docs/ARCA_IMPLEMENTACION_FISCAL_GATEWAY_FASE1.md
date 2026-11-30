@@ -16,7 +16,7 @@ Cada conexión pertenece a una única empresa StockArMobile (`company_id`). El C
 La integración fiscal se separa de los documentos comerciales internos. `BusinessDocument` no es un comprobante autorizado por ARCA. El ciclo fiscal se conserva en estas tablas:
 
 - `fiscal_connections`: modo, ambiente, CUIT emisor/operador, estado y bloqueo durable de emisión.
-- `fiscal_credentials`: certificado X.509 y clave privada cifrados, huella, titular, CUIT y vigencia.
+- `fiscal_credentials`: certificado X.509 y clave privada cifrados por comercio, huella, titular, CUIT y vigencia. Solo se usa para modalidad propia.
 - `fiscal_auth_tickets`: token/firma WSAA cifrados, expiración y versión de clave.
 - `fiscal_points_of_sale`: puntos de venta ARCA asociados opcionalmente a sucursales.
 - `fiscal_documents`: idempotencia, ambiente, tipo, punto de venta, número, CAE, importes, solicitud y estado.
@@ -28,10 +28,13 @@ La clave maestra Fernet no se guarda en PostgreSQL, `preferences_json`, logs ni 
 - `ARCA_CREDENTIALS_KEY_VERSION`: versión activa, por defecto `v1`.
 - `ARCA_CREDENTIALS_MASTER_KEY_<VERSION>`: nombre usado para conservar claves históricas versionadas.
 - `ARCA_OPERATOR_CUIT`: CUIT del operador de StockArMobile, requerido solo para modo delegado.
+- `ARCA_OPERATOR_CERTIFICATE_B64`: certificado X.509 del operador en PEM codificado en base64; secreto central de Render.
+- `ARCA_OPERATOR_PRIVATE_KEY_B64`: clave privada PEM del operador codificada en base64; secreto central de Render.
+- `ARCA_PRODUCTION_ENABLED`: debe permanecer apagado/ausente hasta completar homologación y aprobar el paso a producción.
 
 Perder una clave histórica impide descifrar las credenciales y tickets que se cifraron con ella. La rotación de claves requiere una migración/re-cifrado controlado que conserve temporalmente ambas versiones.
 
-El endpoint autenticado de administración valida PEM X.509, vigencia, CUIT titular y correspondencia entre certificado y clave antes de cifrar. La clave privada no vuelve en respuestas ni se registra en logs. Los viejos campos libres de certificado/CAE en `billing_business.electronic` se ocultan y dejaron de ser el mecanismo de credenciales.
+El endpoint autenticado de administración valida PEM X.509, vigencia, CUIT titular y correspondencia entre certificado y clave antes de cifrar. En modalidad propia, el comercio carga su certificado y se cifra en `fiscal_credentials`. En modalidad delegada, el certificado y la clave del operador se cargan una sola vez como secretos centrales de Render y solo se leen en memoria del proceso; nunca se copian a la base de datos de cada comercio. La clave privada no vuelve en respuestas ni se registra en logs. Los viejos campos libres de certificado/CAE en `billing_business.electronic` se ocultan y dejaron de ser el mecanismo de credenciales.
 
 ## Pantalla y API administrativa
 
@@ -39,13 +42,13 @@ Las rutas usan el blueprint de administración bajo `/admin`, requieren autentic
 
 - `GET /admin/facturacion/arca/api/estado`: estado, huella, vigencia, CUITs y puntos sincronizados; no devuelve secretos.
 - `POST /admin/facturacion/arca/api/conexion`: `{"mode":"own|delegated","environment":"homologacion|produccion"}`.
-- `POST /admin/facturacion/arca/api/credenciales`: recibe `certificate_pem` y `private_key_pem`; la pantalla lee los archivos localmente y los envía por HTTPS para validación/cifrado.
+- `POST /admin/facturacion/arca/api/credenciales`: recibe `certificate_pem` y `private_key_pem` únicamente para modalidad propia; la pantalla lee los archivos localmente y los envía por HTTPS para validación/cifrado. En modalidad delegada, el comercio no carga ni recibe el certificado operador.
 - `POST /admin/facturacion/arca/api/delegacion/confirmar`: `{"confirm":true}`, solamente después de la delegación formal en ARCA.
 - `POST /admin/facturacion/arca/api/probar`: prueba WSAA y una consulta WSFEv1.
 - `POST /admin/facturacion/arca/api/puntos-de-venta/sincronizar`: sincroniza los puntos informados por ARCA.
 - `PATCH /admin/facturacion/arca/api/puntos-de-venta/<id>/sucursal`: asigna un punto a una sucursal de la misma empresa; cada sucursal solo puede quedar asociada a un punto por conexión.
 
-Al cambiar modo, ambiente o CUIT, la configuración invalida credenciales, tickets y mapeos de POS anteriores. No permite cambiar la identidad/ambiente mientras existan intentos fiscales pendientes o indeterminados.
+Al cambiar modo, ambiente o CUIT, la configuración invalida credenciales, tickets y mapeos de POS anteriores. No permite cambiar la identidad/ambiente mientras existan intentos fiscales pendientes o indeterminados. Producción permanece bloqueada por defecto: solo puede seleccionarse con `ARCA_PRODUCTION_ENABLED=true`, después de aprobar la homologación.
 
 ## Datos fiscales de clientes, productos y ventas
 
