@@ -184,8 +184,8 @@ def get_or_refresh_ticket(db_session, *, company_id: int, connection, credential
     ).with_for_update().first()
     if ticket and ticket.expires_at > now + timedelta(minutes=5):
         return {
-            "token": decrypt_secret(ticket.encrypted_token, credentials["key_version"]).decode("utf-8"),
-            "sign": decrypt_secret(ticket.encrypted_sign, credentials["key_version"]).decode("utf-8"),
+            "token": decrypt_secret(ticket.encrypted_token, ticket.key_version).decode("utf-8"),
+            "sign": decrypt_secret(ticket.encrypted_sign, ticket.key_version).decode("utf-8"),
             "expires_at": ticket.expires_at,
         }
 
@@ -207,12 +207,14 @@ def get_or_refresh_ticket(db_session, *, company_id: int, connection, credential
             service_name=connection.service_name,
             encrypted_token=token_cipher,
             encrypted_sign=sign_cipher,
+            key_version=version_a,
             expires_at=fresh["expires_at"],
         )
         db_session.add(ticket)
     else:
         ticket.encrypted_token = token_cipher
         ticket.encrypted_sign = sign_cipher
+        ticket.key_version = version_a
         ticket.expires_at = fresh["expires_at"]
         ticket.created_at = now
     db_session.flush()
