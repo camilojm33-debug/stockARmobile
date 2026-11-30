@@ -74,6 +74,14 @@ def test_credential_vault_rejects_wrong_key(monkeypatch):
         decrypt_secret(encrypted, version)
 
 
+def test_normalize_cuit_accepts_valid_check_digit_and_rejects_invalid_one():
+    from services.fiscal.certificates import normalize_cuit
+
+    assert normalize_cuit("20-12345678-6") == "20123456786"
+    with pytest.raises(FiscalCredentialError, match="dígito verificador"):
+        normalize_cuit("20-12345678-9")
+
+
 def test_certificate_inspection_checks_pair_and_tenant_cuit():
     cert_pem, key_pem = _certificate_pair()
     result = inspect_certificate(cert_pem, key_pem, expected_cuit="20123456786")
