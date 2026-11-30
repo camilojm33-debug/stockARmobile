@@ -8,7 +8,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "20261130_01_fiscal_gateway"
-down_revision = "20261123_01_quote_item_pickup"
+down_revision = "20261123_02_saas_lead_import_records"
 branch_labels = None
 depends_on = None
 
