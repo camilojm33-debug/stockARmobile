@@ -1524,6 +1524,7 @@ class FiscalDocument(db.Model):
     cae_due_date = db.Column(db.Date)
     result_code = db.Column(db.String(8))
     observations_json = db.Column(db.Text)
+    request_payload_json = db.Column(db.Text)
     request_fingerprint = db.Column(db.String(64), nullable=False)
     response_summary_json = db.Column(db.Text)
     issued_at = db.Column(db.DateTime, nullable=False, default=utcnow)
