@@ -197,7 +197,18 @@
           <div class="row g-3">
             <div class="col-md-3"><label class="form-label">CUIT</label><input class="form-control" name="tax_id" value="{{ config.fiscal.tax_id or '' }}"></div>
             <div class="col-md-3"><label class="form-label">Razón Social</label><input class="form-control" name="legal_name" value="{{ config.fiscal.legal_name or '' }}"></div>
-            <div class="col-md-3"><label class="form-label">Condición IVA</label><input class="form-control" name="iva_condition" value="{{ config.fiscal.iva_condition or '' }}"></div>
+            <div class="col-md-3"><label class="form-label">Condición IVA (descripción)</label><input class="form-control" name="iva_condition" value="{{ config.fiscal.iva_condition or '' }}" placeholder="Responsable Inscripto / Monotributo / Exento"></div>
+            <div class="col-md-3">
+              <label class="form-label" for="issuer-iva-condition-id">Condición IVA (código ARCA)</label>
+              <select class="form-select" id="issuer-iva-condition-id" name="iva_condition_id">
+                <option value="">Seleccionar condición fiscal</option>
+                <option value="1" {% if config.fiscal.iva_condition_id == 1 %}selected{% endif %}>1 · Responsable Inscripto</option>
+                <option value="4" {% if config.fiscal.iva_condition_id == 4 %}selected{% endif %}>4 · Sujeto Exento</option>
+                <option value="6" {% if config.fiscal.iva_condition_id == 6 %}selected{% endif %}>6 · Monotributo</option>
+                <option value="13" {% if config.fiscal.iva_condition_id == 13 %}selected{% endif %}>13 · Monotributista Social</option>
+                <option value="16" {% if config.fiscal.iva_condition_id == 16 %}selected{% endif %}>16 · Monotributista Trabajador Independiente</option>
+              </select>
+            </div>
             <div class="col-md-3"><label class="form-label">Ingresos Brutos</label><input class="form-control" name="gross_income" value="{{ config.fiscal.gross_income or '' }}"></div>
             <div class="col-md-3"><label class="form-label">Jurisdicción</label><input class="form-control" name="jurisdiction" value="{{ config.fiscal.jurisdiction or '' }}"></div>
             <div class="col-md-3"><label class="form-label">Inicio actividades</label><input class="form-control" type="date" name="activity_start" value="{{ config.fiscal.activity_start or '' }}"></div>
