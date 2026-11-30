@@ -75,6 +75,43 @@ class FiscalAuthorizationService:
     """Authorize one invoice at a time and never blindly repeat an ambiguous request."""
 
     @staticmethod
+    def _acquire_issuance_lock(db_session, *, company_id: int, connection_id: int, idempotency_key: str):
+        from app import FiscalConnection, FiscalDocument
+
+        connection = FiscalConnection.query.filter_by(
+            id=connection_id, company_id=company_id
+        ).with_for_update().first()
+        if connection is None:
+            raise FiscalTenantError("La conexión fiscal dejó de pertenecer a esta empresa.")
+        current_key = (connection.issuance_lock_key or "").strip()
+        if current_key and current_key != idempotency_key:
+            previous = FiscalDocument.query.filter_by(
+                company_id=company_id, idempotency_key=current_key
+            ).first()
+            # A rejected number can be corrected and re-used after ARCA rejected it.
+            if previous is None or previous.status != "rejected":
+                raise FiscalAuthorizationUnknown(
+                    "Hay una emisión fiscal pendiente o indeterminada para esta empresa. "
+                    "Primero debe reconciliarse con ARCA usando la misma clave de idempotencia."
+                )
+        connection.issuance_lock_key = idempotency_key
+        connection.issuance_lock_acquired_at = datetime.utcnow()
+        db_session.commit()
+        return connection
+
+    @staticmethod
+    def _release_issuance_lock(db_session, *, document):
+        from app import FiscalConnection
+
+        connection = FiscalConnection.query.filter_by(
+            id=document.connection_id, company_id=document.company_id,
+            issuance_lock_key=document.idempotency_key,
+        ).with_for_update().first()
+        if connection is not None:
+            connection.issuance_lock_key = None
+            connection.issuance_lock_acquired_at = None
+
+    @staticmethod
     def authorize(
         db_session,
         *,
@@ -114,6 +151,9 @@ class FiscalAuthorizationService:
             return existing
         if existing and existing.status in {"pending", "unknown"}:
             # Existing attempts are only reconciled. They are never re-submitted automatically.
+            FiscalAuthorizationService._acquire_issuance_lock(
+                db_session, company_id=company_id, connection_id=connection.id, idempotency_key=key
+            )
             credentials = load_credentials(company_id=company_id, connection_id=connection.id)
             ticket = get_or_refresh_ticket(
                 db_session, company_id=company_id, connection=connection,
@@ -152,6 +192,10 @@ class FiscalAuthorizationService:
             raise
         header = normalized["FeCabReq"]
         detail = normalized["FeDetReq"]["FECAEDetRequest"][0]
+        amount = Decimal(str(total_amount))
+        detail_total = Decimal(str(detail["ImpTotal"]))
+        if amount < 0 or abs(amount - detail_total) > Decimal("0.02"):
+            raise FiscalAuthorizationError("El total persistido de la venta no coincide con ImpTotal del pedido fiscal.")
         if int(header.get("PtoVta", -1)) != int(pos_number) or int(header.get("CbteTipo", -1)) != int(cbte_tipo):
             raise FiscalAuthorizationError("El punto de venta y el tipo de comprobante del pedido no coinciden con los parámetros de emisión.")
         if branch_id is not None and pos.branch_id not in (None, branch_id):
@@ -159,6 +203,9 @@ class FiscalAuthorizationService:
         if branch_id is not None and pos.branch_id is None:
             raise FiscalConfigurationError("El punto de venta no está asignado a la sucursal de la venta.")
 
+        FiscalAuthorizationService._acquire_issuance_lock(
+            db_session, company_id=company_id, connection_id=connection.id, idempotency_key=key
+        )
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         wsaa = wsaa_client or WSAAClient()
         ticket = get_or_refresh_ticket(
@@ -183,8 +230,15 @@ class FiscalAuthorizationService:
             "issuer_cuit": issuer_cuit, "environment": connection.environment,
             "pos_number": int(pos_number), "cbte_tipo": int(cbte_tipo), "payload": normalized,
         })
-        amount = Decimal(str(total_amount))
-        document = FiscalDocument(
+        prior_number_document = FiscalDocument.query.filter_by(
+            company_id=company_id, connection_id=connection.id, cbte_tipo=int(cbte_tipo),
+            pos_number=int(pos_number), cbte_number=next_number,
+        ).first()
+        if prior_number_document is not None and prior_number_document.status != "rejected":
+            raise FiscalAuthorizationUnknown(
+                "El próximo número ya tiene un intento previo sin rechazo confirmado. Reconciliá ese comprobante antes de continuar."
+            )
+        document = prior_number_document or FiscalDocument(
             company_id=company_id,
             connection_id=connection.id,
             branch_id=branch_id,
@@ -204,7 +258,32 @@ class FiscalAuthorizationService:
             total_amount=amount,
             request_fingerprint=fingerprint,
         )
-        db_session.add(document)
+        if prior_number_document is not None:
+            # Keep the rejected attempt and its event history, but reuse its
+            # unconsumed ARCA number after the payload has been corrected.
+            document.branch_id = branch_id
+            document.source_type = (source_type or "sale")[:24]
+            document.source_id = source_id
+            document.idempotency_key = key
+            document.issuer_cuit = issuer_cuit
+            document.environment = connection.environment
+            document.status = "pending"
+            document.receiver_doc_type = int(detail["DocTipo"])
+            document.receiver_doc_number = str(detail["DocNro"])
+            document.currency_code = str(detail.get("MonId") or "PES")[:3]
+            document.exchange_rate = Decimal(str(detail.get("MonCotiz") or "1"))
+            document.total_amount = amount
+            document.request_fingerprint = fingerprint
+            document.cae = None
+            document.cae_due_date = None
+            document.result_code = None
+            document.observations_json = None
+            document.response_summary_json = None
+            document.issued_at = datetime.utcnow()
+            document.authorized_at = None
+            _record_event(db_session, document=document, event_type="retry_after_rejection", summary="Se corrigió el comprobante rechazado y se reintentará con el mismo número ARCA.")
+        else:
+            db_session.add(document)
         db_session.flush()
         _record_event(
             db_session, document=document, event_type="authorization_started",
@@ -251,19 +330,20 @@ class FiscalAuthorizationService:
                 "No se pudo confirmar la respuesta de ARCA. El intento quedó registrado y no se repetirá para evitar comprobantes duplicados."
             ) from request_error
 
-        result = _extract_result(response)
         details = _first_item((response.get("FeDetResp") or {}).get("FECAEDetResponse"))
         # Depending on the WSDL serializer, the authorization detail is nested under FeDetResp.
         result_code = str(details.get("Resultado") or "").upper()
         if result_code == "A" and details.get("CAE"):
             FiscalAuthorizationService._mark_authorized(db_session, document, details)
             return document
-        if result_code == "R":
+        header_result = str((response.get("FeCabResp") or {}).get("Resultado") or "").upper()
+        response_errors = response.get("Errors") or {}
+        if result_code == "R" or header_result == "R" or response_errors:
             document.status = "rejected"
             document.result_code = "R"
             document.response_summary_json = json.dumps({
                 "result": "R", "observations": details.get("Observaciones") or [],
-                "errors": response.get("Errors") or [],
+                "errors": response_errors,
             }, ensure_ascii=False, default=_json_default)
             _record_event(db_session, document=document, event_type="authorization_rejected", summary="ARCA rechazó el comprobante.", details={"result": "R"})
             db_session.commit()
@@ -287,4 +367,5 @@ class FiscalAuthorizationService:
             "observations": _extract_observations(result),
         }, ensure_ascii=False, default=_json_default)
         _record_event(db_session, document=document, event_type="authorization_approved", summary="ARCA autorizó el comprobante y asignó CAE.", details={"cae_last4": (document.cae or "")[-4:]})
+        FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
         db_session.commit()
