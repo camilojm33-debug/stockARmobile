@@ -233,7 +233,7 @@ def test_qr_contains_official_version_one_fields_for_authorized_cae_document():
     encoded = parse_qs(urlsplit(url).query)["p"][0]
     assert json.loads(base64.b64decode(encoded).decode("utf-8")) == data
     image = create_qr_png(document)
-    assert image.read(8) == b"\\x89PNG\\r\\n\\x1a\\n"
+    assert image.read(8) == b"\x89PNG\r\n\x1a\n"
 
 
 def test_qr_refuses_non_authorized_document():
