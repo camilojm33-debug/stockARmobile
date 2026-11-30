@@ -153,7 +153,7 @@ class WSAAClient:
         payload = ET.tostring(envelope, encoding="utf-8", xml_declaration=True)
         headers = {
             "Content-Type": "text/xml; charset=utf-8",
-            "SOAPAction": '"loginCms"',
+            "SOAPAction": '""',
             "User-Agent": "StockArMobile-ARCA-Gateway/1.0",
         }
         try:
