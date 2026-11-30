@@ -1,13 +1,13 @@
 """Add fiscal master data and immutable sales tax snapshots.
 
-Revision ID: 20261201_01_fiscal_sales_snapshot
+Revision ID: 20261201_01_fiscal_sales
 Revises: 20261130_01_fiscal_gateway
 Create Date: 2026-11-30
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "20261201_01_fiscal_sales_snapshot"
+revision = "20261201_01_fiscal_sales"
 down_revision = "20261130_01_fiscal_gateway"
 branch_labels = None
 depends_on = None
