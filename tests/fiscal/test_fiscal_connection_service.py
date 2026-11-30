@@ -221,14 +221,16 @@ def test_delegation_requires_platform_operator_certificate_secrets(app, monkeypa
         confirm_delegation(db.session, company_id=company.id, connection_id=connection.id)
 
 
-def test_delegated_connection_refuses_wrong_operator_certificate_cuit(app, monkeypatch):
-    _set_operator_secret_env(monkeypatch, "20-12345678-6")
-    company = _company("Comercio con operador incorrecto", "20-12345678-6")
+def test_delegated_connection_rejects_certificate_with_tenant_cuit_instead_of_operator(app, monkeypatch):
+    certificate, private_key = _make_certificate("20-12345678-6")
+    monkeypatch.setenv("ARCA_OPERATOR_CUIT", "30-76543210-9")
+    monkeypatch.setenv("ARCA_OPERATOR_CERTIFICATE_B64", base64.b64encode(certificate.encode("ascii")).decode("ascii"))
+    monkeypatch.setenv("ARCA_OPERATOR_PRIVATE_KEY_B64", base64.b64encode(private_key.encode("ascii")).decode("ascii"))
+    company = _company("Comercio con certificado equivocado", "20-12345678-6")
     connection = configure_connection(
         db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
     )
-    with pytest.raises(FiscalCredentialError, match="debe ser distinta"):
-        # The configured operator and issuer are also rejected at connection creation.
+    with pytest.raises(FiscalCredentialError, match="CUIT titular"):
         load_credentials(company_id=company.id, connection_id=connection.id)
 
 
