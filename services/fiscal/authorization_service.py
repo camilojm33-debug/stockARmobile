@@ -17,6 +17,11 @@ from .wsaa_client import WSAAClient
 from .wsfev1_client import WSFEv1Client, validate_invoice_request
 
 
+def _utcnow_naive():
+    from datetime import timezone
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 def _json_default(value):
     if isinstance(value, Decimal):
         return format(value, "f")
@@ -95,7 +100,7 @@ class FiscalAuthorizationService:
                     "Primero debe reconciliarse con ARCA usando la misma clave de idempotencia."
                 )
         connection.issuance_lock_key = idempotency_key
-        connection.issuance_lock_acquired_at = datetime.utcnow()
+        connection.issuance_lock_acquired_at = _utcnow_naive()
         db_session.commit()
         return connection
 
