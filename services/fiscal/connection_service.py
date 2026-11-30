@@ -89,24 +89,36 @@ def expected_certificate_cuit(connection) -> str:
     raise FiscalConfigurationError("Modo fiscal desconocido.")
 
 
-def _operator_credentials_from_environment(operator_cuit: str) -> dict:
-    """Load the platform operator pair from Render secret environment variables.
+def _operator_credentials_from_environment(operator_cuit: str, environment: str) -> dict:
+    """Load the operator key pair bound to one ARCA environment from server secrets.
 
-    The central private key is never copied into tenant tables or exposed through
-    tenant APIs. Store the PEM files as base64-encoded Render secret env vars.
+    Homologation and production certificates are separate ARCA credentials.
+    Never fall back from production to a homologation certificate.
+    The central private key is never copied into tenant tables or exposed via APIs.
     """
     import base64
     import binascii
+
+    normalized_environment = (environment or "").strip().lower()
+    suffix_by_environment = {
+        "homologacion": "HOMOLOGACION",
+        "produccion": "PRODUCCION",
+    }
+    suffix = suffix_by_environment.get(normalized_environment)
+    if suffix is None:
+        raise FiscalConfigurationError("Ambiente ARCA inválido para las credenciales del operador.")
 
     configured_cuit = normalize_cuit(os.environ.get("ARCA_OPERATOR_CUIT"))
     if configured_cuit != normalize_cuit(operator_cuit):
         raise FiscalCredentialError("La CUIT operadora central no coincide con la configurada para esta conexión.")
 
-    certificate_b64 = (os.environ.get("ARCA_OPERATOR_CERTIFICATE_B64") or "").strip()
-    private_key_b64 = (os.environ.get("ARCA_OPERATOR_PRIVATE_KEY_B64") or "").strip()
+    certificate_name = f"ARCA_OPERATOR_CERTIFICATE_B64_{suffix}"
+    private_key_name = f"ARCA_OPERATOR_PRIVATE_KEY_B64_{suffix}"
+    certificate_b64 = (os.environ.get(certificate_name) or "").strip()
+    private_key_b64 = (os.environ.get(private_key_name) or "").strip()
     if not certificate_b64 or not private_key_b64:
         raise FiscalCredentialError(
-            "La plataforma todavía no configuró ARCA_OPERATOR_CERTIFICATE_B64 y ARCA_OPERATOR_PRIVATE_KEY_B64 como secretos del servidor."
+            f"La plataforma todavía no configuró {certificate_name} y {private_key_name} como secretos del servidor."
         )
     try:
         certificate_pem = base64.b64decode(certificate_b64, validate=True)
@@ -129,10 +141,10 @@ def _operator_credentials_from_environment(operator_cuit: str) -> dict:
     }
 
 
-def operator_credential_summary(operator_cuit: str) -> dict | None:
+def operator_credential_summary(operator_cuit: str, environment: str) -> dict | None:
     """Return non-secret certificate metadata for the tenant status screen."""
     try:
-        loaded = _operator_credentials_from_environment(operator_cuit)
+        loaded = _operator_credentials_from_environment(operator_cuit, environment)
     except FiscalCredentialError:
         return None
     return {
@@ -213,7 +225,7 @@ def confirm_delegation(db_session, *, company_id: int, connection_id: int):
         raise FiscalConfigurationError("No se configuró la CUIT operadora.")
     # The operator certificate and private key are platform-owned Render
     # secrets. A tenant administrator must never upload or receive them.
-    _operator_credentials_from_environment(connection.operator_cuit)
+    _operator_credentials_from_environment(connection.operator_cuit, connection.environment)
     connection.delegation_confirmed_at = datetime.utcnow()
     connection.status = "ready"
     db_session.flush()
