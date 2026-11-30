@@ -101,11 +101,20 @@ class FiscalAuthorizationService:
 
     @staticmethod
     def _release_issuance_lock(db_session, *, document):
+        FiscalAuthorizationService._release_issuance_lock_by_key(
+            db_session,
+            company_id=document.company_id,
+            connection_id=document.connection_id,
+            idempotency_key=document.idempotency_key,
+        )
+
+    @staticmethod
+    def _release_issuance_lock_by_key(db_session, *, company_id: int, connection_id: int, idempotency_key: str):
         from app import FiscalConnection
 
         connection = FiscalConnection.query.filter_by(
-            id=document.connection_id, company_id=document.company_id,
-            issuance_lock_key=document.idempotency_key,
+            id=connection_id, company_id=company_id,
+            issuance_lock_key=idempotency_key,
         ).with_for_update().first()
         if connection is not None:
             connection.issuance_lock_key = None
@@ -203,9 +212,8 @@ class FiscalAuthorizationService:
         if branch_id is not None and pos.branch_id is None:
             raise FiscalConfigurationError("El punto de venta no está asignado a la sucursal de la venta.")
 
-        FiscalAuthorizationService._acquire_issuance_lock(
-            db_session, company_id=company_id, connection_id=connection.id, idempotency_key=key
-        )
+        # Obtain a valid short-lived ticket before acquiring the durable invoice-number lock.
+        # These steps cannot create a fiscal document and should not strand the tenant lock.
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         wsaa = wsaa_client or WSAAClient()
         ticket = get_or_refresh_ticket(
@@ -216,11 +224,22 @@ class FiscalAuthorizationService:
         factory = wsfe_client_factory or (lambda env: WSFEv1Client(environment=env))
         client = factory(connection.environment)
 
-        # Serialize the per-tenant connection while reading ARCA's current sequence.
-        locked = FiscalConnection.query.filter_by(id=connection.id, company_id=company_id).with_for_update().first()
-        if locked is None:
-            raise FiscalTenantError("La conexión fiscal dejó de pertenecer a esta empresa.")
-        last_result = client.last_authorized(auth=auth, pos_number=int(pos_number), cbte_tipo=int(cbte_tipo))
+        FiscalAuthorizationService._acquire_issuance_lock(
+            db_session, company_id=company_id, connection_id=connection.id, idempotency_key=key
+        )
+        # Querying the current ARCA sequence is safe to repeat; release the lock if it fails.
+        try:
+            locked = FiscalConnection.query.filter_by(id=connection.id, company_id=company_id).with_for_update().first()
+            if locked is None:
+                raise FiscalTenantError("La conexión fiscal dejó de pertenecer a esta empresa.")
+            last_result = client.last_authorized(auth=auth, pos_number=int(pos_number), cbte_tipo=int(cbte_tipo))
+        except Exception:
+            db_session.rollback()
+            FiscalAuthorizationService._release_issuance_lock_by_key(
+                db_session, company_id=company_id, connection_id=connection.id, idempotency_key=key
+            )
+            db_session.commit()
+            raise
         last_number = int(last_result.get("CbteNro") or 0)
         next_number = last_number + 1
         detail["CbteDesde"] = next_number
