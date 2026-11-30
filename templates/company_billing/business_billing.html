@@ -352,24 +352,320 @@
 
   {% if selected_tab == 'electronica' %}
   <div class="card app-card">
-    <div class="card-header bg-white fw-bold">Facturación electrónica (ARCA)</div>
+    <div class="card-header bg-white fw-bold">Integración fiscal ARCA</div>
     <div class="card-body">
-      <div class="alert alert-info mb-3">Próximamente disponible. Esta arquitectura ya está preparada para integrar CAE/CAEA, homologación y producción sin rediseño.</div>
-      {% if not is_admin %}<div class="alert alert-warning">Solo administradores pueden modificar esta sección.</div>{% endif %}
-      <form method="post" action="{{ url_for('company_billing.business_billing_save_electronic') }}" class="row g-3">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <fieldset {% if not is_admin %}disabled{% endif %}>
-          <div class="col-md-3"><label class="form-label">Ambiente</label><select class="form-select" name="environment"><option value="homologacion" {% if config.electronic.environment == 'homologacion' %}selected{% endif %}>Homologación</option><option value="produccion" {% if config.electronic.environment == 'produccion' %}selected{% endif %}>Producción</option></select></div>
-          <div class="col-md-3"><label class="form-label">Certificado</label><input class="form-control" name="certificate" value="{{ config.electronic.certificate or '' }}"></div>
-          <div class="col-md-3"><label class="form-label">Vencimiento certificado</label><input class="form-control" type="date" name="certificate_expires_at" value="{{ config.electronic.certificate_expires_at or '' }}"></div>
-          <div class="col-md-3"><label class="form-label">Puntos habilitados</label><input class="form-control" name="enabled_points" value="{{ (config.electronic.enabled_points or [])|join(', ') }}" placeholder="00001,00002"></div>
-          <div class="col-md-3"><label class="form-label">CAE</label><input class="form-control" name="cae" value="{{ config.electronic.cae or '' }}"></div>
-          <div class="col-md-3"><label class="form-label">CAEA</label><input class="form-control" name="caea" value="{{ config.electronic.caea or '' }}"></div>
-          <div class="col-12 d-flex justify-content-end"><button class="btn btn-primary" type="submit">Guardar configuración electrónica</button></div>
-        </fieldset>
-      </form>
+      <div class="alert alert-info">
+        <strong>El CUIT emisor siempre es el de este comercio.</strong>
+        En el modo delegado, la CUIT operadora aporta el certificado autorizado, pero no reemplaza al emisor fiscal.
+      </div>
+      <div class="alert alert-warning">
+        La emisión de comprobantes desde las ventas seguirá deshabilitada hasta validar los datos fiscales del receptor,
+        la condición frente al IVA y la composición impositiva de cada operación. Un comprobante interno no equivale a un CAE.
+      </div>
+      {% if not is_admin %}
+      <div class="alert alert-warning">Solo los administradores pueden configurar la conexión ARCA.</div>
+      {% else %}
+      <div class="row g-3 mb-4">
+        <div class="col-md-4">
+          <label class="form-label" for="arca-mode">Modalidad de conexión</label>
+          <select class="form-select" id="arca-mode">
+            <option value="own">Certificado propio del comercio</option>
+            <option value="delegated">Certificado de operador delegado</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label" for="arca-environment">Ambiente ARCA</label>
+          <select class="form-select" id="arca-environment">
+            <option value="homologacion">Homologación (pruebas)</option>
+            <option value="produccion">Producción</option>
+          </select>
+        </div>
+        <div class="col-md-4 d-flex align-items-end">
+          <button class="btn btn-primary w-100" id="arca-save-connection" type="button">Guardar conexión</button>
+        </div>
+      </div>
+
+      <div class="border rounded p-3 mb-4">
+        <h6 class="mb-2">Estado de la conexión</h6>
+        <div id="arca-status" class="text-muted">Consultando estado…</div>
+        <div class="d-flex flex-wrap gap-2 mt-3">
+          <button class="btn btn-outline-primary" id="arca-test-connection" type="button">Probar conexión con ARCA</button>
+          <button class="btn btn-outline-secondary" id="arca-sync-pos" type="button">Sincronizar puntos de venta</button>
+          <button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button>
+        </div>
+      </div>
+
+      <div class="border rounded p-3 mb-4">
+        <h6>Cargar certificado y clave privada</h6>
+        <p class="small text-muted mb-3">
+          Los archivos se leen en el navegador y se envían por HTTPS al servidor, que los cifra antes de guardarlos.
+          No se guardan en la configuración del comercio ni se vuelven a mostrar.
+          Usá certificados PEM X.509 y una clave privada PEM sin contraseña.
+        </p>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label" for="arca-certificate-file">Certificado público (.crt / .pem)</label>
+            <input class="form-control" id="arca-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="arca-private-key-file">Clave privada (.key / .pem)</label>
+            <input class="form-control" id="arca-private-key-file" type="file" accept=".key,.pem,application/x-pem-file">
+          </div>
+          <div class="col-12 d-flex justify-content-end">
+            <button class="btn btn-primary" id="arca-upload-credentials" type="button">Validar y guardar credenciales cifradas</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="border rounded p-3">
+        <h6>Puntos de venta y sucursales</h6>
+        <p class="small text-muted">Sincronizá los puntos habilitados en ARCA y asigná cada uno a su sucursal. La asignación es exclusiva por conexión.</p>
+        <div id="arca-points-list" class="text-muted">Todavía no hay puntos de venta sincronizados.</div>
+      </div>
+      {% endif %}
     </div>
   </div>
+
+  {% if is_admin %}
+  <script>
+  (() => {
+    const base = "/admin/facturacion/arca/api";
+    const csrf = {{ csrf_token()|tojson }};
+    const statusNode = document.getElementById("arca-status");
+    const pointsNode = document.getElementById("arca-points-list");
+    const confirmButton = document.getElementById("arca-confirm-delegation");
+    const branches = [
+      {% for branch in company.branches %}
+      {id: {{ branch.id }}, name: {{ branch.name|tojson }}},
+      {% endfor %}
+    ];
+    let currentState = null;
+
+    async function api(path, options = {}) {
+      const response = await fetch(base + path, {
+        credentials: "same-origin",
+        ...options,
+        headers: {
+          "X-CSRFToken": csrf,
+          ...(options.headers || {})
+        }
+      });
+      let data = {};
+      try { data = await response.json(); } catch (_error) {}
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error || "No se pudo completar la operación.");
+      }
+      return data;
+    }
+
+    function setStatus(message, kind = "info") {
+      statusNode.className = kind === "error" ? "text-danger" : kind === "success" ? "text-success" : "text-muted";
+      statusNode.textContent = message;
+    }
+
+    function renderStatus(data) {
+      currentState = data;
+      if (!data.configured) {
+        setStatus("La empresa todavía no configuró una conexión ARCA.");
+        confirmButton.classList.add("d-none");
+        pointsNode.textContent = "Todavía no hay puntos de venta sincronizados.";
+        return;
+      }
+      const connection = data.connection;
+      const credential = data.credentials;
+      const labels = {
+        pending_credentials: "Pendiente de credenciales",
+        pending_delegation: "Pendiente de confirmar delegación",
+        ready: "Configurada",
+        error: "Requiere revisión"
+      };
+      const mode = connection.mode === "delegated" ? "Delegada" : "Propia";
+      const details = [
+        "Estado: " + (labels[connection.status] || connection.status),
+        "Modalidad: " + mode,
+        "Ambiente: " + connection.environment,
+        "CUIT emisor: " + connection.issuer_cuit,
+        connection.operator_cuit ? "CUIT operadora: " + connection.operator_cuit : null,
+        credential ? "Certificado: " + credential.fingerprint + " · vence " + credential.not_after : "Certificado: no cargado",
+        connection.delegation_confirmed ? "Delegación: confirmada en el sistema" : null
+      ].filter(Boolean);
+      setStatus(details.join(" | "), connection.status === "ready" ? "success" : "info");
+      confirmButton.classList.toggle("d-none", !(connection.mode === "delegated" && credential && !connection.delegation_confirmed));
+      renderPoints(data.points_of_sale || []);
+    }
+
+    function renderPoints(points) {
+      pointsNode.replaceChildren();
+      if (!points.length) {
+        pointsNode.textContent = "No hay puntos de venta sincronizados. Usá «Sincronizar puntos de venta».";
+        return;
+      }
+      const table = document.createElement("div");
+      table.className = "table-responsive";
+      const tableNode = document.createElement("table");
+      tableNode.className = "table table-sm align-middle mb-0";
+      const head = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      ["Punto ARCA", "Estado", "Sucursal asignada"].forEach(label => {
+        const th = document.createElement("th");
+        th.textContent = label;
+        headRow.appendChild(th);
+      });
+      head.appendChild(headRow);
+      tableNode.appendChild(head);
+      const body = document.createElement("tbody");
+      points.forEach(point => {
+        const row = document.createElement("tr");
+        const number = document.createElement("td");
+        number.textContent = String(point.number).padStart(5, "0");
+        const status = document.createElement("td");
+        status.textContent = point.active ? "Activo" : "Inactivo";
+        const mapping = document.createElement("td");
+        const select = document.createElement("select");
+        select.className = "form-select form-select-sm";
+        const none = document.createElement("option");
+        none.value = "";
+        none.textContent = "Sin asignar";
+        select.appendChild(none);
+        branches.forEach(branch => {
+          const option = document.createElement("option");
+          option.value = String(branch.id);
+          option.textContent = branch.name;
+          select.appendChild(option);
+        });
+        select.value = point.branch_id ? String(point.branch_id) : "";
+        select.disabled = !point.active;
+        select.addEventListener("change", async () => {
+          select.disabled = true;
+          try {
+            await api("/puntos-de-venta/" + point.id + "/sucursal", {
+              method: "PATCH",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({branch_id: select.value || null})
+            });
+            setStatus("Asignación de punto de venta actualizada.", "success");
+          } catch (error) {
+            setStatus(error.message, "error");
+            select.value = point.branch_id ? String(point.branch_id) : "";
+          } finally {
+            select.disabled = !point.active;
+          }
+        });
+        mapping.appendChild(select);
+        row.append(number, status, mapping);
+        body.appendChild(row);
+      });
+      tableNode.appendChild(body);
+      table.appendChild(tableNode);
+      pointsNode.appendChild(table);
+    }
+
+    async function refresh() {
+      try {
+        const data = await api("/estado");
+        renderStatus(data);
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    }
+
+    document.getElementById("arca-save-connection").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const data = await api("/conexion", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            mode: document.getElementById("arca-mode").value,
+            environment: document.getElementById("arca-environment").value
+          })
+        });
+        setStatus("Conexión guardada. " + (data.status === "pending_credentials" ? "Cargá ahora el certificado correspondiente." : ""), "success");
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById("arca-upload-credentials").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      const certificate = document.getElementById("arca-certificate-file").files[0];
+      const privateKey = document.getElementById("arca-private-key-file").files[0];
+      if (!certificate || !privateKey) {
+        setStatus("Seleccioná el certificado y la clave privada.", "error");
+        return;
+      }
+      button.disabled = true;
+      try {
+        const [certificatePem, privateKeyPem] = await Promise.all([certificate.text(), privateKey.text()]);
+        const data = await api("/credenciales", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({certificate_pem: certificatePem, private_key_pem: privateKeyPem})
+        });
+        document.getElementById("arca-certificate-file").value = "";
+        document.getElementById("arca-private-key-file").value = "";
+        setStatus("Credenciales validadas y guardadas cifradas. Huella: " + data.certificate_fingerprint, "success");
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    confirmButton.addEventListener("click", async () => {
+      if (!window.confirm("Confirmá solo si ya realizaste la delegación formal del servicio WSFE en ARCA para esta CUIT emisora.")) return;
+      confirmButton.disabled = true;
+      try {
+        await api("/delegacion/confirmar", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({confirm: true})
+        });
+        setStatus("Delegación marcada como confirmada. La autorización real debe estar vigente en ARCA.", "success");
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        confirmButton.disabled = false;
+      }
+    });
+
+    document.getElementById("arca-test-connection").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const data = await api("/probar", {method: "POST"});
+        setStatus(data.message + " Ambiente: " + data.environment + " · Puntos detectados: " + data.available_points_count, "success");
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById("arca-sync-pos").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const data = await api("/puntos-de-venta/sincronizar", {method: "POST"});
+        setStatus("Puntos de venta sincronizados: " + data.synced_count + ".", "success");
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    refresh();
+  })();
+  </script>
+  {% endif %}
   {% endif %}
 
   {% if selected_tab == 'reportes' %}
