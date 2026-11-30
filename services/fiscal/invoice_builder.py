@@ -60,7 +60,7 @@ def _sale_items(sale):
 
 class FiscalInvoiceBuilder:
     @staticmethod
-    def build(*, company, sale, config: dict) -> dict:
+    def build(*, company, sale, config: dict, pos_number: int) -> dict:
         """Build A/B/C global totals from immutable product and receiver snapshots.
 
         No tax treatment is inferred from Product.tax or from the sale total.
@@ -140,6 +140,11 @@ class FiscalInvoiceBuilder:
             if amount < 0:
                 raise FiscalAuthorizationError(f"El importe del renglón {index} no puede ser negativo.")
             line_total_sum += amount
+
+            if document_class == "C":
+                # For type C ARCA requires the full subtotal in ImpNeto and
+                # zero ImpTotConc/ImpOpEx/ImpIVA; no IVA is discriminated.
+                continue
 
             if treatment == "gravado":
                 try:
@@ -231,7 +236,7 @@ class FiscalInvoiceBuilder:
             }
 
         return {
-            "FeCabReq": {"CantReg": 1, "PtoVta": None, "CbteTipo": cbte_tipo},
+            "FeCabReq": {"CantReg": 1, "PtoVta": int(pos_number), "CbteTipo": cbte_tipo},
             "FeDetReq": {"FECAEDetRequest": [detail]},
             "receiver": receiver,
             "issuer": {"cuit": issuer_cuit, "iva_condition_id": issuer_condition, "document_class": document_class},
