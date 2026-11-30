@@ -56,11 +56,11 @@ def _set_operator_secret_env(monkeypatch, cuit):
     certificate, private_key = _make_certificate(cuit)
     monkeypatch.setenv("ARCA_OPERATOR_CUIT", cuit)
     monkeypatch.setenv(
-        "ARCA_OPERATOR_CERTIFICATE_B64",
+        "ARCA_OPERATOR_CERTIFICATE_B64_HOMOLOGACION",
         base64.b64encode(certificate.encode("ascii")).decode("ascii"),
     )
     monkeypatch.setenv(
-        "ARCA_OPERATOR_PRIVATE_KEY_B64",
+        "ARCA_OPERATOR_PRIVATE_KEY_B64_HOMOLOGACION",
         base64.b64encode(private_key.encode("ascii")).decode("ascii"),
     )
     return certificate, private_key
@@ -211,21 +211,21 @@ def test_tenant_cannot_upload_central_operator_private_key(app, monkeypatch):
 
 def test_delegation_requires_platform_operator_certificate_secrets(app, monkeypatch):
     monkeypatch.setenv("ARCA_OPERATOR_CUIT", "30-76543210-9")
-    monkeypatch.delenv("ARCA_OPERATOR_CERTIFICATE_B64", raising=False)
-    monkeypatch.delenv("ARCA_OPERATOR_PRIVATE_KEY_B64", raising=False)
+    monkeypatch.delenv("ARCA_OPERATOR_CERTIFICATE_B64_HOMOLOGACION", raising=False)
+    monkeypatch.delenv("ARCA_OPERATOR_PRIVATE_KEY_B64_HOMOLOGACION", raising=False)
     company = _company("Comercio sin secreto central", "20-12345678-6")
     connection = configure_connection(
         db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
     )
-    with pytest.raises(FiscalCredentialError, match="ARCA_OPERATOR_CERTIFICATE_B64"):
+    with pytest.raises(FiscalCredentialError, match="ARCA_OPERATOR_CERTIFICATE_B64_HOMOLOGACION"):
         confirm_delegation(db.session, company_id=company.id, connection_id=connection.id)
 
 
 def test_delegated_connection_rejects_certificate_with_tenant_cuit_instead_of_operator(app, monkeypatch):
     certificate, private_key = _make_certificate("20-12345678-6")
     monkeypatch.setenv("ARCA_OPERATOR_CUIT", "30-76543210-9")
-    monkeypatch.setenv("ARCA_OPERATOR_CERTIFICATE_B64", base64.b64encode(certificate.encode("ascii")).decode("ascii"))
-    monkeypatch.setenv("ARCA_OPERATOR_PRIVATE_KEY_B64", base64.b64encode(private_key.encode("ascii")).decode("ascii"))
+    monkeypatch.setenv("ARCA_OPERATOR_CERTIFICATE_B64_HOMOLOGACION", base64.b64encode(certificate.encode("ascii")).decode("ascii"))
+    monkeypatch.setenv("ARCA_OPERATOR_PRIVATE_KEY_B64_HOMOLOGACION", base64.b64encode(private_key.encode("ascii")).decode("ascii"))
     company = _company("Comercio con certificado equivocado", "20-12345678-6")
     connection = configure_connection(
         db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
