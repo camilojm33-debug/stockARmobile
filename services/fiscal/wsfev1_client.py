@@ -137,6 +137,9 @@ class WSFEv1Client:
     def dummy(self) -> dict:
         return self.call("FEDummy")
 
+    def available_points(self, *, auth: dict) -> dict:
+        return self.call("FEParamGetPtosVenta", arguments={"Auth": auth})
+
     def last_authorized(self, *, auth: dict, pos_number: int, cbte_tipo: int) -> dict:
         return self.call("FECompUltimoAutorizado", arguments={
             "Auth": auth, "PtoVta": int(pos_number), "CbteTipo": int(cbte_tipo),
