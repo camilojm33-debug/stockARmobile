@@ -155,8 +155,6 @@ def test_wsaa_cms_contains_signing_certificate():
 
 
 def test_wsaa_login_uses_official_empty_soap_action_and_returns_ticket():
-    from datetime import datetime, timedelta, timezone
-    from urllib.parse import urlparse
     import base64
 
     cert_pem, key_pem = _certificate_pair()
