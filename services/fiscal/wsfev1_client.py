@@ -90,6 +90,8 @@ def validate_invoice_request(payload: dict) -> dict:
         iva_condition = int(row["CondicionIVAReceptorId"])
     except (InvalidOperation, ValueError, TypeError, KeyError) as exc:
         raise FiscalAuthorizationError("Los importes, numeración o condición IVA del comprobante no son válidos.") from exc
+    if any(not value.is_finite() for value in amounts.values()):
+        raise FiscalAuthorizationError("Los importes y la cotización deben ser valores decimales finitos.")
     if any(value < 0 for value in amounts.values()) or amounts["MonCotiz"] <= 0:
         raise FiscalAuthorizationError("Los importes no pueden ser negativos y la cotización debe ser positiva.")
     if cbte_from < 1 or cbte_to != cbte_from:
@@ -115,7 +117,7 @@ def validate_invoice_request(payload: dict) -> dict:
         for item in iva_rows:
             base = Decimal(str(item["BaseImp"]))
             tax = Decimal(str(item["Importe"]))
-            if base < 0 or tax < 0 or item.get("Id") in (None, ""):
+            if not base.is_finite() or not tax.is_finite() or base < 0 or tax < 0 or item.get("Id") in (None, ""):
                 raise FiscalAuthorizationError("Cada alícuota IVA requiere Id, BaseImp e Importe no negativos.")
             iva_total += tax
     except (InvalidOperation, ValueError, TypeError, KeyError) as exc:
@@ -130,7 +132,7 @@ def validate_invoice_request(payload: dict) -> dict:
         tribute_total = Decimal("0")
         for item in tribute_rows:
             tax = Decimal(str(item["Importe"]))
-            if tax < 0 or item.get("Id") in (None, ""):
+            if not tax.is_finite() or tax < 0 or item.get("Id") in (None, "") or item.get("Desc") in (None, "") or "BaseImp" not in item or "Alic" not in item:
                 raise FiscalAuthorizationError("Cada tributo requiere Id e Importe no negativo.")
             tribute_total += tax
     except (InvalidOperation, ValueError, TypeError, KeyError) as exc:
