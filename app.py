@@ -2963,6 +2963,41 @@ class ProductForm(FlaskForm):
     margin = DecimalField("Ganancia $", validators=[Optional(), NumberRange(min=0)], default=0)
     profit_percent = DecimalField("Margen %", validators=[Optional(), NumberRange(min=0)], default=0)
     tax = DecimalField("IVA %", validators=[Optional(), NumberRange(min=0)], default=0)
+    fiscal_iva_treatment = SelectField(
+        "Tratamiento fiscal IVA",
+        choices=[
+            ("", "Sin configurar"),
+            ("gravado", "Gravado"),
+            ("exento", "Exento"),
+            ("no_gravado", "No gravado"),
+        ],
+        validators=[Optional()],
+        default="",
+    )
+    fiscal_iva_rate_id = SelectField(
+        "Alícuota IVA ARCA",
+        choices=[
+            ("", "Seleccionar alícuota"),
+            ("3", "0%"),
+            ("4", "10,5%"),
+            ("5", "21%"),
+            ("6", "27%"),
+            ("8", "5%"),
+            ("9", "2,5%"),
+        ],
+        validators=[Optional()],
+        default="",
+    )
+    fiscal_price_includes_iva = SelectField(
+        "Precio de venta",
+        choices=[
+            ("", "Sin definir"),
+            ("true", "Ya incluye IVA"),
+            ("false", "No incluye IVA (se discrimina aparte)"),
+        ],
+        validators=[Optional()],
+        default="",
+    )
     stock = DecimalField("Stock", validators=[Optional(), NumberRange(min=0)], default=0)
     min_stock = DecimalField("Stock minimo", validators=[Optional(), NumberRange(min=0)], default=5)
     discount = DecimalField("Descuento", validators=[Optional(), NumberRange(min=0)], default=0)
