@@ -250,7 +250,7 @@ def resolve_connection(*, company_id: int, require_ready: bool = True):
         raise FiscalConfigurationError("La conexión ARCA todavía no está lista.")
     if require_ready:
         if connection.mode == "delegated":
-            _operator_credentials_from_environment(connection.operator_cuit)
+            _operator_credentials_from_environment(connection.operator_cuit, connection.environment)
         elif not FiscalCredential.query.filter_by(company_id=company.id, connection_id=connection.id).first():
             raise FiscalConfigurationError("La conexión ARCA no tiene credenciales cargadas.")
     return company, connection
@@ -265,7 +265,7 @@ def load_credentials(*, company_id: int, connection_id: int):
     if connection.mode == "delegated":
         # Central operator material is fetched only into process memory from
         # Render secrets. No per-company duplicate of the operator private key.
-        return _operator_credentials_from_environment(connection.operator_cuit)
+        return _operator_credentials_from_environment(connection.operator_cuit, connection.environment)
 
     row = FiscalCredential.query.filter_by(connection_id=connection.id, company_id=company_id).first()
     if row is None:
