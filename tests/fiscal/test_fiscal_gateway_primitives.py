@@ -122,6 +122,30 @@ def test_wsaa_cms_contains_signing_certificate():
     assert len(embedded) == 1
     assert embedded[0].fingerprint(hashes.SHA256()) == expected.fingerprint(hashes.SHA256())
 
+    # ARCA requires an attached CMS SignedData using SHA1+RSA. Verify both
+    # the signature and the embedded TRA with OpenSSL (without trusting the
+    # test self-signed certificate as a CA).
+    import shutil
+    import subprocess
+    import tempfile
+    openssl = shutil.which("openssl")
+    assert openssl, "OpenSSL CLI must be installed in the runtime image."
+    tra = build_tra("wsfe", now=datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc))
+    cms = sign_tra_cms(tra, cert_pem, key_pem)
+    with tempfile.TemporaryDirectory(prefix="stockarmobile-wsaa-test-") as directory:
+        cms_path = f"{directory}/request.cms"
+        output_path = f"{directory}/verified-tra.xml"
+        with open(cms_path, "wb") as stream:
+            stream.write(cms)
+        result = subprocess.run(
+            [openssl, "cms", "-verify", "-inform", "DER", "-in", cms_path,
+             "-noverify", "-binary", "-out", output_path],
+            check=False, capture_output=True, timeout=20, shell=False,
+        )
+        assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+        with open(output_path, "rb") as stream:
+            assert stream.read() == tra
+
 
 def _valid_invoice_payload():
     return {
