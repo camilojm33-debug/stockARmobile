@@ -48,20 +48,12 @@ def upgrade():
                 .values(preferences_json=json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
             )
 
-    op.alter_column(
-        "quote_deliveries",
-        "shipping_source",
-        server_default="fixed",
-        existing_type=sa.String(length=30),
-        existing_nullable=False,
-    )
+    with op.batch_alter_table("quote_deliveries") as batch:
+        batch.alter_column("shipping_source", server_default="fixed",
+                           existing_type=sa.String(length=30), existing_nullable=False)
 
 
 def downgrade():
-    op.alter_column(
-        "quote_deliveries",
-        "shipping_source",
-        server_default="manual",
-        existing_type=sa.String(length=30),
-        existing_nullable=False,
-    )
+    with op.batch_alter_table("quote_deliveries") as batch:
+        batch.alter_column("shipping_source", server_default="manual",
+                           existing_type=sa.String(length=30), existing_nullable=False)

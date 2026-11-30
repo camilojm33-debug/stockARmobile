@@ -13,13 +13,9 @@ depends_on = None
 
 
 def upgrade():
-    op.alter_column(
-        "quote_deliveries",
-        "shipping_source",
-        server_default="manual",
-        existing_type=sa.String(length=30),
-        existing_nullable=False,
-    )
+    with op.batch_alter_table("quote_deliveries") as batch:
+        batch.alter_column("shipping_source", server_default="manual",
+                           existing_type=sa.String(length=30), existing_nullable=False)
     op.execute(
         sa.text(
             "UPDATE agent_configurations SET max_tokens = 1200 "
@@ -37,10 +33,6 @@ def downgrade():
             "(SELECT id FROM agents WHERE name = 'Vendedor 24 hs')"
         )
     )
-    op.alter_column(
-        "quote_deliveries",
-        "shipping_source",
-        server_default="legacy_percent",
-        existing_type=sa.String(length=30),
-        existing_nullable=False,
-    )
+    with op.batch_alter_table("quote_deliveries") as batch:
+        batch.alter_column("shipping_source", server_default="legacy_percent",
+                           existing_type=sa.String(length=30), existing_nullable=False)

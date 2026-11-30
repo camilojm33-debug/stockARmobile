@@ -14,8 +14,11 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column("clients", sa.Column("province", sa.String(length=120), nullable=True))
-    op.add_column("clients", sa.Column("postal_code", sa.String(length=20), nullable=True))
+    client_columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("clients")}
+    if "province" not in client_columns:
+        op.add_column("clients", sa.Column("province", sa.String(length=120), nullable=True))
+    if "postal_code" not in client_columns:
+        op.add_column("clients", sa.Column("postal_code", sa.String(length=20), nullable=True))
 
     op.create_table(
         "quote_deliveries",

@@ -22,6 +22,8 @@ La integración fiscal se separa de los documentos comerciales internos. `Busine
 - `fiscal_documents`: idempotencia, ambiente, tipo, punto de venta, número, CAE, importes, solicitud y estado.
 - `fiscal_document_events`: eventos de auditoría sin guardar tokens, firmas ni claves.
 
+La revisión `20261202_01_fiscal_attempts` conserva cada rechazo en un documento separado y permite reutilizar su número en un intento nuevo. Un índice único parcial impide dos intentos no rechazados con el mismo número. La reversión se bloquea si existen números repetidos para evitar perder historial; no existe inmutabilidad impuesta por triggers de base de datos.
+
 La clave maestra Fernet no se guarda en PostgreSQL, `preferences_json`, logs ni Git. Variables que deberán configurarse en el gestor seguro del entorno cuando se autorice esa etapa:
 
 - `ARCA_CREDENTIALS_MASTER_KEY`: clave Fernet para la versión `v1`.
@@ -85,25 +87,26 @@ La integración deberá superar las pruebas de CI, compilación, migraciones y r
 ## Bloqueos y validación adicional
 
 - La bandera de producción también se verifica al utilizar una conexión ya configurada; retirarla bloquea nuevas operaciones ARCA de esa conexión.
+- Si cambia la identidad, modalidad, ambiente o estado de la conexión durante la preparación, la emisión se detiene antes de reservar numeración. Una respuesta de puntos de venta con errores o sin resultado no se informa como conexión exitosa.
 - Una respuesta de autorización sin CAE numérico de 14 dígitos **y** fecha de vencimiento válida queda indeterminada, conserva el bloqueo y requiere conciliación. Una respuesta inválida al consultar el último número no se interpreta como cero.
-- Para conciliar una autorización, la respuesta de `FECompConsultar` debe coincidir con la solicitud guardada en numeración, receptor, fecha, moneda e importes; una respuesta incompleta o distinta queda indeterminada. Se contrastó la estructura con el [WSDL de homologación WSFEv1](https://wswhomo.afip.gov.ar/wsfev1/service.asmx?wsdl), pero falta verificar respuestas reales en homologación.
+- Para conciliar una autorización o rechazo, `FECompConsultar` debe coincidir en numeración, receptor, condición IVA, fechas aplicables, moneda, importes y detalle de IVA y tributos; una respuesta incompleta o distinta queda indeterminada. Estructuras adicionales que todavía no tienen comparación semántica impiden la conciliación automática. La respuesta directa también debe identificar el emisor y comprobante. Se contrastó la estructura con el [WSDL de homologación WSFEv1](https://wswhomo.afip.gov.ar/wsfev1/service.asmx?wsdl), pero falta verificar respuestas reales en homologación.
 - No se libera automáticamente un bloqueo de preparación solo por haber transcurrido diez minutos: el proceso original podría seguir activo. Un bloqueo interrumpido sin documento requiere intervención de soporte después de verificar que ningún proceso siga ejecutándolo; aún no existe un procedimiento automatizado seguro de recuperación.
-- La actualización directa de Alembic desde una base SQLite completamente vacía se detuvo en la revisión anterior `20260806_01_harden_purchases_company_scope`, por ausencia de la tabla `branches`. Debe validarse el procedimiento de instalación y la cadena completa antes del despliegue; una cabeza Alembic única no demuestra que la instalación funcione.
-- Al reintentar un comprobante rechazado con el mismo número, actualmente se reutiliza el registro y se sobrescriben datos de la solicitud anterior. Aunque quedan eventos, no se conserva íntegra la fotografía del intento rechazado: debe corregirse antes de considerar completa la trazabilidad fiscal.
-- Faltan pruebas integrales de concurrencia real en PostgreSQL, recuperación ante timeouts, reconciliación y revisiones independientes de seguridad y de conformidad fiscal. Las pruebas existentes y los mocks no sustituyen la homologación con ARCA.
+- El bootstrap histórico usaba modelos actuales con referencias a tablas creadas posteriormente; en SQLite y PostgreSQL se adaptaron esta dependencia y otras revisiones históricas. Las instalaciones vacías llegaron a la cabeza en ambos motores; aún se requiere validar actualizaciones representativas con datos reales anonimizados y revisar en particular el bootstrap de instalaciones parciales.
+- Faltan escenarios adicionales de concurrencia entre empresas, errores de reserva, reconciliación y revisión independiente de seguridad y conformidad fiscal. Los mocks no sustituyen la homologación con ARCA.
 
 ## Registro de validación local
 
-En Codespaces, con `DATABASE_URL=sqlite:///:memory:`:
+En Codespaces, con bases exclusivamente locales y credenciales ficticias:
 
-- `python -m pytest -q tests/fiscal`: 62 aprobadas, 0 fallidas.
-- `python -m pytest -q tests/fiscal tests/test_sales_services.py`: 85 aprobadas, 0 fallidas.
-- `python -m pytest -q`: 1.343 aprobadas, 4 omitidas, 0 fallidas.
-- `python -m flask --app app db heads`: una cabeza, `20261201_01_fiscal_sales`.
-- `python -m flask --app app db upgrade` sobre un archivo SQLite nuevo: **falló** en la revisión anterior `20260806_01_harden_purchases_company_scope`, `NoSuchTableError: branches`. Se eliminó el archivo de prueba.
-- Las dos migraciones fiscales se ejecutaron por separado sobre un esquema SQLite mínimo y se verificaron las tablas y columnas creadas; esto no valida la cadena completa ni PostgreSQL.
-- Se compilaron 26 archivos Python del diff, se verificó el registro de rutas ARCA y se generaron PDF y QR con datos ficticios. Un certificado sintético vencido fue rechazado.
-- Una búsqueda de patrones evidentes en el diff no encontró claves privadas PEM ni patrones seleccionados de tokens. No reemplaza una auditoría de secretos o seguridad completa.
+- `python -m pytest -q tests/fiscal tests/test_sales_services.py`: 97 aprobadas, 0 fallidas.
+- `python -m pytest -q tests/fiscal`: 74 aprobadas, 0 fallidas.
+- `python -m pytest -q`: una ejecución anterior a los últimos ajustes fiscales obtuvo 1.346 aprobadas, 4 omitidas y 0 fallidas; la ejecución del estado final está pendiente de completar.
+- `python -m pytest -q tests/postgresql_fiscal_scenarios.py` con PostgreSQL 16 desechable: 4 aprobadas; incluye procesos simultáneos con claves iguales/distintas, independencia entre empresas y lectura de bloqueo previamente cargado. No cubre todos los escenarios de concurrencia.
+- `python -m flask --app app db heads`: una cabeza, `20261202_01_fiscal_attempts`.
+- `python -m flask --app app db upgrade`: cadena completa desde bases vacías SQLite y PostgreSQL 16. En ambos motores se probó además la migración fiscal con un rechazo existente, conservación de su contenido y restricción de número activo duplicado.
+- `python -m compileall -q .`: completado; se informó una advertencia de secuencia de escape preexistente.
+- `pip-audit -r requirements.txt` en un entorno aislado: sin vulnerabilidades conocidas al momento de la ejecución.
+- Se generaron PDF y QR con datos ficticios y se rechazó un certificado sintético vencido en pruebas previas. Ninguna de estas comprobaciones reemplaza una revisión exhaustiva de seguridad ni una homologación oficial.
 
 Para homologar, se necesitan CUIT y certificados de prueba válidos, relación/delegación y servicio WSFE habilitados en ARCA, puntos de venta de homologación y secretos configurados en el servidor mediante su gestor seguro. Deben verificarse autorización y rechazo A/B/C, numeración, resultados inciertos, CAE/vencimiento y QR contra ARCA, sin introducir credenciales por chat ni activar producción.
 

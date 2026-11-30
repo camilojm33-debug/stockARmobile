@@ -244,7 +244,10 @@ class WSFEv1Client:
         return self.call("FEDummy")
 
     def available_points(self, *, auth: dict) -> dict:
-        return self.call("FEParamGetPtosVenta", arguments={"Auth": auth})
+        response = self.call("FEParamGetPtosVenta", arguments={"Auth": auth})
+        if not isinstance(response, dict) or response.get("Errors") or not isinstance(response.get("ResultGet"), dict):
+            raise FiscalAuthorizationError("ARCA no confirmó la consulta de puntos de venta.")
+        return response
 
     def available_vat_rates(self, *, auth: dict) -> dict:
         return self.call("FEParamGetTiposIva", arguments={"Auth": auth})

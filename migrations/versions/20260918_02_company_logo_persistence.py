@@ -15,11 +15,18 @@ depends_on = None
 
 
 def upgrade():
+    inspector = sa.inspect(op.get_bind())
+    columns = {column["name"] for column in inspector.get_columns("companies")}
+    indexes = {index["name"] for index in inspector.get_indexes("companies")}
     with op.batch_alter_table("companies", schema=None) as batch_op:
-        batch_op.add_column(sa.Column("logo_data", sa.LargeBinary(), nullable=True))
-        batch_op.add_column(sa.Column("logo_mime_type", sa.String(length=100), nullable=True))
-        batch_op.add_column(sa.Column("logo_public_token", sa.String(length=64), nullable=True))
-        batch_op.create_index("ix_companies_logo_public_token", ["logo_public_token"], unique=True)
+        if "logo_data" not in columns:
+            batch_op.add_column(sa.Column("logo_data", sa.LargeBinary(), nullable=True))
+        if "logo_mime_type" not in columns:
+            batch_op.add_column(sa.Column("logo_mime_type", sa.String(length=100), nullable=True))
+        if "logo_public_token" not in columns:
+            batch_op.add_column(sa.Column("logo_public_token", sa.String(length=64), nullable=True))
+        if "ix_companies_logo_public_token" not in indexes:
+            batch_op.create_index("ix_companies_logo_public_token", ["logo_public_token"], unique=True)
 
 
 def downgrade():

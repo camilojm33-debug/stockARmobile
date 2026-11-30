@@ -36,21 +36,16 @@ def upgrade():
         ["shipping_status"],
         unique=False,
     )
-    op.create_foreign_key(
-        "fk_quote_deliveries_shipping_confirmed_by_user",
-        "quote_deliveries",
-        "users",
-        ["shipping_confirmed_by_user_id"],
-        ["id"],
-    )
+    with op.batch_alter_table("quote_deliveries") as batch:
+        batch.create_foreign_key(
+            "fk_quote_deliveries_shipping_confirmed_by_user",
+            "users", ["shipping_confirmed_by_user_id"], ["id"],
+        )
 
 
 def downgrade():
-    op.drop_constraint(
-        "fk_quote_deliveries_shipping_confirmed_by_user",
-        "quote_deliveries",
-        type_="foreignkey",
-    )
+    with op.batch_alter_table("quote_deliveries") as batch:
+        batch.drop_constraint("fk_quote_deliveries_shipping_confirmed_by_user", type_="foreignkey")
     op.drop_index("ix_quote_deliveries_shipping_status", table_name="quote_deliveries")
     op.drop_column("quote_deliveries", "shipping_confirmed_at")
     op.drop_column("quote_deliveries", "shipping_confirmed_by_user_id")

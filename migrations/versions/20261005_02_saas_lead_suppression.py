@@ -26,8 +26,9 @@ def upgrade():
     op.create_index("ix_saas_lead_suppressions_company_name", "saas_lead_suppressions", ["company_name"])
     op.create_index("ix_saas_lead_suppressions_created_by_user_id", "saas_lead_suppressions", ["created_by_user_id"])
     op.create_index("ix_saas_lead_suppressions_source", "saas_lead_suppressions", ["source"])
-    op.alter_column("saas_lead_suppressions", "reason", server_default=None)
-    op.alter_column("saas_lead_suppressions", "source", server_default=None)
+    with op.batch_alter_table("saas_lead_suppressions") as batch:
+        batch.alter_column("reason", existing_type=sa.String(length=500), server_default=None)
+        batch.alter_column("source", existing_type=sa.String(length=40), server_default=None)
 
 
 def downgrade():

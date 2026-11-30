@@ -1509,7 +1509,12 @@ class FiscalDocument(db.Model):
     __tablename__ = "fiscal_documents"
     __table_args__ = (
         UniqueConstraint("company_id", "idempotency_key", name="uq_fiscal_document_idempotency"),
-        UniqueConstraint("connection_id", "environment", "cbte_tipo", "pos_number", "cbte_number", name="uq_fiscal_document_number"),
+        Index(
+            "uq_fiscal_document_active_number", "connection_id", "environment",
+            "cbte_tipo", "pos_number", "cbte_number", unique=True,
+            sqlite_where=text("status <> 'rejected'"),
+            postgresql_where=text("status <> 'rejected'"),
+        ),
         Index("ix_fiscal_documents_company_date", "company_id", "issued_at"),
         Index("ix_fiscal_documents_company_status", "company_id", "status"),
         Index("ix_fiscal_documents_source", "company_id", "source_type", "source_id"),

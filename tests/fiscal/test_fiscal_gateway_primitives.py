@@ -23,6 +23,14 @@ from services.fiscal.wsfev1_client import WSFEv1Client, validate_invoice_request
 from services.fiscal.qr_service import build_qr_data, build_qr_url, create_qr_png
 
 
+@pytest.mark.parametrize("response", [{}, {"Errors": {"Err": {"Code": 1}}}, {"ResultGet": ""}])
+def test_points_query_does_not_report_success_for_incomplete_or_error_response(monkeypatch, response):
+    client = WSFEv1Client(environment="homologacion")
+    monkeypatch.setattr(client, "call", lambda *args, **kwargs: response)
+    with pytest.raises(FiscalAuthorizationError, match="no confirmó"):
+        client.available_points(auth={})
+
+
 def _certificate_pair(cuit="20-12345678-6", *, valid_days=30):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.now(timezone.utc)

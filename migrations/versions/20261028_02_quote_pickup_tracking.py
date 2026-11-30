@@ -34,29 +34,17 @@ def upgrade():
 
     fk_name = "fk_quote_deliveries_picked_up_by_user_id_users"
     fks = {fk.get("name") for fk in sa.inspect(bind).get_foreign_keys("quote_deliveries")}
-    if fk_name not in fks:
-        op.create_foreign_key(
-            fk_name, "quote_deliveries", "users",
-            ["picked_up_by_user_id"], ["id"],
-        )
-
     status_column = next(
         (item for item in sa.inspect(bind).get_columns("quote_deliveries") if item["name"] == "pickup_status"),
         None,
     )
-    if status_column and status_column.get("nullable", True):
-        op.alter_column(
-            "quote_deliveries", "pickup_status",
-            existing_type=sa.String(length=24),
-            nullable=False,
-            server_default="pending",
-        )
-    else:
-        op.alter_column(
-            "quote_deliveries", "pickup_status",
-            existing_type=sa.String(length=24),
-            server_default="pending",
-        )
+    with op.batch_alter_table("quote_deliveries") as batch:
+        if fk_name not in fks:
+            batch.create_foreign_key(fk_name, "users", ["picked_up_by_user_id"], ["id"])
+        if status_column and status_column.get("nullable", True):
+            batch.alter_column("pickup_status", existing_type=sa.String(length=24), nullable=False, server_default="pending")
+        else:
+            batch.alter_column("pickup_status", existing_type=sa.String(length=24), server_default="pending")
 
     indexes = {item["name"] for item in sa.inspect(bind).get_indexes("quote_deliveries")}
     if "ix_quote_deliveries_pickup_status" not in indexes:
@@ -71,14 +59,14 @@ def downgrade():
 
     fk_name = "fk_quote_deliveries_picked_up_by_user_id_users"
     fks = {fk.get("name") for fk in inspector.get_foreign_keys("quote_deliveries")}
-    if fk_name in fks:
-        op.drop_constraint(fk_name, "quote_deliveries", type_="foreignkey")
-
     indexes = {item["name"] for item in sa.inspect(bind).get_indexes("quote_deliveries")}
     if "ix_quote_deliveries_pickup_status" in indexes:
         op.drop_index("ix_quote_deliveries_pickup_status", table_name="quote_deliveries")
 
     columns = {row["name"] for row in sa.inspect(bind).get_columns("quote_deliveries")}
-    for name in ("picked_up_by_user_id", "picked_up_at", "pickup_status"):
-        if name in columns:
-            op.drop_column("quote_deliveries", name)
+    with op.batch_alter_table("quote_deliveries") as batch:
+        if fk_name in fks:
+            batch.drop_constraint(fk_name, type_="foreignkey")
+        for name in ("picked_up_by_user_id", "picked_up_at", "pickup_status"):
+            if name in columns:
+                batch.drop_column(name)

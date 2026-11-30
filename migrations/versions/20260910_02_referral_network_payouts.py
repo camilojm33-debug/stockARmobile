@@ -24,11 +24,13 @@ def upgrade():
     )
     op.add_column("referral_network_commissions", sa.Column("payout_id", sa.Integer(), nullable=True))
     op.create_index("ix_referral_network_commissions_payout_id", "referral_network_commissions", ["payout_id"])
-    op.create_foreign_key("fk_referral_network_commissions_payout_id", "referral_network_commissions", "referral_network_payouts", ["payout_id"], ["id"])
+    with op.batch_alter_table("referral_network_commissions") as batch:
+        batch.create_foreign_key("fk_referral_network_commissions_payout_id", "referral_network_payouts", ["payout_id"], ["id"])
 
 
 def downgrade():
-    op.drop_constraint("fk_referral_network_commissions_payout_id", "referral_network_commissions", type_="foreignkey")
+    with op.batch_alter_table("referral_network_commissions") as batch:
+        batch.drop_constraint("fk_referral_network_commissions_payout_id", type_="foreignkey")
     op.drop_index("ix_referral_network_commissions_payout_id", table_name="referral_network_commissions")
     op.drop_column("referral_network_commissions", "payout_id")
     op.drop_table("referral_network_payouts")

@@ -16,7 +16,9 @@ def _columns(bind, name):
 def _add_branch_column(bind, table):
     if not _has_table(bind, table) or "branch_id" in _columns(bind, table):
         return
-    op.add_column(table, sa.Column("branch_id", sa.Integer(), sa.ForeignKey("branches.id", ondelete="SET NULL"), nullable=True))
+    with op.batch_alter_table(table) as batch:
+        batch.add_column(sa.Column("branch_id", sa.Integer(), nullable=True))
+        batch.create_foreign_key(f"fk_{table}_branch_id_branches", "branches", ["branch_id"], ["id"], ondelete="SET NULL")
     op.create_index(f"ix_{table}_branch_id", table, ["branch_id"])
 
 def upgrade():
@@ -129,10 +131,11 @@ def upgrade():
         ))
         quote_fks = {fk.get("name") for fk in sa.inspect(bind).get_foreign_keys("quotes")}
         if "fk_quotes_branch_id_branches" not in quote_fks:
-            op.create_foreign_key(
-                "fk_quotes_branch_id_branches", "quotes", "branches",
-                ["branch_id"], ["id"], ondelete="SET NULL",
-            )
+            with op.batch_alter_table("quotes") as batch:
+                batch.create_foreign_key(
+                    "fk_quotes_branch_id_branches", "branches",
+                    ["branch_id"], ["id"], ondelete="SET NULL",
+                )
         quote_indexes = {idx.get("name") for idx in sa.inspect(bind).get_indexes("quotes")}
         if "ix_quotes_branch_id" not in quote_indexes:
             op.create_index("ix_quotes_branch_id", "quotes", ["branch_id"])

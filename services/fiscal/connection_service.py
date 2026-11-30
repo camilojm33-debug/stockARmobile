@@ -38,7 +38,7 @@ def configure_connection(db_session, *, company, user_id: int | None, mode: str,
         if operator_cuit == issuer_cuit:
             raise FiscalConfigurationError("La CUIT operadora debe ser distinta de la CUIT emisora.")
 
-    connection = FiscalConnection.query.filter_by(company_id=company.id).with_for_update().first()
+    connection = FiscalConnection.query.filter_by(company_id=company.id).populate_existing().with_for_update().first()
     if connection is None:
         connection = FiscalConnection(company_id=company.id)
         db_session.add(connection)
@@ -164,7 +164,7 @@ def operator_credential_summary(operator_cuit: str, environment: str) -> dict | 
 def store_credentials(db_session, *, company_id: int, connection_id: int, certificate_pem: str, private_key_pem: str):
     from app import FiscalConnection, FiscalCredential
 
-    connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company_id).with_for_update().first()
+    connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company_id).populate_existing().with_for_update().first()
     if connection is None:
         raise FiscalTenantError("La conexión fiscal no pertenece a esta empresa.")
     if connection.issuance_lock_key:
