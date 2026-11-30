@@ -6992,16 +6992,68 @@ def arca_fiscal_issue_sale(sale_id):
 
     try:
         _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
-        point = FiscalPointOfSale.query.filter_by(
+        _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
+        pending_document = (
+            FiscalDocument.query.filter(
+                FiscalDocument.company_id == company.id,
+                FiscalDocument.source_type == "sale",
+                FiscalDocument.source_id == sale.id,
+                FiscalDocument.status.in_({"pending", "unknown"}),
+            )
+            .order_by(FiscalDocument.id.desc())
+            .first()
+        )
+        if pending_document is not None:
+            if pending_document.connection_id != connection.id or pending_document.environment != connection.environment:
+                raise FiscalError("El intento pendiente pertenece a otra conexión o ambiente. No se puede reintentar desde la configuración actual.")
+            original_payload = json.loads(pending_document.request_payload_json or "{}")
+            if not isinstance(original_payload, dict) or not original_payload:
+                raise FiscalError("El intento pendiente no tiene una solicitud fiscal recuperable. Se requiere conciliación manual antes de continuar.")
+            document = FiscalAuthorizationService.authorize(
+                db.session,
+                company_id=company.id,
+                pos_number=pending_document.pos_number,
+                cbte_tipo=pending_document.cbte_tipo,
+                payload=original_payload,
+                idempotency_key=pending_document.idempotency_key,
+                source_type="sale",
+                source_id=sale.id,
+                branch_id=pending_document.branch_id,
+                total_amount=pending_document.total_amount,
+            )
+            return jsonify({
+                "success": document.status == "authorized",
+                "fiscal_document_id": document.id,
+                "status": document.status,
+                "issuer_cuit": document.issuer_cuit,
+                "environment": document.environment,
+                "cbte_tipo": document.cbte_tipo,
+                "pos_number": document.pos_number,
+                "cbte_number": document.cbte_number,
+                "cae": document.cae,
+                "cae_due_date": document.cae_due_date.isoformat() if document.cae_due_date else None,
+                "message": (
+                    "Comprobante autorizado por ARCA."
+                    if document.status == "authorized"
+                    else "ARCA todavía no confirmó el resultado. El intento original se conserva sin reenviarlo."
+                ),
+            }), (200 if document.status == "authorized" else 202)
+
+        point_candidates = FiscalPointOfSale.query.filter_by(
             company_id=company.id,
             connection_id=connection.id,
             branch_id=sale.branch_id,
             active=True,
-        ).first()
-        if point is None:
+        ).order_by(FiscalPointOfSale.pos_number.asc()).all()
+        if not point_candidates:
             raise FiscalError(
                 "No existe un punto de venta ARCA activo asignado a la sucursal de esta venta. Sincronizá los puntos y vinculá la sucursal antes de emitir."
             )
+        if len(point_candidates) > 1:
+            raise FiscalError(
+                "Hay más de un punto de venta activo asignado a esta sucursal. Dejá uno solo como punto fiscal para evitar elegir un número incorrecto."
+            )
+        point = point_candidates[0]
 
         config = _billing_business_config(company)
         fiscal_payload = FiscalInvoiceBuilder.build(
