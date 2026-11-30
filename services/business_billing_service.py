@@ -116,6 +116,7 @@ class BusinessBillingService:
                 "tax_id": (getattr(company, "tax_id", None) or "").strip(),
                 "legal_name": (getattr(company, "legal_name", None) or getattr(company, "name", None) or "").strip(),
                 "iva_condition": "Consumidor Final",
+                "iva_condition_id": "",
                 "gross_income": "",
                 "jurisdiction": "",
                 "activity_start": "",
