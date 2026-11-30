@@ -85,12 +85,16 @@ def _receiver_condition_ids(response: dict, document_class: str) -> set[int]:
         raw_class = item.get("Cmp_Clase") or item.get("CmpClase") or item.get("ClaseCmp")
         if raw_id in (None, "") or raw_class in (None, ""):
             continue
-        classes = {part.strip().upper() for part in str(raw_class).replace(",", "|").split("|") if part.strip()}
+        classes = {
+            part.strip().upper()
+            for part in __import__("re").split(r"[/|,\\s]+", str(raw_class))
+            if part.strip()
+        }
         try:
             condition_id = int(raw_id)
         except (TypeError, ValueError):
             continue
-        if expected in classes or not classes:
+        if expected in classes:
             allowed.add(condition_id)
     return allowed
 
@@ -205,9 +209,6 @@ class FiscalAuthorizationService:
             return existing
         if existing and existing.status in {"pending", "unknown"}:
             # Existing attempts are only reconciled. They are never re-submitted automatically.
-            FiscalAuthorizationService._acquire_issuance_lock(
-                db_session, company_id=company_id, connection_id=connection.id, idempotency_key=key
-            )
             credentials = load_credentials(company_id=company_id, connection_id=connection.id)
             ticket = get_or_refresh_ticket(
                 db_session, company_id=company_id, connection=connection,
@@ -216,6 +217,9 @@ class FiscalAuthorizationService:
             auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": issuer_cuit}
             factory = wsfe_client_factory or (lambda env: WSFEv1Client(environment=env))
             client = factory(connection.environment)
+            FiscalAuthorizationService._acquire_issuance_lock(
+                db_session, company_id=company_id, connection_id=connection.id, idempotency_key=key
+            )
             try:
                 consult = client.consult_document(
                     auth=auth, pos_number=existing.pos_number,
