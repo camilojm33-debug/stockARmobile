@@ -54,6 +54,9 @@ def sign_tra_cms(tra_xml: bytes, certificate_pem: bytes, private_key_pem: bytes)
     try:
         certificate = x509.load_pem_x509_certificate(certificate_pem)
         private_key = serialization.load_pem_private_key(private_key_pem, password=None)
+        # ARCA's current WSAA technical specification explicitly requires
+        # CMS SignedData with SHA1+RSA for the TRA signature. This protocol
+        # requirement is separate from TLS and the certificate's own signature.
         cms = (
             pkcs7.PKCS7SignatureBuilder()
             .set_data(tra_xml)
