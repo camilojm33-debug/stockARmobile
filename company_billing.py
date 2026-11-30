@@ -6850,6 +6850,10 @@ def arca_fiscal_sync_points_of_sale():
         )
         auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
         response = WSFEv1Client(environment=connection.environment).available_points(auth=auth)
+        # Fail closed: points absent from the latest ARCA response are no longer usable.
+        FiscalPointOfSale.query.filter_by(
+            company_id=company_id, connection_id=connection.id
+        ).update({"active": False}, synchronize_session=False)
         result = response.get("ResultGet") or {}
         remote_points = result.get("PtoVenta") or []
         if isinstance(remote_points, dict):
@@ -6895,6 +6899,8 @@ def arca_fiscal_map_point_of_sale(point_id):
 
     company_id = getattr(current_user, "company_id", None)
     point = FiscalPointOfSale.query.filter_by(id=point_id, company_id=company_id).first_or_404()
+    if not point.active:
+        return jsonify({"success": False, "error": "No se puede asignar una sucursal a un punto de venta inactivo en ARCA."}), 409
     payload = request.get_json(silent=True) or {}
     raw_branch_id = payload.get("branch_id")
     branch = None
