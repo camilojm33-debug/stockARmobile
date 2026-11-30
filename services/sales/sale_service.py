@@ -81,9 +81,15 @@ class SaleService:
         from datetime import datetime, timedelta, timezone
         from app import FiscalConnection, FiscalDocument
 
-        connection = FiscalConnection.query.filter_by(
-            company_id=getattr(sale, "company_id", None)
-        ).first()
+        company_id = getattr(sale, "company_id", None)
+        sale_id = getattr(sale, "id", None)
+        # Persisted sales always have both identifiers. Lightweight service
+        # tests/unsaved objects cannot have FiscalDocument rows and must not
+        # trigger an application-context database query.
+        if company_id is None or sale_id is None:
+            return
+
+        connection = FiscalConnection.query.filter_by(company_id=company_id).first()
         if connection is not None and connection.issuance_lock_key:
             acquired_at = connection.issuance_lock_acquired_at
             lock_age = datetime.now(timezone.utc).replace(tzinfo=None) - acquired_at if acquired_at else timedelta.max
@@ -95,9 +101,9 @@ class SaleService:
 
         documents = (
             FiscalDocument.query.filter_by(
-                company_id=getattr(sale, "company_id", None),
+                company_id=company_id,
                 source_type="sale",
-                source_id=getattr(sale, "id", None),
+                source_id=sale_id,
             )
             .order_by(FiscalDocument.id.desc())
             .all()
