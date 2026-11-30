@@ -57,7 +57,7 @@ def sign_tra_cms(tra_xml: bytes, certificate_pem: bytes, private_key_pem: bytes)
         cms = (
             pkcs7.PKCS7SignatureBuilder()
             .set_data(tra_xml)
-            .add_signer(certificate, private_key, hashes.SHA256())
+            .add_signer(certificate, private_key, hashes.SHA1())
             .sign(serialization.Encoding.DER, [pkcs7.PKCS7Options.Binary])
         )
         return cms
