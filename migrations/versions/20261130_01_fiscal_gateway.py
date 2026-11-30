@@ -1,14 +1,14 @@
 """Tenant-scoped ARCA fiscal gateway.
 
 Revision ID: 20261130_01_fiscal_gateway
-Revises: 20261123_02_lead_import_rows
+Revises: 20261124_01_crm_utc
 Create Date: 2026-11-30
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "20261130_01_fiscal_gateway"
-down_revision = "20261123_02_lead_import_rows"
+down_revision = "20261124_01_crm_utc"
 branch_labels = None
 depends_on = None
 
