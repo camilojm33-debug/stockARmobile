@@ -3,6 +3,7 @@ name: WhatsApp Embedded Signup regression suite
 on:
   push:
     branches:
+      - feat/**
       - feature/**
       - fix/**
   pull_request:
@@ -34,7 +35,7 @@ jobs:
       - name: Run WhatsApp and CRM regression tests
         env:
           SECRET_KEY: test-only-secret
-          DATABASE_URL: sqlite:///:memory:
+          DATABASE_URL: "sqlite:///:memory:"
           WHATSAPP_VENDOR_UI_ENABLED: "1"
         run: |
           pytest -q \
