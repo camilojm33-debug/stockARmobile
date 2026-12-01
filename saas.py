@@ -3149,7 +3149,7 @@ def crm_campaign_prepare(campaign_id):
 @bp.route("/crm/campaigns/<int:campaign_id>/edit", methods=["POST"])
 @superadmin_required
 def crm_campaign_edit(campaign_id):
-    from app import SaaSCampaign, SaaSCampaignRecipient, db, record_audit
+    from app import SaaSCampaign, SaaSCampaignEvent, SaaSCampaignRecipient, db, record_audit
     from services.ai_agent.whatsapp_master_template_service import MASTER_TEMPLATE_PARAMETER_FIELDS
 
     _require_superadmin()
