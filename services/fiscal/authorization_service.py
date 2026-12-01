@@ -209,8 +209,32 @@ def _record_event(db_session, *, document, event_type: str, summary: str, detail
         fiscal_document_id=document.id,
         event_type=event_type,
         summary=summary[:500],
-        details_json=json.dumps(details or {}, ensure_ascii=False, default=_json_default),
+        details_json=json.dumps(
+            _sanitize_event_details(details or {}),
+            ensure_ascii=False,
+            default=_json_default,
+        ),
     ))
+
+
+def _sanitize_event_details(value):
+    sensitive_markers = (
+        "token", "sign", "private", "secret", "password",
+        "credential", "certificate", "authorization", "certificado", "clave",
+    )
+    if isinstance(value, dict):
+        sanitized = {}
+        for key, item in value.items():
+            normalized_key = str(key).lower().replace("-", "_")
+            sanitized[key] = (
+                "[REDACTED]"
+                if any(marker in normalized_key for marker in sensitive_markers)
+                else _sanitize_event_details(item)
+            )
+        return sanitized
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_event_details(item) for item in value]
+    return value
 
 
 class FiscalAuthorizationService:
@@ -343,7 +367,11 @@ class FiscalAuthorizationService:
                 existing.status = "rejected"
                 existing.result_code = "R"
                 existing.response_summary_json = json.dumps(consult, ensure_ascii=False, default=_json_default)
-                _record_event(db_session, document=existing, event_type="reconciled_rejected", summary="ARCA informó rechazo al consultar el comprobante.")
+                _record_event(
+                    db_session, document=existing, event_type="reconciled_rejected",
+                    summary="ARCA informó rechazo al consultar el comprobante.",
+                    details={"response": consult},
+                )
                 FiscalAuthorizationService._release_issuance_lock(db_session, document=existing)
                 db_session.commit()
                 return existing
@@ -520,7 +548,11 @@ class FiscalAuthorizationService:
         _record_event(
             db_session, document=document, event_type="authorization_started",
             summary="Solicitud de CAE preparada y numeración consultada a ARCA.",
-            details={"pos_number": int(pos_number), "cbte_tipo": int(cbte_tipo), "cbte_number": next_number, "request_fingerprint": fingerprint},
+            details={
+                "pos_number": int(pos_number), "cbte_tipo": int(cbte_tipo),
+                "cbte_number": next_number, "request_fingerprint": fingerprint,
+                "request_payload": stored_payload,
+            },
         )
         # Persist the pending state before calling ARCA. A process crash can be reconciled later.
         db_session.commit()
@@ -550,7 +582,11 @@ class FiscalAuthorizationService:
                     document.status = "rejected"
                     document.result_code = "R"
                     document.response_summary_json = json.dumps(consult, ensure_ascii=False, default=_json_default)
-                    _record_event(db_session, document=document, event_type="reconciled_rejected", summary="ARCA confirmó el rechazo al consultar el comprobante.")
+                    _record_event(
+                        db_session, document=document, event_type="reconciled_rejected",
+                        summary="ARCA confirmó el rechazo al consultar el comprobante.",
+                        details={"response": consult},
+                    )
                     FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
                     db_session.commit()
                     return document
@@ -574,7 +610,11 @@ class FiscalAuthorizationService:
         except FiscalAuthorizationUnknown:
             document.status = "unknown"
             document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
-            _record_event(db_session, document=document, event_type="authorization_unclassified", summary="La respuesta de ARCA está incompleta o no coincide con la solicitud.")
+            _record_event(
+                db_session, document=document, event_type="authorization_unclassified",
+                summary="La respuesta de ARCA está incompleta o no coincide con la solicitud.",
+                details={"response": response},
+            )
             db_session.commit()
             raise
         if result_code == "A" and details.get("CAE"):
@@ -584,14 +624,22 @@ class FiscalAuthorizationService:
             document.status = "rejected"
             document.result_code = "R"
             document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
-            _record_event(db_session, document=document, event_type="authorization_rejected", summary="ARCA rechazó el comprobante.", details={"result": "R"})
+            _record_event(
+                db_session, document=document, event_type="authorization_rejected",
+                summary="ARCA rechazó el comprobante.",
+                details={"result": "R", "response": response},
+            )
             FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
             db_session.commit()
             return document
 
         document.status = "unknown"
         document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
-        _record_event(db_session, document=document, event_type="authorization_unclassified", summary="La respuesta de ARCA no permitió clasificar el resultado.")
+        _record_event(
+            db_session, document=document, event_type="authorization_unclassified",
+            summary="La respuesta de ARCA no permitió clasificar el resultado.",
+            details={"response": response},
+        )
         db_session.commit()
         raise FiscalAuthorizationUnknown("La respuesta de ARCA no confirmó aprobación ni rechazo; no se reintentará automáticamente.")
 
@@ -627,6 +675,10 @@ class FiscalAuthorizationService:
             "cae_due_date": result.get("CAEFchVto") or result.get("FchVto"),
             "observations": _extract_observations(result),
         }, ensure_ascii=False, default=_json_default)
-        _record_event(db_session, document=document, event_type="authorization_approved", summary="ARCA autorizó el comprobante y asignó CAE.", details={"cae_last4": (document.cae or "")[-4:]})
+        _record_event(
+            db_session, document=document, event_type="authorization_approved",
+            summary="ARCA autorizó el comprobante y asignó CAE.",
+            details={"cae_last4": (document.cae or "")[-4:], "response": response},
+        )
         FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
         db_session.commit()

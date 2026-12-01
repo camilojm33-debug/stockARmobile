@@ -90,6 +90,40 @@ def test_mark_authorized_persists_cae_due_date_event_and_releases_tenant_lock(ap
         assert "12345678901234" not in (event.details_json or "")
 
 
+def test_fiscal_event_details_redact_nested_credentials(app):
+    with app.app_context():
+        company, connection = _tenant_connection("ARCA event secret redaction")
+        document = _pending_document(company, connection)
+
+        authorization_module._record_event(
+            db.session,
+            document=document,
+            event_type="test_response",
+            summary="Response captured",
+            details={
+                "response": {"Resultado": "A", "Token": "token-secret"},
+                "Sign": "signature-secret",
+                "private-key": "private-key-secret",
+                "cae": "12345678901234",
+            },
+        )
+        db.session.commit()
+        event = FiscalDocumentEvent.query.filter_by(
+            company_id=company.id,
+            fiscal_document_id=document.id,
+            event_type="test_response",
+        ).one()
+        details = json.loads(event.details_json)
+
+        assert details["response"] == {"Resultado": "A", "Token": "[REDACTED]"}
+        assert details["Sign"] == "[REDACTED]"
+        assert details["private-key"] == "[REDACTED]"
+        assert details["cae"] == "12345678901234"
+        assert "token-secret" not in event.details_json
+        assert "signature-secret" not in event.details_json
+        assert "private-key-secret" not in event.details_json
+
+
 def test_invalid_cae_response_stays_unknown_and_keeps_lock_for_reconciliation(app):
     with app.app_context():
         company, connection = _tenant_connection("ARCA invalid authorization response")

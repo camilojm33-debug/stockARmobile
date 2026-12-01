@@ -22,7 +22,9 @@ La integración fiscal se separa de los documentos comerciales internos. `Busine
 - `fiscal_documents`: idempotencia, ambiente, tipo, punto de venta, número, CAE, importes, solicitud y estado.
 - `fiscal_document_events`: eventos de auditoría sin guardar tokens, firmas ni claves.
 
-La revisión `20261202_01_fiscal_attempts` conserva cada rechazo en un documento separado y permite reutilizar su número en un intento nuevo. Un índice único parcial impide dos intentos no rechazados con el mismo número. La reversión se bloquea si existen números repetidos para evitar perder historial; no existe inmutabilidad impuesta por triggers de base de datos.
+La revisión `20261202_01_fiscal_attempts` conserva cada rechazo en un documento separado y permite reutilizar su número en un intento nuevo. Un índice único parcial impide dos intentos no rechazados con el mismo número. La revisión `20261203_01_fiscal_guards` instala triggers en PostgreSQL y SQLite: los documentos fiscales no se pueden borrar, la identidad y solicitud original de un intento no se pueden cambiar, los estados terminales son inmutables y los eventos son append-only. La migración de intentos inspecciona el esquema de origen y falla explícitamente si el índice parcial existente tiene otra definición.
+
+Los detalles de solicitudes y respuestas que se anexan a eventos se recorren recursivamente para censurar claves de token, firma, certificado, clave privada, contraseña o credencial. No se registran secretos WSAA ni credenciales en esos eventos.
 
 La clave maestra Fernet no se guarda en PostgreSQL, `preferences_json`, logs ni Git. Variables que deberán configurarse en el gestor seguro del entorno cuando se autorice esa etapa:
 
@@ -91,22 +93,25 @@ La integración deberá superar las pruebas de CI, compilación, migraciones y r
 - Una respuesta de autorización sin CAE numérico de 14 dígitos **y** fecha de vencimiento válida queda indeterminada, conserva el bloqueo y requiere conciliación. Una respuesta inválida al consultar el último número no se interpreta como cero.
 - Para conciliar una autorización o rechazo, `FECompConsultar` debe coincidir en numeración, receptor, condición IVA, fechas aplicables, moneda, importes y detalle de IVA y tributos; una respuesta incompleta o distinta queda indeterminada. Estructuras adicionales que todavía no tienen comparación semántica impiden la conciliación automática. La respuesta directa también debe identificar el emisor y comprobante. Se contrastó la estructura con el [WSDL de homologación WSFEv1](https://wswhomo.afip.gov.ar/wsfev1/service.asmx?wsdl), pero falta verificar respuestas reales en homologación.
 - No se libera automáticamente un bloqueo de preparación solo por haber transcurrido diez minutos: el proceso original podría seguir activo. Un bloqueo interrumpido sin documento requiere intervención de soporte después de verificar que ningún proceso siga ejecutándolo; aún no existe un procedimiento automatizado seguro de recuperación.
-- El bootstrap histórico usaba modelos actuales con referencias a tablas creadas posteriormente; en SQLite y PostgreSQL se adaptaron esta dependencia y otras revisiones históricas. Las instalaciones vacías llegaron a la cabeza en ambos motores; aún se requiere validar actualizaciones representativas con datos reales anonimizados y revisar en particular el bootstrap de instalaciones parciales.
-- Faltan escenarios adicionales de concurrencia entre empresas, errores de reserva, reconciliación y revisión independiente de seguridad y conformidad fiscal. Los mocks no sustituyen la homologación con ARCA.
+- La actualización desde un esquema previo con empresa, usuario, producto y stock sembrados se validó con PostgreSQL 16 y 18, y llegó a la cabeza actual. La instalación vacía se validó en SQLite; estas pruebas no sustituyen una copia/restauración con datos reales anonimizados ni una revisión del esquema particular de cada instalación existente.
+- Las pruebas PostgreSQL cubren procesos independientes que compiten con claves iguales/distintas, emisión independiente entre empresas, bloqueo previamente cargado y protección de intentos/eventos inmutables. No cubren todavía todos los escenarios de fallo durante reserva, caídas de proceso o recuperación operativa de un bloqueo huérfano.
+- Los mocks cubren timeout previo al envío, resultado ambiguo, consulta coincidente, consulta diferente/incompleta, ausencia de reenvío automático y errores sin rechazo explícito. No se realizaron llamadas reales a ARCA ni una revisión independiente de conformidad fiscal.
 
 ## Registro de validación local
 
 En Codespaces, con bases exclusivamente locales y credenciales ficticias:
 
-- `python -m pytest -q tests/fiscal tests/test_sales_services.py`: 97 aprobadas, 0 fallidas.
-- `python -m pytest -q tests/fiscal`: 74 aprobadas, 0 fallidas.
-- `python -m pytest -q`: 1.355 aprobadas, 4 omitidas y 0 fallidas.
-- `python -m pytest -q tests/postgresql_fiscal_scenarios.py` con PostgreSQL 16 desechable: 4 aprobadas; incluye procesos simultáneos con claves iguales/distintas, independencia entre empresas y lectura de bloqueo previamente cargado. No cubre todos los escenarios de concurrencia.
-- `python -m flask --app app db heads`: una cabeza, `20261202_01_fiscal_attempts`.
-- `python -m flask --app app db upgrade`: cadena completa desde bases vacías SQLite y PostgreSQL 16. En ambos motores se probó además la migración fiscal con un rechazo existente, conservación de su contenido y restricción de número activo duplicado.
-- `python -m compileall -q .`: completado; se informó una advertencia de secuencia de escape preexistente.
-- `pip-audit -r requirements.txt` en un entorno aislado: sin vulnerabilidades conocidas al momento de la ejecución.
-- Se generaron PDF y QR con datos ficticios y se rechazó un certificado sintético vencido en pruebas previas. Ninguna de estas comprobaciones reemplaza una revisión exhaustiva de seguridad ni una homologación oficial.
+- `python -m pytest -q tests/fiscal`: 81 aprobadas, 0 fallidas (10 advertencias preexistentes de `datetime.utcnow()`).
+- `python -m pytest -q tests/fiscal tests/test_sales_services.py`: 104 aprobadas, 0 fallidas (12 advertencias deprecadas).
+- `python -m pytest -q`: 1.362 aprobadas, 4 omitidas, 0 fallidas (477 advertencias del conjunto; se conservaron los skips preexistentes).
+- `tests/postgresql_fiscal_scenarios.py` y `tests/postgresql_fiscal_history_guards.py` contra PostgreSQL 16 desechable: 5 aprobadas, incluyendo competencia multiproceso con claves iguales/distintas, independencia entre empresas, locks y triggers fiscales.
+- `tests/postgresql_fiscal_history_guards.py` contra PostgreSQL 18 desechable: 1 aprobada.
+- `scripts/validate_wholesale_migration.py` contra PostgreSQL 16 y 18 desechables: ambas ejecuciones aprobaron la actualización desde el esquema previo sembrado, incluida la cadena fiscal hasta `20261203_01_fiscal_guards`.
+- `DATABASE_URL=sqlite:///:memory: python -m flask --app app db upgrade`: actualización completa desde una base SQLite vacía aprobada.
+- `python -m flask --app app db heads`: una sola cabeza, `20261203_01_fiscal_guards`.
+- `python -m compileall -q .`: completado sin errores.
+- `pip-audit -r requirements.txt` desde el entorno temporal aislado: no encontró vulnerabilidades conocidas.
+- Pruebas existentes generaron PDF/QR ficticios y rechazaron certificados sintéticos inválidos/vencidos. Estas comprobaciones no reemplazan homologación oficial.
 
 Para homologar, se necesitan CUIT y certificados de prueba válidos, relación/delegación y servicio WSFE habilitados en ARCA, puntos de venta de homologación y secretos configurados en el servidor mediante su gestor seguro. Deben verificarse autorización y rechazo A/B/C, numeración, resultados inciertos, CAE/vencimiento y QR contra ARCA, sin introducir credenciales por chat ni activar producción.
 
