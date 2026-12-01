@@ -107,6 +107,30 @@ def _apply_product_form(product, form):
     product.margin = gain_amount
     product.profit_percent = margin_percent
     product.tax = tax_percent
+    treatment = str(form.fiscal_iva_treatment.data or "").strip().lower()
+    rate_raw = str(form.fiscal_iva_rate_id.data or "").strip()
+    includes_raw = str(form.fiscal_price_includes_iva.data or "").strip().lower()
+    valid_rate_ids = {"3", "4", "5", "6", "8", "9"}
+    if treatment not in {"", "gravado", "exento", "no_gravado"}:
+        raise ValueError("El tratamiento fiscal IVA del producto no es válido.")
+    if treatment == "gravado":
+        if rate_raw not in valid_rate_ids:
+            raise ValueError("Seleccioná una alícuota ARCA válida para un producto gravado.")
+        if includes_raw not in {"true", "false"}:
+            raise ValueError("Indicá si el precio del producto ya incluye IVA.")
+        product.fiscal_iva_rate_id = int(rate_raw)
+        product.fiscal_price_includes_iva = includes_raw == "true"
+    elif treatment in {"exento", "no_gravado"}:
+        if rate_raw:
+            raise ValueError("Los productos exentos o no gravados no llevan alícuota IVA.")
+        product.fiscal_iva_rate_id = None
+        product.fiscal_price_includes_iva = None
+    else:
+        if rate_raw or includes_raw:
+            raise ValueError("Completá primero el tratamiento fiscal del producto.")
+        product.fiscal_iva_rate_id = None
+        product.fiscal_price_includes_iva = None
+    product.fiscal_iva_treatment = treatment or None
     product.stock = float(form.stock.data or 0)
     product.min_stock = float(form.min_stock.data or 0)
     product.discount = float(form.discount.data or 0)

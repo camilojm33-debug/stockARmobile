@@ -87,6 +87,10 @@
             <div class="col-md-2">{{ form.stock.label(class_="form-label") }}{{ form.stock(class_="form-control") }}</div>
             <div class="col-md-2">{{ form.min_stock.label(class_="form-label") }}{{ form.min_stock(class_="form-control") }}</div>
             <div class="col-md-2">{{ form.discount.label(class_="form-label") }}{{ form.discount(class_="form-control") }}</div>
+            <div class="col-12 mt-3"><hr><h6 class="fw-semibold mb-1">Datos fiscales para ARCA</h6><p class="small text-muted mb-0">Estos campos son independientes del IVA comercial del precio. Se usan para preparar el comprobante fiscal; no cambian el precio ni el stock.</p></div>
+            <div class="col-md-4">{{ form.fiscal_iva_treatment.label(class_="form-label") }}{{ form.fiscal_iva_treatment(class_="form-select", id="fiscalIvaTreatment") }}</div>
+            <div class="col-md-4">{{ form.fiscal_iva_rate_id.label(class_="form-label") }}{{ form.fiscal_iva_rate_id(class_="form-select", id="fiscalIvaRate") }}</div>
+            <div class="col-md-4">{{ form.fiscal_price_includes_iva.label(class_="form-label") }}{{ form.fiscal_price_includes_iva(class_="form-select", id="fiscalPriceIncludesIva") }}</div>
             <div class="col-md-4">
               <label class="form-label" for="photoFileInput">Imagen del producto</label>
               <input class="form-control" id="photoFileInput" type="file" name="photo_file" accept="image/*">

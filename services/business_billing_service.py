@@ -116,6 +116,7 @@ class BusinessBillingService:
                 "tax_id": (getattr(company, "tax_id", None) or "").strip(),
                 "legal_name": (getattr(company, "legal_name", None) or getattr(company, "name", None) or "").strip(),
                 "iva_condition": "Consumidor Final",
+                "iva_condition_id": "",
                 "gross_income": "",
                 "jurisdiction": "",
                 "activity_start": "",
@@ -235,8 +236,12 @@ class BusinessBillingService:
 
         electronic = base["electronic"].copy()
         electronic.update(stored.get("electronic") or {})
-        electronic["connected"] = bool(electronic.get("connected"))
-        electronic["status"] = str(electronic.get("status") or "coming_soon")
+        # ARCA credentials and authorization codes are no longer accepted in preferences_json.
+        # Read the migration-era placeholders only as inert metadata; never render them.
+        for legacy_field in ("certificate", "certificate_pem", "private_key", "private_key_pem", "cae", "caea"):
+            electronic.pop(legacy_field, None)
+        electronic["connected"] = False
+        electronic["status"] = "managed_by_fiscal_gateway"
         electronic["environment"] = str(electronic.get("environment") or "homologacion")
 
         return {
@@ -548,7 +553,7 @@ class BusinessBillingService:
 
     @staticmethod
     def list_documents(company_id, config, filters):
-        from app import BusinessDocument, Quote, Sale
+        from app import BusinessDocument, FiscalDocument, Quote, Sale
 
         date_from = filters.get("date_from")
         date_to = filters.get("date_to")
@@ -568,6 +573,16 @@ class BusinessBillingService:
         method = (filters.get("payment_method") or "").strip().lower()
 
         rows = []
+        fiscal_docs = (
+            FiscalDocument.query.filter_by(company_id=company_id, source_type="sale")
+            .order_by(FiscalDocument.issued_at.desc(), FiscalDocument.id.desc())
+            .all()
+        )
+        persisted_fiscal_sale = {}
+        for fiscal_doc in fiscal_docs:
+            if fiscal_doc.source_id not in persisted_fiscal_sale:
+                persisted_fiscal_sale[int(fiscal_doc.source_id)] = fiscal_doc
+
         persisted_docs = (
             BusinessDocument.query.filter_by(company_id=company_id)
             .order_by(BusinessDocument.issued_at.desc(), BusinessDocument.id.desc())
@@ -605,6 +620,14 @@ class BusinessBillingService:
             client_text = ((persisted.client_name if persisted is not None else sale.customer) or "Consumidor final").strip()
             payment_method = (sale.payment_method or "").strip().lower()
             amount = BusinessBillingService._safe_float(persisted.total_amount if persisted is not None else sale.total_amount)
+            fiscal_doc = persisted_fiscal_sale.get(int(sale.id))
+            fiscal_status = (fiscal_doc.status or "").lower() if fiscal_doc is not None else ""
+            fiscal_status_labels = {
+                "authorized": "CAE autorizado",
+                "pending": "Pendiente de respuesta",
+                "unknown": "Resultado indeterminado",
+                "rejected": "Rechazado por ARCA",
+            }
 
             if search_number and search_number not in number.lower() and search_number not in str(sale.id):
                 continue
@@ -644,6 +667,15 @@ class BusinessBillingService:
                     "user_name": user_name,
                     "payment_method": sale.payment_method or "-",
                     "can_emit": bool(getattr(sale, "requiere_comprobante", False) and not bool(getattr(sale, "comprobante_emitido", False))),
+                    "fiscal_status": fiscal_status_labels.get(fiscal_status, ""),
+                    "fiscal_status_key": fiscal_status,
+                    "fiscal_document_id": getattr(fiscal_doc, "id", None),
+                    "fiscal_cae": getattr(fiscal_doc, "cae", None),
+                    "can_emit_fiscal": bool(
+                        getattr(sale, "requiere_comprobante", False)
+                        and fiscal_status != "authorized"
+                        and (getattr(sale, "status", "") or "").strip().lower() not in {"anulada", "cancelada", "rechazada"}
+                    ),
                     "can_annul": status_key != "anulado",
                     "can_duplicate": False,
                     "can_convert": False,

@@ -1,6 +1,7 @@
 """Sale workflow orchestrator."""
 
 from decimal import Decimal
+import json
 
 from flask import current_app, flash, jsonify, redirect, session, url_for
 from flask_login import current_user
@@ -18,6 +19,40 @@ from .validation_service import ValidationService
 from services.promotion_service import PromotionEngine
 
 
+def _fiscal_receiver_snapshot(client):
+    """Capture the receiver identity at sale time; never infer missing tax data."""
+    if client is None:
+        return {
+            "legal_name": "Consumidor Final",
+            "doc_type": 99,
+            "doc_number": "0",
+            "iva_condition_id": 5,
+            "address": None,
+            "city": None,
+            "province": None,
+            "postal_code": None,
+        }
+    return {
+        "legal_name": (getattr(client, "fiscal_legal_name", None) or getattr(client, "name", None) or "").strip() or None,
+        "doc_type": getattr(client, "fiscal_doc_type", None),
+        "doc_number": getattr(client, "fiscal_doc_number", None),
+        "iva_condition_id": getattr(client, "fiscal_iva_condition_id", None),
+        "address": getattr(client, "address", None),
+        "city": getattr(client, "city", None),
+        "province": getattr(client, "province", None),
+        "postal_code": getattr(client, "postal_code", None),
+    }
+
+
+def _fiscal_product_snapshot(product):
+    """Copy the product's explicit ARCA tax profile onto a sale line."""
+    return {
+        "fiscal_iva_treatment_snapshot": getattr(product, "fiscal_iva_treatment", None),
+        "fiscal_iva_rate_id_snapshot": getattr(product, "fiscal_iva_rate_id", None),
+        "fiscal_price_includes_iva_snapshot": getattr(product, "fiscal_price_includes_iva", None),
+    }
+
+
 class SaleService:
     def __init__(
         self,
@@ -33,6 +68,78 @@ class SaleService:
         self._mark_quote_as_converted = mark_quote_as_converted
         self._cart_key = cart_key
         self._to_decimal = to_decimal
+
+    @staticmethod
+    def _ensure_fiscal_sale_mutable(sale, *, operation: str) -> None:
+        """Protect a sale linked to an ARCA document from silent mutation.
+
+        An authorized CAE must be corrected with a credit note, not by
+        rewriting the originating sale. Pending/unknown attempts must first
+        be reconciled with ARCA. Even rejected documents keep their source
+        link for audit and therefore prevent physical deletion.
+        """
+        from datetime import datetime, timedelta, timezone
+        from app import FiscalConnection, FiscalDocument
+
+        company_id = getattr(sale, "company_id", None)
+        sale_id = getattr(sale, "id", None)
+        # Persisted sales always have both identifiers. Lightweight service
+        # tests/unsaved objects cannot have FiscalDocument rows and must not
+        # trigger an application-context database query.
+        if company_id is None or sale_id is None:
+            return
+
+        connection = FiscalConnection.query.filter_by(company_id=company_id).first()
+        if connection is not None and connection.issuance_lock_key:
+            acquired_at = connection.issuance_lock_acquired_at
+            lock_age = datetime.now(timezone.utc).replace(tzinfo=None) - acquired_at if acquired_at else timedelta.max
+            lock_document = FiscalDocument.query.filter_by(
+                company_id=company_id, connection_id=connection.id,
+                idempotency_key=connection.issuance_lock_key,
+            ).first()
+            if lock_age < timedelta(minutes=10) or lock_document is None:
+                raise ValueError(
+                    "La empresa está preparando una emisión fiscal ARCA. "
+                    "Esperá a que termine o conciliá el intento antes de modificar otra venta."
+                )
+
+        documents = (
+            FiscalDocument.query.filter_by(
+                company_id=company_id,
+                source_type="sale",
+                source_id=sale_id,
+            )
+            .order_by(FiscalDocument.id.desc())
+            .all()
+        )
+        if operation == "delete" and documents:
+            raise ValueError(
+                "No se puede eliminar físicamente una venta vinculada a un intento fiscal ARCA. "
+                "Conservá el historial del comprobante y su auditoría."
+            )
+
+        blocking = next(
+            (
+                document for document in reversed(documents)
+                if (getattr(document, "status", "") or "").strip().lower()
+                in {"authorized", "pending", "unknown"}
+            ),
+            None,
+        )
+        if blocking is None:
+            return
+
+        status = (getattr(blocking, "status", "") or "").strip().lower()
+        if status == "authorized":
+            raise ValueError(
+                "La venta tiene un comprobante autorizado por ARCA (CAE). "
+                "No se puede editar ni anular la venta original: la corrección fiscal requiere una nota de crédito "
+                "y un nuevo comprobante. Esa función todavía no está habilitada."
+            )
+        raise ValueError(
+            "La venta tiene un intento ARCA pendiente o indeterminado. "
+            "Primero consultá y conciliá su resultado con ARCA; no edites ni anules la operación mientras tanto."
+        )
 
     def create_sale_from_items(self, *, items, data, json_response=False, trusted_line_snapshots=None):
         from app import CashMovement, Client, Payment, Sale, SaleItem, db, record_audit, scope_query_to_company, utcnow
@@ -349,6 +456,8 @@ class SaleService:
                 qr_reference=data.get("qr_reference"),
                 note=data.get("note"),
                 client_id=client.id if client else None,
+                fiscal_receiver_snapshot_json=json.dumps(_fiscal_receiver_snapshot(client), ensure_ascii=False),
+                fiscal_snapshot_captured_at=utcnow(),
                 seller_id=current_user.id,
                 company_id=company_id,
                 branch_id=(getattr(cash_session, "branch_id", None) or operation_branch_id),
@@ -394,6 +503,7 @@ class SaleService:
                         price_list_id=line.get("price_list_id"),
                         wholesale_discount_percent=line.get("wholesale_discount_percent"),
                         wholesale_reference_price=line.get("wholesale_reference_price"),
+                        **_fiscal_product_snapshot(product),
                     )
                 )
 
@@ -507,12 +617,13 @@ class SaleService:
         sale_snapshot,
         json_dumps,
     ):
-        from app import CashMovement, Client, Product, SaleItem, SaleModificationHistory, db, record_audit, scope_query_to_company
+        from app import CashMovement, Client, Product, SaleItem, SaleModificationHistory, db, record_audit, scope_query_to_company, utcnow
 
         # Validate cheap input before acquiring locks, then refresh and lock the
         # authoritative sale row before reading its items or touching stock/cash.
         ValidationService.validate_edit_reason(reason)
         sale = self._lock_sale_for_update(sale)
+        self._ensure_fiscal_sale_mutable(sale, operation="edit")
 
         # A cancelled sale is immutable: editing it would reverse/reapply stock and
         # rewrite cash movements while leaving its cancelled status intact.
@@ -625,6 +736,8 @@ class SaleService:
 
         sale.customer = client.name if client else (sale.customer or "Consumidor final")
         sale.client_id = client.id if client else None
+        sale.fiscal_receiver_snapshot_json = json.dumps(_fiscal_receiver_snapshot(client), ensure_ascii=False)
+        sale.fiscal_snapshot_captured_at = utcnow()
         sale.note = note
         sale.subtotal = sale_totals["subtotal"]
         sale.discount = sale_totals["line_discount_total"] + sale_totals["general_discount"]
@@ -656,6 +769,7 @@ class SaleService:
                     price=line["price"],
                     cost_price=self._to_decimal(line["product"].cost_price),
                     discount=line["discount"],
+                    **_fiscal_product_snapshot(line["product"]),
                 )
             )
 
@@ -794,6 +908,7 @@ class SaleService:
         from app import db, record_audit
 
         sale = self._lock_sale_for_update(sale)
+        self._ensure_fiscal_sale_mutable(sale, operation="cancel")
         ValidationService.validate_cancel_status(getattr(sale, "status", None))
         from cash_treasury import reverse_sale_financial_movements
         reverse_sale_financial_movements(sale, reason="cancelación")
@@ -813,6 +928,7 @@ class SaleService:
 
         ValidationService.validate_delete_role(getattr(current_user, "role", None))
         sale = self._lock_sale_for_update(sale)
+        self._ensure_fiscal_sale_mutable(sale, operation="annul")
         ValidationService.validate_annul_status(
             getattr(sale, "status", None),
             comprobante_emitido=bool(getattr(sale, "comprobante_emitido", False)),
@@ -847,6 +963,7 @@ class SaleService:
 
         ValidationService.validate_delete_role(getattr(current_user, "role", None))
         sale = self._lock_sale_for_update(sale)
+        self._ensure_fiscal_sale_mutable(sale, operation="delete")
         if not ValidationService.can_hard_delete(getattr(sale, "status", None)):
             raise ValueError(
                 "Las ventas confirmadas no se eliminan físicamente. Deben anularse para conservar el historial."

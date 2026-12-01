@@ -1037,6 +1037,18 @@
               <div class="col-md-4"><label class="form-label">CUIT</label><input id="tax_id_field" class="form-control" name="tax_id" value="{{ billing_config.fiscal.tax_id or company.tax_id or '' }}"></div>
               <div class="col-md-4"><label class="form-label">Razón social</label><input class="form-control" name="legal_name" value="{{ billing_config.fiscal.legal_name or company.legal_name or company.name or '' }}"></div>
               <div class="col-md-4"><label class="form-label">Condición frente al IVA</label><input class="form-control" name="iva_condition" value="{{ billing_config.fiscal.iva_condition or '' }}" placeholder="Responsable Inscripto / Monotributo / Exento"></div>
+              <div class="col-md-4">
+                <label class="form-label">Condición IVA (código ARCA)</label>
+                <select class="form-select" name="iva_condition_id">
+                  <option value="">Sin configurar</option>
+                  <option value="1" {% if billing_config.fiscal.iva_condition_id == 1 %}selected{% endif %}>1 · Responsable Inscripto</option>
+                  <option value="4" {% if billing_config.fiscal.iva_condition_id == 4 %}selected{% endif %}>4 · Sujeto Exento</option>
+                  <option value="6" {% if billing_config.fiscal.iva_condition_id == 6 %}selected{% endif %}>6 · Monotributo</option>
+                  <option value="13" {% if billing_config.fiscal.iva_condition_id == 13 %}selected{% endif %}>13 · Monotributista Social</option>
+                  <option value="16" {% if billing_config.fiscal.iva_condition_id == 16 %}selected{% endif %}>16 · Monotributo Trabajador Independiente Promovido</option>
+                </select>
+                <div class="form-text">Este código determina la clase de comprobante permitida al emisor. Confirmalo con tu constancia fiscal.</div>
+              </div>
               <div class="col-md-3"><label class="form-label">Inicio de actividades</label><input class="form-control" type="date" name="activity_start" value="{{ billing_config.fiscal.activity_start or '' }}"></div>
               <div class="col-md-3"><label class="form-label">Perfil fiscal</label><select class="form-select" name="tax_profile"><option value="Monotributo" {% if (billing_config.fiscal.tax_profile or '') == 'Monotributo' %}selected{% endif %}>Monotributo</option><option value="Responsable Inscripto" {% if (billing_config.fiscal.tax_profile or '') == 'Responsable Inscripto' %}selected{% endif %}>Responsable Inscripto</option><option value="Exento" {% if (billing_config.fiscal.tax_profile or '') == 'Exento' %}selected{% endif %}>Exento</option></select></div>
               <div class="col-md-3"><label class="form-label">Ingresos Brutos</label><input class="form-control" name="gross_income" value="{{ billing_config.fiscal.gross_income or '' }}"></div>

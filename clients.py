@@ -89,6 +89,57 @@ def _price_lists_for_form(client=None):
     return sorted(lists, key=lambda row: (str(row.name or "").lower(), int(row.id)))
 
 
+def _apply_client_fiscal_details(client):
+    """Validate and store the customer tax identity used for future fiscal sales."""
+    keys = ("fiscal_legal_name", "fiscal_doc_type", "fiscal_doc_number", "fiscal_iva_condition_id")
+    if not any(key in request.form for key in keys):
+        return
+
+    legal_name = str(request.form.get("fiscal_legal_name") or "").strip()[:200]
+    doc_type_raw = str(request.form.get("fiscal_doc_type") or "").strip()
+    doc_number_raw = str(request.form.get("fiscal_doc_number") or "").strip()
+    condition_raw = str(request.form.get("fiscal_iva_condition_id") or "").strip()
+    if not any((legal_name, doc_type_raw, doc_number_raw, condition_raw)):
+        client.fiscal_legal_name = None
+        client.fiscal_doc_type = None
+        client.fiscal_doc_number = None
+        client.fiscal_iva_condition_id = None
+        return
+
+    try:
+        doc_type = int(doc_type_raw)
+        condition_id = int(condition_raw)
+    except (TypeError, ValueError):
+        raise ValueError("Completá el tipo de documento y la condición frente al IVA del cliente.")
+
+    allowed_doc_types = {80, 86, 87, 96, 99}
+    allowed_iva_conditions = {1, 4, 5, 6, 7, 8, 9, 10, 13, 15, 16}
+    if doc_type not in allowed_doc_types:
+        raise ValueError("El tipo de documento fiscal no es válido.")
+    if condition_id not in allowed_iva_conditions:
+        raise ValueError("La condición frente al IVA no es válida.")
+    doc_number = "".join(character for character in doc_number_raw if character.isdigit())
+    if doc_type == 99:
+        if doc_number not in {"", "0"}:
+            raise ValueError("Consumidor final sin identificación debe usar documento 0.")
+        doc_number = "0"
+        if condition_id != 5:
+            raise ValueError("El consumidor final debe tener la condición IVA Consumidor Final.")
+    elif doc_type in {80, 86, 87}:
+        if len(doc_number) != 11:
+            raise ValueError("CUIT, CUIL y CDI deben tener 11 dígitos.")
+    elif doc_type == 96:
+        if not 7 <= len(doc_number) <= 8:
+            raise ValueError("El DNI debe tener 7 u 8 dígitos.")
+
+    if not legal_name:
+        legal_name = str(client.name or "").strip()[:200]
+    client.fiscal_legal_name = legal_name or None
+    client.fiscal_doc_type = doc_type
+    client.fiscal_doc_number = doc_number
+    client.fiscal_iva_condition_id = condition_id
+
+
 def _apply_client_price_assignment(client):
     # Only the company administrator can change customer classification or tariff.
     if getattr(current_user, "role", None) != "admin":
@@ -503,12 +554,19 @@ def post():
         credit_limit=_float_form("credit_limit"),
         address=request.form.get("address") or None,
         city=request.form.get("city") or None,
+        province=request.form.get("province") or None,
+        postal_code=request.form.get("postal_code") or None,
         notes=request.form.get("notes") or None,
         observations=request.form.get("observations") or None,
         account_current_enabled=bool(request.form.get("account_current_enabled")),
     )
     if not client.name:
         flash("El nombre del cliente es obligatorio.", "danger")
+        return redirect(url_for("clients.index"))
+    try:
+        _apply_client_fiscal_details(client)
+    except ValueError as exc:
+        flash(str(exc), "danger")
         return redirect(url_for("clients.index"))
     try:
         _apply_client_price_assignment(client)
@@ -566,8 +624,15 @@ def edit(client_id=None, id=None):
         client.credit_limit = _float_form("credit_limit")
         client.address = request.form.get("address") or None
         client.city = request.form.get("city") or None
+        client.province = request.form.get("province") or None
+        client.postal_code = request.form.get("postal_code") or None
         client.notes = request.form.get("notes") or None
         client.observations = request.form.get("observations") or None
+        try:
+            _apply_client_fiscal_details(client)
+        except ValueError as exc:
+            flash(str(exc), "danger")
+            return redirect(url_for("clients.edit", id=client.id))
         client.account_current_enabled = bool(request.form.get("account_current_enabled"))
         try:
             _apply_client_price_assignment(client)

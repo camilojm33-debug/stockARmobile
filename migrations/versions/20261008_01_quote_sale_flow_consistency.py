@@ -15,7 +15,8 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column("sales", sa.Column("charges_json", sa.Text(), nullable=True))
+    if "charges_json" not in {column["name"] for column in sa.inspect(op.get_bind()).get_columns("sales")}:
+        op.add_column("sales", sa.Column("charges_json", sa.Text(), nullable=True))
 
 
 def downgrade():

@@ -102,10 +102,23 @@
                 {% if row.source == 'sale' %}
                 <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales.view_sale', sale_id=row.id) }}">Ver</a>
                 <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('sales.thermal_ticket', sale_id=row.id) }}">Reimprimir</a>
-                {% if row.can_emit and is_admin %}
+                {% if row.fiscal_status %}
+                <span class="badge text-bg-info">{{ row.fiscal_status }}</span>
+                {% endif %}
+                {% if row.fiscal_status_key == 'authorized' and row.fiscal_document_id %}
+                <a class="btn btn-sm btn-outline-success" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=row.fiscal_document_id) }}">PDF ARCA</a>
+                {% endif %}
+                {% if row.can_emit_fiscal and is_admin %}
+                <form class="d-inline" data-fiscal-issue-form data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_sale', sale_id=row.id) }}" data-fiscal-csrf="{{ csrf_token() }}">
+                  <button class="btn btn-sm btn-outline-primary" type="submit">
+                    {% if row.fiscal_status_key in ['pending', 'unknown'] %}Consultar ARCA{% elif row.fiscal_status_key == 'rejected' %}Reintentar CAE{% else %}Emitir CAE{% endif %}
+                  </button>
+                </form>
+                {% endif %}
+                {% if row.can_emit and is_admin and row.fiscal_status_key not in ['authorized', 'pending', 'unknown'] %}
                 <form method="post" action="{{ url_for('company_billing.business_billing_issue_sale_document', sale_id=row.id) }}" class="d-inline">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button class="btn btn-sm btn-outline-success" type="submit">Emitir</button>
+                  <button class="btn btn-sm btn-outline-success" type="submit" title="Crea un documento comercial interno; no solicita un CAE a ARCA.">Comprobante interno</button>
                 </form>
                 {% endif %}
                 {% if row.can_email %}
@@ -120,7 +133,7 @@
                   <button class="btn btn-sm btn-outline-secondary" type="submit">WhatsApp</button>
                 </form>
                 {% endif %}
-                {% if is_admin and row.can_annul %}
+                {% if is_admin and row.can_annul and row.fiscal_status_key not in ['authorized', 'pending', 'unknown'] %}
                 <form method="post" action="{{ url_for('company_billing.business_billing_annul_sale', sale_id=row.id) }}" class="d-inline" onsubmit="return confirm('¿Anular este comprobante?');">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <button class="btn btn-sm btn-outline-danger" type="submit">Anular</button>
@@ -184,7 +197,18 @@
           <div class="row g-3">
             <div class="col-md-3"><label class="form-label">CUIT</label><input class="form-control" name="tax_id" value="{{ config.fiscal.tax_id or '' }}"></div>
             <div class="col-md-3"><label class="form-label">Razón Social</label><input class="form-control" name="legal_name" value="{{ config.fiscal.legal_name or '' }}"></div>
-            <div class="col-md-3"><label class="form-label">Condición IVA</label><input class="form-control" name="iva_condition" value="{{ config.fiscal.iva_condition or '' }}"></div>
+            <div class="col-md-3"><label class="form-label">Condición IVA (descripción)</label><input class="form-control" name="iva_condition" value="{{ config.fiscal.iva_condition or '' }}" placeholder="Responsable Inscripto / Monotributo / Exento"></div>
+            <div class="col-md-3">
+              <label class="form-label" for="issuer-iva-condition-id">Condición IVA (código ARCA)</label>
+              <select class="form-select" id="issuer-iva-condition-id" name="iva_condition_id">
+                <option value="">Seleccionar condición fiscal</option>
+                <option value="1" {% if config.fiscal.iva_condition_id == 1 %}selected{% endif %}>1 · Responsable Inscripto</option>
+                <option value="4" {% if config.fiscal.iva_condition_id == 4 %}selected{% endif %}>4 · Sujeto Exento</option>
+                <option value="6" {% if config.fiscal.iva_condition_id == 6 %}selected{% endif %}>6 · Monotributo</option>
+                <option value="13" {% if config.fiscal.iva_condition_id == 13 %}selected{% endif %}>13 · Monotributista Social</option>
+                <option value="16" {% if config.fiscal.iva_condition_id == 16 %}selected{% endif %}>16 · Monotributista Trabajador Independiente</option>
+              </select>
+            </div>
             <div class="col-md-3"><label class="form-label">Ingresos Brutos</label><input class="form-control" name="gross_income" value="{{ config.fiscal.gross_income or '' }}"></div>
             <div class="col-md-3"><label class="form-label">Jurisdicción</label><input class="form-control" name="jurisdiction" value="{{ config.fiscal.jurisdiction or '' }}"></div>
             <div class="col-md-3"><label class="form-label">Inicio actividades</label><input class="form-control" type="date" name="activity_start" value="{{ config.fiscal.activity_start or '' }}"></div>
@@ -352,24 +376,341 @@
 
   {% if selected_tab == 'electronica' %}
   <div class="card app-card">
-    <div class="card-header bg-white fw-bold">Facturación electrónica (ARCA)</div>
+    <div class="card-header bg-white fw-bold">Integración fiscal ARCA</div>
     <div class="card-body">
-      <div class="alert alert-info mb-3">Próximamente disponible. Esta arquitectura ya está preparada para integrar CAE/CAEA, homologación y producción sin rediseño.</div>
-      {% if not is_admin %}<div class="alert alert-warning">Solo administradores pueden modificar esta sección.</div>{% endif %}
-      <form method="post" action="{{ url_for('company_billing.business_billing_save_electronic') }}" class="row g-3">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <fieldset {% if not is_admin %}disabled{% endif %}>
-          <div class="col-md-3"><label class="form-label">Ambiente</label><select class="form-select" name="environment"><option value="homologacion" {% if config.electronic.environment == 'homologacion' %}selected{% endif %}>Homologación</option><option value="produccion" {% if config.electronic.environment == 'produccion' %}selected{% endif %}>Producción</option></select></div>
-          <div class="col-md-3"><label class="form-label">Certificado</label><input class="form-control" name="certificate" value="{{ config.electronic.certificate or '' }}"></div>
-          <div class="col-md-3"><label class="form-label">Vencimiento certificado</label><input class="form-control" type="date" name="certificate_expires_at" value="{{ config.electronic.certificate_expires_at or '' }}"></div>
-          <div class="col-md-3"><label class="form-label">Puntos habilitados</label><input class="form-control" name="enabled_points" value="{{ (config.electronic.enabled_points or [])|join(', ') }}" placeholder="00001,00002"></div>
-          <div class="col-md-3"><label class="form-label">CAE</label><input class="form-control" name="cae" value="{{ config.electronic.cae or '' }}"></div>
-          <div class="col-md-3"><label class="form-label">CAEA</label><input class="form-control" name="caea" value="{{ config.electronic.caea or '' }}"></div>
-          <div class="col-12 d-flex justify-content-end"><button class="btn btn-primary" type="submit">Guardar configuración electrónica</button></div>
-        </fieldset>
-      </form>
+      <div class="alert alert-info">
+        <strong>El CUIT emisor siempre es el de este comercio.</strong>
+        En el modo delegado, la CUIT operadora aporta el certificado autorizado, pero no reemplaza al emisor fiscal.
+      </div>
+      <div class="alert alert-warning">
+        La emisión de comprobantes desde las ventas seguirá deshabilitada hasta validar los datos fiscales del receptor,
+        la condición frente al IVA y la composición impositiva de cada operación. Un comprobante interno no equivale a un CAE.
+      </div>
+      {% if not is_admin %}
+      <div class="alert alert-warning">Solo los administradores pueden configurar la conexión ARCA.</div>
+      {% else %}
+      <div class="row g-3 mb-4">
+        <div class="col-md-4">
+          <label class="form-label" for="arca-mode">Modalidad de conexión</label>
+          <select class="form-select" id="arca-mode">
+            <option value="own">Certificado propio del comercio</option>
+            <option value="delegated">Certificado de operador delegado</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label" for="arca-environment">Ambiente ARCA</label>
+          <select class="form-select" id="arca-environment">
+            <option value="homologacion">Homologación (pruebas)</option>
+            <option value="produccion">Producción</option>
+          </select>
+        </div>
+        <div class="col-md-4 d-flex align-items-end">
+          <button class="btn btn-primary w-100" id="arca-save-connection" type="button">Guardar conexión</button>
+        </div>
+      </div>
+
+      <div class="border rounded p-3 mb-4">
+        <h6 class="mb-2">Estado de la conexión</h6>
+        <div id="arca-status" class="text-muted">Consultando estado…</div>
+        <div class="d-flex flex-wrap gap-2 mt-3">
+          <button class="btn btn-outline-primary" id="arca-test-connection" type="button">Probar conexión con ARCA</button>
+          <button class="btn btn-outline-secondary" id="arca-sync-pos" type="button">Sincronizar puntos de venta</button>
+          <button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button>
+        </div>
+      </div>
+
+      <div id="arca-own-credential-panel" class="border rounded p-3 mb-4">
+        <h6>Cargar certificado y clave privada del comercio</h6>
+        <p class="small text-muted mb-3">
+          Esta carga corresponde exclusivamente al modo de certificado propio. Los archivos se envían por HTTPS,
+          se validan y se cifran antes de guardarse. Nunca se vuelven a mostrar.
+        </p>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label" for="arca-certificate-file">Certificado público (.crt / .pem)</label>
+            <input class="form-control" id="arca-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="arca-private-key-file">Clave privada (.key / .pem)</label>
+            <input class="form-control" id="arca-private-key-file" type="file" accept=".key,.pem,application/x-pem-file">
+          </div>
+          <div class="col-12 d-flex justify-content-end">
+            <button class="btn btn-primary" id="arca-upload-credentials" type="button">Validar y guardar credenciales cifradas</button>
+          </div>
+        </div>
+      </div>
+      <div id="arca-delegated-credential-notice" class="alert alert-info d-none mb-4">
+        <strong>Certificado de operador central.</strong>
+        En modalidad delegada, StockArMobile administra el certificado y la clave privada del CUIT operador
+        como secretos internos del servidor. El comercio no debe cargar, copiar ni compartir esas credenciales.
+        El CUIT emisor de la factura sigue siendo el CUIT fiscal del comercio.
+      </div>
+
+      <div class="border rounded p-3">
+        <h6>Puntos de venta y sucursales</h6>
+        <p class="small text-muted">Sincronizá los puntos habilitados en ARCA y asigná cada uno a su sucursal. La asignación es exclusiva por conexión.</p>
+        <div id="arca-points-list" class="text-muted">Todavía no hay puntos de venta sincronizados.</div>
+      </div>
+      {% endif %}
     </div>
   </div>
+
+  {% if is_admin %}
+  <script>
+  (() => {
+    const base = "/admin/facturacion/arca/api";
+    const csrf = {{ csrf_token()|tojson }};
+    const statusNode = document.getElementById("arca-status");
+    const pointsNode = document.getElementById("arca-points-list");
+    const confirmButton = document.getElementById("arca-confirm-delegation");
+    const credentialPanel = document.getElementById("arca-own-credential-panel");
+    const delegatedCredentialNotice = document.getElementById("arca-delegated-credential-notice");
+    const modeSelect = document.getElementById("arca-mode");
+    const branches = [
+      {% for branch in company.branches %}
+      {id: {{ branch.id }}, name: {{ branch.name|tojson }}},
+      {% endfor %}
+    ];
+    let currentState = null;
+
+    async function api(path, options = {}) {
+      const response = await fetch(base + path, {
+        credentials: "same-origin",
+        ...options,
+        headers: {
+          "X-CSRFToken": csrf,
+          "X-CSRF-Token": csrf,
+          ...(options.headers || {})
+        }
+      });
+      let data = {};
+      try { data = await response.json(); } catch (_error) {}
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error || "No se pudo completar la operación.");
+      }
+      return data;
+    }
+
+    function setStatus(message, kind = "info") {
+      statusNode.className = kind === "error" ? "text-danger" : kind === "success" ? "text-success" : "text-muted";
+      statusNode.textContent = message;
+    }
+
+    function updateCredentialModeView() {
+      const delegated = modeSelect.value === "delegated";
+      credentialPanel.classList.toggle("d-none", delegated);
+      delegatedCredentialNotice.classList.toggle("d-none", !delegated);
+    }
+
+    function renderStatus(data) {
+      currentState = data;
+      if (!data.configured) {
+        setStatus("La empresa todavía no configuró una conexión ARCA.");
+        confirmButton.classList.add("d-none");
+        pointsNode.textContent = "Todavía no hay puntos de venta sincronizados.";
+        return;
+      }
+      const connection = data.connection;
+      const credential = data.credentials;
+      document.getElementById("arca-mode").value = connection.mode;
+      document.getElementById("arca-environment").value = connection.environment;
+      updateCredentialModeView();
+      const labels = {
+        pending_credentials: "Pendiente de credenciales",
+        pending_delegation: "Pendiente de confirmar delegación",
+        ready: "Configurada",
+        error: "Requiere revisión"
+      };
+      const mode = connection.mode === "delegated" ? "Delegada" : "Propia";
+      const details = [
+        "Estado: " + (labels[connection.status] || connection.status),
+        "Modalidad: " + mode,
+        "Ambiente: " + connection.environment,
+        "CUIT emisor: " + connection.issuer_cuit,
+        connection.operator_cuit ? "CUIT operadora: " + connection.operator_cuit : null,
+        credential ? "Certificado: " + credential.fingerprint + " · vence " + credential.not_after : "Certificado: no cargado",
+        connection.delegation_confirmed ? "Delegación: confirmada en el sistema" : null
+      ].filter(Boolean);
+      setStatus(details.join(" | "), connection.status === "ready" ? "success" : "info");
+      confirmButton.classList.toggle("d-none", !(connection.mode === "delegated" && credential && !connection.delegation_confirmed));
+      renderPoints(data.points_of_sale || []);
+    }
+
+    function renderPoints(points) {
+      pointsNode.replaceChildren();
+      if (!points.length) {
+        pointsNode.textContent = "No hay puntos de venta sincronizados. Usá «Sincronizar puntos de venta».";
+        return;
+      }
+      const table = document.createElement("div");
+      table.className = "table-responsive";
+      const tableNode = document.createElement("table");
+      tableNode.className = "table table-sm align-middle mb-0";
+      const head = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      ["Punto ARCA", "Estado", "Sucursal asignada"].forEach(label => {
+        const th = document.createElement("th");
+        th.textContent = label;
+        headRow.appendChild(th);
+      });
+      head.appendChild(headRow);
+      tableNode.appendChild(head);
+      const body = document.createElement("tbody");
+      points.forEach(point => {
+        const row = document.createElement("tr");
+        const number = document.createElement("td");
+        number.textContent = String(point.number).padStart(5, "0");
+        const status = document.createElement("td");
+        status.textContent = point.active ? "Activo" : "Inactivo";
+        const mapping = document.createElement("td");
+        const select = document.createElement("select");
+        select.className = "form-select form-select-sm";
+        const none = document.createElement("option");
+        none.value = "";
+        none.textContent = "Sin asignar";
+        select.appendChild(none);
+        branches.forEach(branch => {
+          const option = document.createElement("option");
+          option.value = String(branch.id);
+          option.textContent = branch.name;
+          select.appendChild(option);
+        });
+        select.value = point.branch_id ? String(point.branch_id) : "";
+        select.disabled = !point.active;
+        select.addEventListener("change", async () => {
+          select.disabled = true;
+          try {
+            await api("/puntos-de-venta/" + point.id + "/sucursal", {
+              method: "PATCH",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({branch_id: select.value || null})
+            });
+            setStatus("Asignación de punto de venta actualizada.", "success");
+          } catch (error) {
+            setStatus(error.message, "error");
+            select.value = point.branch_id ? String(point.branch_id) : "";
+          } finally {
+            select.disabled = !point.active;
+          }
+        });
+        mapping.appendChild(select);
+        row.append(number, status, mapping);
+        body.appendChild(row);
+      });
+      tableNode.appendChild(body);
+      table.appendChild(tableNode);
+      pointsNode.appendChild(table);
+    }
+
+    async function refresh() {
+      try {
+        const data = await api("/estado");
+        renderStatus(data);
+      } catch (error) {
+        setStatus(error.message, "error");
+      }
+    }
+
+    modeSelect.addEventListener("change", updateCredentialModeView);
+    updateCredentialModeView();
+
+    document.getElementById("arca-save-connection").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const data = await api("/conexion", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            mode: document.getElementById("arca-mode").value,
+            environment: document.getElementById("arca-environment").value
+          })
+        });
+        setStatus("Conexión guardada. " + (data.status === "pending_credentials" ? "Cargá ahora el certificado correspondiente." : ""), "success");
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById("arca-upload-credentials").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      const certificate = document.getElementById("arca-certificate-file").files[0];
+      const privateKey = document.getElementById("arca-private-key-file").files[0];
+      if (!certificate || !privateKey) {
+        setStatus("Seleccioná el certificado y la clave privada.", "error");
+        return;
+      }
+      button.disabled = true;
+      try {
+        const [certificatePem, privateKeyPem] = await Promise.all([certificate.text(), privateKey.text()]);
+        const data = await api("/credenciales", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({certificate_pem: certificatePem, private_key_pem: privateKeyPem})
+        });
+        document.getElementById("arca-certificate-file").value = "";
+        document.getElementById("arca-private-key-file").value = "";
+        setStatus("Credenciales validadas y guardadas cifradas. Huella: " + data.certificate_fingerprint, "success");
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    confirmButton.addEventListener("click", async () => {
+      if (!window.confirm("Confirmá solo si ya realizaste la delegación formal del servicio WSFE en ARCA para esta CUIT emisora.")) return;
+      confirmButton.disabled = true;
+      try {
+        await api("/delegacion/confirmar", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({confirm: true})
+        });
+        setStatus("Delegación marcada como confirmada. La autorización real debe estar vigente en ARCA.", "success");
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        confirmButton.disabled = false;
+      }
+    });
+
+    document.getElementById("arca-test-connection").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const data = await api("/probar", {method: "POST"});
+        setStatus(data.message + " Ambiente: " + data.environment + " · Puntos detectados: " + data.available_points_count, "success");
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    document.getElementById("arca-sync-pos").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const data = await api("/puntos-de-venta/sincronizar", {method: "POST"});
+        setStatus("Puntos de venta sincronizados: " + data.synced_count + ".", "success");
+        await refresh();
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    refresh();
+  })();
+  </script>
+  {% endif %}
   {% endif %}
 
   {% if selected_tab == 'reportes' %}
@@ -395,4 +736,47 @@
   </div>
   {% endif %}
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = form.querySelector("button");
+    const fiscalUrl = form.dataset.fiscalUrl;
+    if (!fiscalUrl) return;
+    if (!window.confirm("Se enviará o consultará el comprobante fiscal de esta venta en ARCA. ¿Continuar?")) return;
+    button.disabled = true;
+    const original = button.textContent;
+    button.textContent = "Procesando…";
+    try {
+      const response = await fetch(fiscalUrl, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "X-CSRFToken": form.dataset.fiscalCsrf,
+          "X-CSRF-Token": form.dataset.fiscalCsrf,
+          "Accept": "application/json"
+        }
+      });
+      const data = await response.json();
+      if (data.status === "unknown" || response.status === 202) {
+        alert(data.error || "La respuesta de ARCA es indeterminada. No vuelvas a emitir otra vez; usá Consultar ARCA.");
+      } else if (data.success) {
+        alert("Comprobante autorizado. CAE: " + data.cae + (data.cae_due_date ? "\nVencimiento CAE: " + data.cae_due_date : ""));
+        window.location.reload();
+      } else {
+        alert(data.error || data.message || "ARCA rechazó la solicitud. Revisá la información fiscal de la venta.");
+        window.location.reload();
+      }
+    } catch (error) {
+      alert("No se pudo confirmar el resultado. Consultá el estado antes de realizar otro intento.");
+    } finally {
+      button.disabled = false;
+      button.textContent = original;
+    }
+  });
+});
+</script>
 {% endblock %}

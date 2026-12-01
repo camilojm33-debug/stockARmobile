@@ -60,7 +60,7 @@ def upgrade():
         sa.Column("channel", sa.String(length=60), nullable=False),
         sa.Column("external_conversation_id", sa.String(length=200), nullable=True),
         sa.Column("status", sa.String(length=30), nullable=False, server_default=sa.text("'open'")),
-        sa.Column("metadata_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'")),
+        sa.Column("metadata_json", sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=False, server_default=sa.text("'{}'")),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
         sa.ForeignKeyConstraint(["company_id"], ["companies.id"]),
@@ -80,12 +80,12 @@ def upgrade():
         sa.Column("sender_id", sa.Integer(), nullable=True),
         sa.Column("role", sa.String(length=30), nullable=True),
         sa.Column("content", sa.Text(), nullable=False),
-        sa.Column("content_json", postgresql.JSONB(), nullable=True),
+        sa.Column("content_json", sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=True),
         sa.Column("content_type", sa.String(length=40), nullable=False, server_default=sa.text("'text'")),
         sa.Column("external_message_id", sa.String(length=255), nullable=True),
         sa.Column("idempotency_key", sa.String(length=120), nullable=True),
         sa.Column("trace_id", sa.String(length=120), nullable=True),
-        sa.Column("metadata_json", postgresql.JSONB(), nullable=False, server_default=sa.text("'{}'")),
+        sa.Column("metadata_json", sa.JSON().with_variant(postgresql.JSONB(), "postgresql"), nullable=False, server_default=sa.text("'{}'")),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("delivered_at", sa.DateTime(), nullable=True),
         sa.ForeignKeyConstraint(["conversation_id"], ["conversations.id"]),
@@ -98,6 +98,7 @@ def upgrade():
         ["company_id", "conversation_id", "external_message_id"],
         unique=True,
         postgresql_where=sa.text("external_message_id IS NOT NULL"),
+        sqlite_where=sa.text("external_message_id IS NOT NULL"),
     )
     op.create_index(
         "uq_convmsg_company_idempotency",
@@ -105,6 +106,7 @@ def upgrade():
         ["company_id", "idempotency_key"],
         unique=True,
         postgresql_where=sa.text("idempotency_key IS NOT NULL"),
+        sqlite_where=sa.text("idempotency_key IS NOT NULL"),
     )
     op.create_index("ix_convmsgs_company_conversation", "conversation_messages", ["company_id", "conversation_id"], unique=False)
     op.create_index("ix_convmsgs_company_created", "conversation_messages", ["company_id", "created_at"], unique=False)

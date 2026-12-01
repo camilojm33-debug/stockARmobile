@@ -13,15 +13,12 @@ def upgrade():
     bind = op.get_bind()
     columns = {item["name"] for item in sa.inspect(bind).get_columns("conversations")}
     if "branch_id" not in columns:
-        op.add_column("conversations", sa.Column("branch_id", sa.Integer(), nullable=True))
-        op.create_foreign_key(
-            "fk_conversations_branch_id_branches",
-            "conversations",
-            "branches",
-            ["branch_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
+        with op.batch_alter_table("conversations") as batch:
+            batch.add_column(sa.Column("branch_id", sa.Integer(), nullable=True))
+            batch.create_foreign_key(
+                "fk_conversations_branch_id_branches", "branches",
+                ["branch_id"], ["id"], ondelete="SET NULL",
+            )
     indexes = {item.get("name") for item in sa.inspect(bind).get_indexes("conversations")}
     if "ix_conversations_company_branch" not in indexes:
         op.create_index("ix_conversations_company_branch", "conversations", ["company_id", "branch_id"])
@@ -56,8 +53,9 @@ def downgrade():
     if "ix_conversations_company_branch" in indexes:
         op.drop_index("ix_conversations_company_branch", table_name="conversations")
     foreign_keys = {item.get("name") for item in sa.inspect(bind).get_foreign_keys("conversations")}
-    if "fk_conversations_branch_id_branches" in foreign_keys:
-        op.drop_constraint("fk_conversations_branch_id_branches", "conversations", type_="foreignkey")
     columns = {item["name"] for item in sa.inspect(bind).get_columns("conversations")}
-    if "branch_id" in columns:
-        op.drop_column("conversations", "branch_id")
+    with op.batch_alter_table("conversations") as batch:
+        if "fk_conversations_branch_id_branches" in foreign_keys:
+            batch.drop_constraint("fk_conversations_branch_id_branches", type_="foreignkey")
+        if "branch_id" in columns:
+            batch.drop_column("branch_id")

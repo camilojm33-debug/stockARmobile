@@ -65,9 +65,13 @@ def _ensure_baseline_schema(bind):
     if baseline_present == baseline_expected:
         return
 
+    # Current baseline models contain foreign keys to these later feature
+    # tables. Creating their real metadata (rather than dangling references)
+    # is necessary on fresh databases; later revisions already detect them.
+    bootstrap_dependencies = ("branches", "cash_registers", "cash_transfers")
     tables = [
         db.metadata.tables[name]
-        for name in baseline_tables
+        for name in baseline_tables + bootstrap_dependencies
         if name in db.metadata.tables
     ]
     db.metadata.create_all(bind=bind, tables=tables, checkfirst=True)

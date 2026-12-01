@@ -102,6 +102,18 @@ services:
         sync: false
       - key: TRUST_PROXY_HOPS
         value: "1"
+      - key: ARCA_PRODUCTION_ENABLED
+        value: "0"
+      - key: ARCA_CREDENTIALS_KEY_VERSION
+        value: "v1"
+      - key: ARCA_CREDENTIALS_MASTER_KEY
+        sync: false
+      - key: ARCA_OPERATOR_CUIT
+        sync: false
+      - key: ARCA_OPERATOR_CERTIFICATE_B64_HOMOLOGACION
+        sync: false
+      - key: ARCA_OPERATOR_PRIVATE_KEY_B64_HOMOLOGACION
+        sync: false
       # Password recovery for the web service must use the same configured
       # SMTP provider as the scheduled campaign workers. Values remain managed
       # in the Render dashboard and are never committed to the repository.

@@ -981,6 +981,9 @@ class Product(db.Model):
     margin = db.Column(MONEY, default=Decimal("0.00"))
     profit_percent = db.Column(PERCENT, default=Decimal("0.0000"))
     tax = db.Column(PERCENT, default=Decimal("0.0000"))
+    fiscal_iva_treatment = db.Column(db.String(20))
+    fiscal_iva_rate_id = db.Column(db.Integer)
+    fiscal_price_includes_iva = db.Column(db.Boolean)
     stock = db.Column(db.Float, default=0.0)
     min_stock = db.Column(db.Float, default=5.0)
     discount = db.Column(MONEY, default=Decimal("0.00"))
@@ -1055,6 +1058,10 @@ class Client(db.Model):
     postal_code = db.Column(db.String(20))
     notes = db.Column(db.Text)
     whatsapp = db.Column(db.String(30))
+    fiscal_legal_name = db.Column(db.String(200))
+    fiscal_doc_type = db.Column(db.Integer)
+    fiscal_doc_number = db.Column(db.String(20))
+    fiscal_iva_condition_id = db.Column(db.Integer)
     email_marketing_consent = db.Column(db.String(20), nullable=False, default="unknown", index=True)
     email_marketing_consent_recorded_at = db.Column(db.DateTime)
     email_marketing_consent_source = db.Column(db.String(40))
@@ -1156,6 +1163,8 @@ class Sale(db.Model):
     tipo_comprobante = db.Column(db.String(30))
     observacion_comprobante = db.Column(db.String(255))
     comprobante_emitido = db.Column(db.Boolean, default=False, nullable=False, index=True)
+    fiscal_receiver_snapshot_json = db.Column(db.Text)
+    fiscal_snapshot_captured_at = db.Column(db.DateTime)
     status = db.Column(db.String(30), default="confirmada", index=True)
     qr_reference = db.Column(db.String(160))
     note = db.Column(db.Text)
@@ -1189,6 +1198,9 @@ class SaleItem(db.Model):
     # subtracting the already-net wholesale price from the sale a second time.
     wholesale_discount_percent = db.Column(db.Numeric(5, 2), nullable=True)
     wholesale_reference_price = db.Column(MONEY, nullable=True)
+    fiscal_iva_treatment_snapshot = db.Column(db.String(20))
+    fiscal_iva_rate_id_snapshot = db.Column(db.Integer)
+    fiscal_price_includes_iva_snapshot = db.Column(db.Boolean)
     # Physical FK is added after price_lists exists in Alembic upgrade.
     price_list_id = db.Column(db.Integer, index=True)
     sale_id = db.Column(db.Integer, db.ForeignKey("sales.id"), nullable=False)
@@ -1405,6 +1417,154 @@ class BusinessDocument(db.Model):
 
     company = db.relationship("Company", backref="business_documents")
     emitted_by_user = db.relationship("User")
+
+
+class FiscalConnection(db.Model):
+    """Tenant-scoped ARCA connection. The issuer is always the tenant CUIT."""
+    __tablename__ = "fiscal_connections"
+    __table_args__ = (
+        UniqueConstraint("company_id", name="uq_fiscal_connections_company"),
+        Index("ix_fiscal_connections_status", "status"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    mode = db.Column(db.String(16), nullable=False)  # own | delegated
+    environment = db.Column(db.String(16), nullable=False, default="homologacion")
+    issuer_cuit = db.Column(db.String(11), nullable=False)
+    operator_cuit = db.Column(db.String(11))
+    service_name = db.Column(db.String(40), nullable=False, default="wsfe")
+    status = db.Column(db.String(24), nullable=False, default="pending_credentials")
+    delegation_confirmed_at = db.Column(db.DateTime)
+    issuance_lock_key = db.Column(db.String(128))
+    issuance_lock_acquired_at = db.Column(db.DateTime)
+    created_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class FiscalCredential(db.Model):
+    """Encrypted X.509 certificate and private key; plaintext is never persisted."""
+    __tablename__ = "fiscal_credentials"
+    __table_args__ = (UniqueConstraint("connection_id", name="uq_fiscal_credentials_connection"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = db.Column(db.Integer, db.ForeignKey("fiscal_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    encrypted_certificate = db.Column(db.LargeBinary, nullable=False)
+    encrypted_private_key = db.Column(db.LargeBinary, nullable=False)
+    key_version = db.Column(db.String(40), nullable=False)
+    certificate_fingerprint = db.Column(db.String(128), nullable=False)
+    certificate_subject = db.Column(db.String(500), nullable=False)
+    certificate_cuit = db.Column(db.String(11), nullable=False)
+    certificate_serial = db.Column(db.String(100))
+    certificate_not_before = db.Column(db.DateTime, nullable=False)
+    certificate_not_after = db.Column(db.DateTime, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class FiscalAuthTicket(db.Model):
+    """Encrypted short-lived WSAA ticket cache per tenant, environment and service."""
+    __tablename__ = "fiscal_auth_tickets"
+    __table_args__ = (
+        UniqueConstraint("connection_id", "environment", "service_name", name="uq_fiscal_ticket_scope"),
+        Index("ix_fiscal_auth_tickets_expiry", "expires_at"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = db.Column(db.Integer, db.ForeignKey("fiscal_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    environment = db.Column(db.String(16), nullable=False)
+    service_name = db.Column(db.String(40), nullable=False)
+    encrypted_token = db.Column(db.LargeBinary, nullable=False)
+    encrypted_sign = db.Column(db.LargeBinary, nullable=False)
+    key_version = db.Column(db.String(40), nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+
+class FiscalPointOfSale(db.Model):
+    """ARCA point-of-sale assignment, optionally mapped to one local branch."""
+    __tablename__ = "fiscal_points_of_sale"
+    __table_args__ = (
+        UniqueConstraint("connection_id", "pos_number", name="uq_fiscal_pos_connection_number"),
+        UniqueConstraint("connection_id", "branch_id", name="uq_fiscal_pos_connection_branch"),
+        Index("ix_fiscal_pos_company_active", "company_id", "active"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = db.Column(db.Integer, db.ForeignKey("fiscal_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="SET NULL"), index=True)
+    pos_number = db.Column(db.Integer, nullable=False)
+    description = db.Column(db.String(120))
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class FiscalDocument(db.Model):
+    """ARCA-authorized or pending fiscal document, separate from internal documents."""
+    __tablename__ = "fiscal_documents"
+    __table_args__ = (
+        UniqueConstraint("company_id", "idempotency_key", name="uq_fiscal_document_idempotency"),
+        Index(
+            "uq_fiscal_document_active_number", "connection_id", "environment",
+            "cbte_tipo", "pos_number", "cbte_number", unique=True,
+            sqlite_where=text("status <> 'rejected'"),
+            postgresql_where=text("status <> 'rejected'"),
+        ),
+        Index("ix_fiscal_documents_company_date", "company_id", "issued_at"),
+        Index("ix_fiscal_documents_company_status", "company_id", "status"),
+        Index("ix_fiscal_documents_source", "company_id", "source_type", "source_id"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = db.Column(db.Integer, db.ForeignKey("fiscal_connections.id", ondelete="RESTRICT"), nullable=False, index=True)
+    branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="SET NULL"), index=True)
+    source_type = db.Column(db.String(24), nullable=False, default="sale")
+    source_id = db.Column(db.Integer, nullable=False)
+    idempotency_key = db.Column(db.String(128), nullable=False)
+    issuer_cuit = db.Column(db.String(11), nullable=False)
+    environment = db.Column(db.String(16), nullable=False)
+    cbte_tipo = db.Column(db.Integer, nullable=False)
+    pos_number = db.Column(db.Integer, nullable=False)
+    cbte_number = db.Column(db.Integer, nullable=False)
+    status = db.Column(db.String(16), nullable=False, default="pending")
+    receiver_doc_type = db.Column(db.Integer)
+    receiver_doc_number = db.Column(db.String(20))
+    currency_code = db.Column(db.String(3), nullable=False, default="PES")
+    exchange_rate = db.Column(db.Numeric(18, 6), nullable=False, default=1)
+    total_amount = db.Column(db.Numeric(18, 2), nullable=False)
+    cae = db.Column(db.String(20))
+    cae_due_date = db.Column(db.Date)
+    result_code = db.Column(db.String(8))
+    observations_json = db.Column(db.Text)
+    request_payload_json = db.Column(db.Text)
+    request_fingerprint = db.Column(db.String(64), nullable=False)
+    response_summary_json = db.Column(db.Text)
+    issued_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    authorized_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class FiscalDocumentEvent(db.Model):
+    """Append-only, tenant-scoped fiscal lifecycle event with secrets redacted."""
+    __tablename__ = "fiscal_document_events"
+    __table_args__ = (Index("ix_fiscal_document_events_tenant_date", "company_id", "created_at"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = db.Column(db.Integer, db.ForeignKey("fiscal_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    fiscal_document_id = db.Column(db.Integer, db.ForeignKey("fiscal_documents.id", ondelete="CASCADE"), index=True)
+    event_type = db.Column(db.String(40), nullable=False)
+    summary = db.Column(db.String(500), nullable=False)
+    details_json = db.Column(db.Text)
+    request_id = db.Column(db.String(64))
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
 
 class Company(db.Model):
@@ -2808,6 +2968,41 @@ class ProductForm(FlaskForm):
     margin = DecimalField("Ganancia $", validators=[Optional(), NumberRange(min=0)], default=0)
     profit_percent = DecimalField("Margen %", validators=[Optional(), NumberRange(min=0)], default=0)
     tax = DecimalField("IVA %", validators=[Optional(), NumberRange(min=0)], default=0)
+    fiscal_iva_treatment = SelectField(
+        "Tratamiento fiscal IVA",
+        choices=[
+            ("", "Sin configurar"),
+            ("gravado", "Gravado"),
+            ("exento", "Exento"),
+            ("no_gravado", "No gravado"),
+        ],
+        validators=[Optional()],
+        default="",
+    )
+    fiscal_iva_rate_id = SelectField(
+        "Alícuota IVA ARCA",
+        choices=[
+            ("", "Seleccionar alícuota"),
+            ("3", "0%"),
+            ("4", "10,5%"),
+            ("5", "21%"),
+            ("6", "27%"),
+            ("8", "5%"),
+            ("9", "2,5%"),
+        ],
+        validators=[Optional()],
+        default="",
+    )
+    fiscal_price_includes_iva = SelectField(
+        "Precio de venta",
+        choices=[
+            ("", "Sin definir"),
+            ("true", "Ya incluye IVA"),
+            ("false", "No incluye IVA (se discrimina aparte)"),
+        ],
+        validators=[Optional()],
+        default="",
+    )
     stock = DecimalField("Stock", validators=[Optional(), NumberRange(min=0)], default=0)
     min_stock = DecimalField("Stock minimo", validators=[Optional(), NumberRange(min=0)], default=5)
     discount = DecimalField("Descuento", validators=[Optional(), NumberRange(min=0)], default=0)
@@ -2849,6 +3044,33 @@ class ClientForm(FlaskForm):
     credit_limit = DecimalField("Limite de credito", validators=[Optional(), NumberRange(min=0)], default=0)
     address = TextAreaField("Direccion", validators=[Optional()])
     city = StringField("Ciudad", validators=[Optional(), Length(max=100)])
+    fiscal_legal_name = StringField("Razón social / nombre fiscal", validators=[Optional(), Length(max=200)])
+    fiscal_doc_type = SelectField(
+        "Tipo de documento fiscal",
+        choices=[("", "Sin definir"), ("80", "CUIT"), ("86", "CUIL"), ("87", "CDI"), ("96", "DNI"), ("99", "Consumidor final")],
+        validators=[Optional()],
+        default="",
+    )
+    fiscal_doc_number = StringField("Número de documento fiscal", validators=[Optional(), Length(max=20)])
+    fiscal_iva_condition_id = SelectField(
+        "Condición frente al IVA (ARCA)",
+        choices=[
+            ("", "Sin definir"),
+            ("1", "IVA Responsable Inscripto"),
+            ("4", "IVA Sujeto Exento"),
+            ("5", "Consumidor Final"),
+            ("6", "Responsable Monotributo"),
+            ("7", "Sujeto No Categorizado"),
+            ("8", "Proveedor del Exterior"),
+            ("9", "Cliente del Exterior"),
+            ("10", "IVA Liberado - Ley 19.640"),
+            ("13", "Monotributista Social"),
+            ("15", "IVA No Alcanzado"),
+            ("16", "Monotributo Trabajador Independiente Promovido"),
+        ],
+        validators=[Optional()],
+        default="",
+    )
     notes = TextAreaField("Notas", validators=[Optional()])
     observations = TextAreaField("Observaciones", validators=[Optional()])
     account_current_enabled = BooleanField("Cuenta corriente")

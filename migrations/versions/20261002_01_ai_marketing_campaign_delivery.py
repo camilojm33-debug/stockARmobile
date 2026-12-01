@@ -8,13 +8,22 @@ branch_labels = None
 depends_on = None
 
 def upgrade():
+    inspector = sa.inspect(op.get_bind())
+    client_columns = {column["name"] for column in inspector.get_columns("clients")}
+    client_indexes = {index["name"] for index in inspector.get_indexes("clients")}
     with op.batch_alter_table("clients") as batch_op:
-        batch_op.add_column(sa.Column("email_marketing_consent", sa.String(20), nullable=False, server_default="unknown"))
-        batch_op.add_column(sa.Column("whatsapp_marketing_consent", sa.String(20), nullable=False, server_default="unknown"))
-        batch_op.add_column(sa.Column("marketing_unsubscribe_token", sa.String(120), nullable=True))
-        batch_op.create_index("ix_clients_email_marketing_consent", ["email_marketing_consent"])
-        batch_op.create_index("ix_clients_whatsapp_marketing_consent", ["whatsapp_marketing_consent"])
-        batch_op.create_index("uq_clients_marketing_unsubscribe_token", ["marketing_unsubscribe_token"], unique=True)
+        if "email_marketing_consent" not in client_columns:
+            batch_op.add_column(sa.Column("email_marketing_consent", sa.String(20), nullable=False, server_default="unknown"))
+        if "whatsapp_marketing_consent" not in client_columns:
+            batch_op.add_column(sa.Column("whatsapp_marketing_consent", sa.String(20), nullable=False, server_default="unknown"))
+        if "marketing_unsubscribe_token" not in client_columns:
+            batch_op.add_column(sa.Column("marketing_unsubscribe_token", sa.String(120), nullable=True))
+        if "ix_clients_email_marketing_consent" not in client_indexes:
+            batch_op.create_index("ix_clients_email_marketing_consent", ["email_marketing_consent"])
+        if "ix_clients_whatsapp_marketing_consent" not in client_indexes:
+            batch_op.create_index("ix_clients_whatsapp_marketing_consent", ["whatsapp_marketing_consent"])
+        if "uq_clients_marketing_unsubscribe_token" not in client_indexes:
+            batch_op.create_index("uq_clients_marketing_unsubscribe_token", ["marketing_unsubscribe_token"], unique=True)
 
     with op.batch_alter_table("ai_campaigns") as batch_op:
         batch_op.add_column(sa.Column("channel", sa.String(20), nullable=False, server_default="email"))
