@@ -185,6 +185,16 @@ def test_old_preflight_lock_is_not_stolen_from_an_active_request(app):
     assert connection.issuance_lock_key == "original"
 
 
+def test_safe_recovery_is_disabled_on_sqlite(app):
+    company, _connection = _tenant_connection("ARCA recovery SQLite guard")
+    with pytest.raises(FiscalConfigurationError, match="requiere PostgreSQL"):
+        FiscalAuthorizationService.recover_interrupted_issuance(
+            db.session,
+            company_id=company.id,
+            actor_user_id=1,
+        )
+
+
 @pytest.mark.parametrize("response", [{}, {"Errors": {"Err": {"Code": 1}}}, {"CbteNro": None}, {"CbteNro": "-1"}, {"CbteNro": True}])
 def test_invalid_last_authorized_response_does_not_default_to_zero(response):
     with pytest.raises(FiscalAuthorizationError):

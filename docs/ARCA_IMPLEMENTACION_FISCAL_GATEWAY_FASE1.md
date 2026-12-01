@@ -92,26 +92,54 @@ La integración deberá superar las pruebas de CI, compilación, migraciones y r
 - Si cambia la identidad, modalidad, ambiente o estado de la conexión durante la preparación, la emisión se detiene antes de reservar numeración. Una respuesta de puntos de venta con errores o sin resultado no se informa como conexión exitosa.
 - Una respuesta de autorización sin CAE numérico de 14 dígitos **y** fecha de vencimiento válida queda indeterminada, conserva el bloqueo y requiere conciliación. Una respuesta inválida al consultar el último número no se interpreta como cero.
 - Para conciliar una autorización o rechazo, `FECompConsultar` debe coincidir en numeración, receptor, condición IVA, fechas aplicables, moneda, importes y detalle de IVA y tributos; una respuesta incompleta o distinta queda indeterminada. Estructuras adicionales que todavía no tienen comparación semántica impiden la conciliación automática. La respuesta directa también debe identificar el emisor y comprobante. Se contrastó la estructura con el [WSDL de homologación WSFEv1](https://wswhomo.afip.gov.ar/wsfev1/service.asmx?wsdl), pero falta verificar respuestas reales en homologación.
-- No se libera automáticamente un bloqueo de preparación solo por haber transcurrido diez minutos: el proceso original podría seguir activo. Un bloqueo interrumpido sin documento requiere intervención de soporte después de verificar que ningún proceso siga ejecutándolo; aún no existe un procedimiento automatizado seguro de recuperación.
+- No se libera automáticamente un bloqueo por antigüedad. La recuperación administrativa se realiza con `POST /admin/facturacion/arca/api/recuperar-bloqueo`, disponible para un administrador autenticado de la empresa y protegida por CSRF. En PostgreSQL se comprueba primero un advisory lock de sesión, compartido entre procesos; si hay un emisor activo, la operación registra el operador e informa `process_active` sin tocar el bloqueo durable. Para un intento pendiente/indeterminado consulta `FECompConsultar`, contrasta numeración, receptor, importes, moneda, IVA/tributos y fechas, y solo libera ante un resultado terminal íntegro. Si falta el intento, no se puede consultar, la respuesta es incompleta/diferente o producción está bloqueada, el resultado permanece indeterminado y no se reenvía la solicitud. Un bloqueo huérfano sin intento requiere conciliación manual con ARCA y soporte; el endpoint no lo borra.
 - La actualización desde un esquema previo con empresa, usuario, producto y stock sembrados se validó con PostgreSQL 16 y 18, y llegó a la cabeza actual. La instalación vacía se validó en SQLite; estas pruebas no sustituyen una copia/restauración con datos reales anonimizados ni una revisión del esquema particular de cada instalación existente.
-- Las pruebas PostgreSQL cubren procesos independientes que compiten con claves iguales/distintas, emisión independiente entre empresas, bloqueo previamente cargado y protección de intentos/eventos inmutables. No cubren todavía todos los escenarios de fallo durante reserva, caídas de proceso o recuperación operativa de un bloqueo huérfano.
+- Las pruebas PostgreSQL cubren procesos independientes que compiten con claves iguales/distintas, emisión independiente entre empresas, bloqueo previamente cargado, intentos/eventos inmutables y recuperación con respuesta coincidente, incompleta, sin intento y con emisor activo. No sustituyen pruebas de homologación ni validan conectividad/resultado real de ARCA.
+
+## Backup, restauración y recuperación ante desastres
+
+El backup incluye el esquema, tablas, índices, claves foráneas, datos y triggers PostgreSQL. Las claves Fernet no forman parte del backup: deben conservarse por separado en el gestor de secretos, junto con todas las versiones históricas que aparezcan en `fiscal_credentials.key_version` o `fiscal_auth_tickets.key_version`. Sin la clave correspondiente se conserva el ciphertext, pero no puede recuperarse el certificado, la clave privada ni el ticket.
+
+Procedimiento recomendado en una ventana controlada:
+
+1. Verificar identidad/estado del servicio y elegir un destino de backup con acceso restringido y cifrado.
+2. Crear un dump consistente en formato custom con `pg_dump --format=custom --no-owner --no-acl --file=stockarmobile.dump "$DATABASE_URL"`.
+3. Registrar el resultado, fecha, versión de aplicación y cabeza Alembic; proteger el dump como dato sensible.
+4. Crear una base vacía de restauración fuera de producción y restaurar con `pg_restore --no-owner --no-acl --dbname="$RESTORE_DATABASE_URL" stockarmobile.dump`.
+5. Verificar conteos y relaciones comerciales/fiscales, `alembic_version`, índices, triggers, y descifrado de credenciales únicamente con las claves del gestor seguro.
+6. Ejecutar smoke tests de la aplicación contra la copia restaurada. No conectar esa copia con ARCA ni permitir que emita.
+7. Conservar evidencia de la restauración y destruir el dump/copia temporal conforme a la política de retención.
+
+La restauración de producción debe seguir un procedimiento de cambio aprobado: detener escrituras/servicios que muten la base, restaurar a una base aislada, validar integridad, aprobar el destino y cambiar conexión solo con autorización operativa. No ejecutar `pg_restore --clean` sobre una base activa. Nunca probar restauración destructiva en la base productiva.
+
+Se agregó `tests/postgresql_backup_restore.py` para una prueba repetible en bases PostgreSQL locales descartables cuyo nombre incluya `test`. `seed` carga una muestra enteramente sintética de empresa, usuario, cliente, producto, sucursal, venta, compra, caja, documento interno y registros fiscales; la credencial cifrada usa material y clave Fernet de prueba, sin certificado real ni comunicación ARCA. `verify`, ejecutado después de dump/restore, valida relaciones, descifra el material con la misma versión de clave de prueba, comprueba Alembic, el índice parcial y el funcionamiento de triggers de inmutabilidad. No se usaron datos productivos o personales.
+
+## Preparación Render
+
+`render.yaml` declara el web service, `/readyz`, migración previa al arranque y PostgreSQL administrado. La rama especifica `ARCA_PRODUCTION_ENABLED=0` y `ARCA_CREDENTIALS_KEY_VERSION=v1`. Las variables `ARCA_CREDENTIALS_MASTER_KEY`, `ARCA_OPERATOR_CUIT`, `ARCA_OPERATOR_CERTIFICATE_B64_HOMOLOGACION` y `ARCA_OPERATOR_PRIVATE_KEY_B64_HOMOLOGACION` se declaran como `sync: false`: son nombres a configurar por un operador autorizado en el gestor de secretos, no valores incluidos en Git. La clave maestra y certificado/clave de operador solo son necesarios para la modalidad y etapa que los utilicen; la modalidad propia almacena credenciales cifradas por empresa.
+
+La configuración versionada no demuestra el estado efectivo del servicio Render. No se inspeccionaron variables, logs, backups ni el estado de despliegue del servicio activo y no se cambiaron secretos ni se desplegó. Antes de habilitar homologación, comprobar en Render el valor efectivo de producción apagado, configurar solo secretos de prueba autorizados, comprobar backup/restauración de la base administrada y validar el arranque y `/readyz`. No crear secretos de producción hasta superar revisión independiente y homologación oficial.
 - Los mocks cubren timeout previo al envío, resultado ambiguo, consulta coincidente, consulta diferente/incompleta, ausencia de reenvío automático y errores sin rechazo explícito. No se realizaron llamadas reales a ARCA ni una revisión independiente de conformidad fiscal.
 
 ## Registro de validación local
 
-En Codespaces, con bases exclusivamente locales y credenciales ficticias:
+En Codespaces, con bases exclusivamente locales y material sintético:
 
-- `python -m pytest -q tests/fiscal`: 81 aprobadas, 0 fallidas (10 advertencias preexistentes de `datetime.utcnow()`).
-- `python -m pytest -q tests/fiscal tests/test_sales_services.py`: 104 aprobadas, 0 fallidas (12 advertencias deprecadas).
-- `python -m pytest -q`: 1.362 aprobadas, 4 omitidas, 0 fallidas (477 advertencias del conjunto; se conservaron los skips preexistentes).
-- `tests/postgresql_fiscal_scenarios.py` y `tests/postgresql_fiscal_history_guards.py` contra PostgreSQL 16 desechable: 5 aprobadas, incluyendo competencia multiproceso con claves iguales/distintas, independencia entre empresas, locks y triggers fiscales.
-- `tests/postgresql_fiscal_history_guards.py` contra PostgreSQL 18 desechable: 1 aprobada.
+- `python -m pytest -q tests/fiscal`: 82 aprobadas, 0 fallidas (10 advertencias deprecadas de `datetime.utcnow()`).
+- `python -m pytest -q tests/fiscal tests/test_sales_services.py`: 105 aprobadas, 0 fallidas (12 advertencias deprecadas).
+- `python -m pytest -q`: 1.363 aprobadas, 4 omitidas, 0 fallidas (477 advertencias; se conservaron los skips preexistentes).
+- `tests/postgresql_fiscal_scenarios.py tests/postgresql_fiscal_history_guards.py tests/postgresql_fiscal_recovery.py` contra PostgreSQL 16 desechable: 9 aprobadas, incluyendo procesos competidores, aislamiento tenant, triggers e intervención con proceso activo/conciliación.
+- `tests/postgresql_fiscal_history_guards.py tests/postgresql_fiscal_recovery.py` contra PostgreSQL 18 desechable: 5 aprobadas.
+- `tests/postgresql_backup_restore.py`: dump/restore en bases PostgreSQL 16 sintéticas; verificó relaciones comerciales y fiscales, descifrado de ciphertext con clave QA, cabeza Alembic, índice parcial y triggers. No se usaron datos productivos.
 - `scripts/validate_wholesale_migration.py` contra PostgreSQL 16 y 18 desechables: ambas ejecuciones aprobaron la actualización desde el esquema previo sembrado, incluida la cadena fiscal hasta `20261203_01_fiscal_guards`.
 - `DATABASE_URL=sqlite:///:memory: python -m flask --app app db upgrade`: actualización completa desde una base SQLite vacía aprobada.
 - `python -m flask --app app db heads`: una sola cabeza, `20261203_01_fiscal_guards`.
 - `python -m compileall -q .`: completado sin errores.
-- `pip-audit -r requirements.txt` desde el entorno temporal aislado: no encontró vulnerabilidades conocidas.
-- Pruebas existentes generaron PDF/QR ficticios y rechazaron certificados sintéticos inválidos/vencidos. Estas comprobaciones no reemplazan homologación oficial.
+- `pip-audit -r requirements.txt`: no encontró vulnerabilidades conocidas.
+- El PR #412 tiene checks `CI` y `StockArMobile tests` exitosos para el commit publicado anterior. El workflow separado `whatsapp-embedded-signup-ci.yml` falló en el evento push; GitHub no entregó logs para determinar su causa. No se toma el éxito de los otros workflows como aprobación de ese fallo.
+- La selección de pruebas configurada por el workflow WhatsApp se reprodujo localmente con Python del entorno: 73 aprobadas. Esto no explica ni invalida el fallo remoto; el run de GitHub no expuso jobs/logs.
+- Una revisión de seguridad automatizada adicional del cambio no identificó vulnerabilidades explotables. No equivale a aprobación independiente por un revisor humano ni a una auditoría de conformidad ARCA.
+- Las pruebas existentes generan PDF/QR ficticios y rechazan certificados sintéticos inválidos/vencidos; estas comprobaciones no reemplazan homologación oficial.
 
 Para homologar, se necesitan CUIT y certificados de prueba válidos, relación/delegación y servicio WSFE habilitados en ARCA, puntos de venta de homologación y secretos configurados en el servidor mediante su gestor seguro. Deben verificarse autorización y rechazo A/B/C, numeración, resultados inciertos, CAE/vencimiento y QR contra ARCA, sin introducir credenciales por chat ni activar producción.
 

@@ -1,16 +1,20 @@
 """CAЕ authorization orchestration with tenant isolation and timeout reconciliation."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+
+from sqlalchemy import text
 
 from .connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
 from .exceptions import (
     FiscalAuthorizationError,
     FiscalAuthorizationUnknown,
     FiscalConfigurationError,
+    FiscalError,
     FiscalTenantError,
 )
 from .wsaa_client import WSAAClient
@@ -237,6 +241,70 @@ def _sanitize_event_details(value):
     return value
 
 
+@contextmanager
+def _postgres_issuance_process_guard(db_session, connection_id: int):
+    """Hold a process-visible PostgreSQL lock until the external fiscal call ends."""
+    bind = db_session.get_bind()
+    if bind.dialect.name != "postgresql":
+        yield True
+        return
+
+    guard_connection = bind.connect()
+    lock_namespace = 1095918401
+    acquired = False
+    try:
+        acquired = bool(guard_connection.execute(
+            text("SELECT pg_try_advisory_lock(:namespace, :connection_id)"),
+            {"namespace": lock_namespace, "connection_id": int(connection_id)},
+        ).scalar())
+        guard_connection.commit()
+        if not acquired:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            unlocked = bool(guard_connection.execute(
+                text("SELECT pg_advisory_unlock(:namespace, :connection_id)"),
+                {"namespace": lock_namespace, "connection_id": int(connection_id)},
+            ).scalar())
+            guard_connection.commit()
+            if not unlocked:
+                guard_connection.invalidate()
+                raise RuntimeError("No se pudo liberar el bloqueo de proceso PostgreSQL de la conexión fiscal.")
+    except Exception:
+        if acquired:
+            guard_connection.invalidate()
+        raise
+    finally:
+        guard_connection.close()
+
+
+def _record_connection_event(db_session, *, connection, event_type: str, summary: str, details: dict):
+    from app import FiscalDocument, FiscalDocumentEvent
+
+    key = details.get("idempotency_key")
+    document = None
+    if key:
+        document = FiscalDocument.query.filter_by(
+            company_id=connection.company_id,
+            connection_id=connection.id,
+            idempotency_key=key,
+        ).first()
+    db_session.add(FiscalDocumentEvent(
+        company_id=connection.company_id,
+        connection_id=connection.id,
+        fiscal_document_id=document.id if document else None,
+        event_type=event_type,
+        summary=summary[:500],
+        details_json=json.dumps(
+            _sanitize_event_details(details),
+            ensure_ascii=False,
+            default=_json_default,
+        ),
+    ))
+
+
 class FiscalAuthorizationService:
     """Authorize one invoice at a time and never blindly repeat an ambiguous request."""
 
@@ -301,6 +369,258 @@ class FiscalAuthorizationService:
 
     @staticmethod
     def authorize(
+        db_session,
+        *,
+        company_id: int,
+        pos_number: int,
+        cbte_tipo: int,
+        payload: dict,
+        idempotency_key: str,
+        source_type: str = "sale",
+        source_id: int | None = None,
+        branch_id: int | None = None,
+        total_amount: Decimal | str | int,
+        wsaa_client=None,
+        wsfe_client_factory=None,
+    ):
+        _, connection = resolve_connection(company_id=company_id, require_ready=False)
+        with _postgres_issuance_process_guard(db_session, connection.id) as acquired:
+            if not acquired:
+                raise FiscalAuthorizationUnknown(
+                    "Ya hay un proceso emitiendo o conciliando comprobantes en esta conexión fiscal."
+                )
+            return FiscalAuthorizationService._authorize_locked(
+                db_session,
+                company_id=company_id,
+                pos_number=pos_number,
+                cbte_tipo=cbte_tipo,
+                payload=payload,
+                idempotency_key=idempotency_key,
+                source_type=source_type,
+                source_id=source_id,
+                branch_id=branch_id,
+                total_amount=total_amount,
+                wsaa_client=wsaa_client,
+                wsfe_client_factory=wsfe_client_factory,
+            )
+
+    @staticmethod
+    def recover_interrupted_issuance(
+        db_session,
+        *,
+        company_id: int,
+        actor_user_id: int,
+        wsaa_client=None,
+        wsfe_client_factory=None,
+    ):
+        from app import FiscalConnection, FiscalDocument
+
+        bind = db_session.get_bind()
+        if bind.dialect.name != "postgresql":
+            raise FiscalConfigurationError(
+                "La recuperación segura requiere PostgreSQL y no está disponible en SQLite."
+            )
+        _company, configured = resolve_connection(company_id=company_id, require_ready=False)
+        with _postgres_issuance_process_guard(db_session, configured.id) as acquired:
+            if not acquired:
+                connection = FiscalConnection.query.filter_by(
+                    id=configured.id, company_id=company_id,
+                ).first()
+                if connection is not None:
+                    _record_connection_event(
+                        db_session,
+                        connection=connection,
+                        event_type="recovery_blocked_active_process",
+                        summary="Se rechazó recuperar el bloqueo porque un proceso fiscal mantiene activo el lock PostgreSQL.",
+                        details={"operator_user_id": int(actor_user_id), "process_active": True},
+                    )
+                    db_session.commit()
+                return {"status": "process_active", "document": None}
+
+            connection = FiscalConnection.query.filter_by(
+                id=configured.id, company_id=company_id,
+            ).populate_existing().with_for_update().first()
+            if connection is None:
+                raise FiscalTenantError("La conexión fiscal dejó de pertenecer a esta empresa.")
+
+            key = (connection.issuance_lock_key or "").strip()
+            if not key:
+                _record_connection_event(
+                    db_session,
+                    connection=connection,
+                    event_type="recovery_no_lock",
+                    summary="Un administrador solicitó verificar la conexión y no había un bloqueo fiscal durable.",
+                    details={"operator_user_id": int(actor_user_id), "process_active": False},
+                )
+                db_session.commit()
+                return {"status": "no_lock", "document": None}
+
+            document = FiscalDocument.query.filter_by(
+                company_id=company_id,
+                connection_id=connection.id,
+                idempotency_key=key,
+            ).with_for_update().first()
+            if document is None:
+                _record_connection_event(
+                    db_session,
+                    connection=connection,
+                    event_type="recovery_missing_attempt",
+                    summary="No se liberó el bloqueo: no existe un intento persistido que permita consultar su comprobante en ARCA.",
+                    details={
+                        "operator_user_id": int(actor_user_id),
+                        "process_active": False,
+                        "idempotency_key": key,
+                        "result": "unknown",
+                    },
+                )
+                db_session.commit()
+                return {"status": "unknown_missing_attempt", "document": None}
+
+            if document.status == "authorized":
+                if len(str(document.cae or "")) != 14 or not document.cae_due_date:
+                    _record_event(
+                        db_session, document=document, event_type="recovery_invalid_authorized_record",
+                        summary="No se liberó el bloqueo: el estado autorizado carece de CAE/vencimiento válidos.",
+                        details={"operator_user_id": int(actor_user_id), "result": "unknown"},
+                    )
+                    db_session.commit()
+                    return {"status": "unknown", "document": document}
+                FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
+                _record_event(
+                    db_session, document=document, event_type="recovery_confirmed_authorized",
+                    summary="Se verificó un intento ya autorizado y se liberó el bloqueo durable.",
+                    details={"operator_user_id": int(actor_user_id), "result": "authorized"},
+                )
+                db_session.commit()
+                return {"status": "authorized", "document": document}
+
+            if document.status == "rejected":
+                FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
+                _record_event(
+                    db_session, document=document, event_type="recovery_confirmed_rejected",
+                    summary="Se verificó un intento rechazado previamente y se liberó el bloqueo durable.",
+                    details={"operator_user_id": int(actor_user_id), "result": "rejected"},
+                )
+                db_session.commit()
+                return {"status": "rejected", "document": document}
+
+            if document.status not in {"pending", "unknown"}:
+                _record_event(
+                    db_session, document=document, event_type="recovery_unrecognized_state",
+                    summary="No se liberó el bloqueo: el estado fiscal persistido no es recuperable automáticamente.",
+                    details={
+                        "operator_user_id": int(actor_user_id),
+                        "result": "unknown",
+                        "document_status": document.status,
+                    },
+                )
+                db_session.commit()
+                return {"status": "unknown", "document": document}
+
+            document.status = "unknown"
+            document.updated_at = _utcnow_naive()
+            _record_event(
+                db_session, document=document, event_type="recovery_started",
+                summary="Administrador inició conciliación de un intento fiscal sin proceso activo.",
+                details={
+                    "operator_user_id": int(actor_user_id),
+                    "process_active": False,
+                    "idempotency_key": key,
+                    "cbte_tipo": document.cbte_tipo,
+                    "pos_number": document.pos_number,
+                    "cbte_number": document.cbte_number,
+                },
+            )
+            db_session.commit()
+
+            try:
+                resolve_connection(company_id=company_id, require_ready=True)
+                credentials = load_credentials(company_id=company_id, connection_id=connection.id)
+                ticket = get_or_refresh_ticket(
+                    db_session,
+                    company_id=company_id,
+                    connection=connection,
+                    credentials=credentials,
+                    wsaa_client=wsaa_client or WSAAClient(),
+                )
+                auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
+                factory = wsfe_client_factory or (lambda env: WSFEv1Client(environment=env))
+                client = factory(connection.environment)
+                response = client.consult_document(
+                    auth=auth,
+                    pos_number=document.pos_number,
+                    cbte_tipo=document.cbte_tipo,
+                    cbte_number=document.cbte_number,
+                )
+                result = _extract_result(response)
+                if result.get("Resultado") == "A" and (result.get("CAE") or result.get("CodAutorizacion")):
+                    _validate_consulted_document(document, result)
+                    FiscalAuthorizationService._mark_authorized(
+                        db_session, document, result, response=response,
+                    )
+                    _record_event(
+                        db_session, document=document, event_type="recovery_confirmed_authorized",
+                        summary="ARCA confirmó la autorización; se persistieron CAE, vencimiento y el resultado de recuperación.",
+                        details={"operator_user_id": int(actor_user_id), "result": "authorized"},
+                    )
+                    db_session.commit()
+                    return {"status": "authorized", "document": document}
+                if result.get("Resultado") == "R":
+                    _validate_consulted_document(document, result)
+                    document.status = "rejected"
+                    document.result_code = "R"
+                    document.response_summary_json = json.dumps(
+                        response, ensure_ascii=False, default=_json_default,
+                    )
+                    _record_event(
+                        db_session, document=document, event_type="recovery_confirmed_rejected",
+                        summary="ARCA confirmó el rechazo; se conservó la respuesta original de consulta.",
+                        details={
+                            "operator_user_id": int(actor_user_id),
+                            "result": "rejected",
+                            "response": response,
+                        },
+                    )
+                    FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
+                    db_session.commit()
+                    return {"status": "rejected", "document": document}
+            except (FiscalError, OSError, ValueError, TypeError, KeyError) as exc:
+                db_session.rollback()
+                document = FiscalDocument.query.filter_by(
+                    company_id=company_id, connection_id=connection.id, idempotency_key=key,
+                ).with_for_update().first()
+                if document is not None and document.status in {"pending", "unknown"}:
+                    document.status = "unknown"
+                    document.updated_at = _utcnow_naive()
+                    _record_event(
+                        db_session, document=document, event_type="recovery_indeterminate",
+                        summary="La consulta de recuperación no fue concluyente; el bloqueo permanece activo.",
+                        details={
+                            "operator_user_id": int(actor_user_id),
+                            "result": "unknown",
+                            "error_type": type(exc).__name__,
+                        },
+                    )
+                    db_session.commit()
+                    return {"status": "unknown", "document": document}
+                raise
+
+            document.status = "unknown"
+            document.updated_at = _utcnow_naive()
+            _record_event(
+                db_session, document=document, event_type="recovery_indeterminate",
+                summary="La consulta ARCA fue incompleta o no coincidió; el bloqueo permanece activo.",
+                details={
+                    "operator_user_id": int(actor_user_id),
+                    "result": "unknown",
+                    "response": response,
+                },
+            )
+            db_session.commit()
+            return {"status": "unknown", "document": document}
+
+    @staticmethod
+    def _authorize_locked(
         db_session,
         *,
         company_id: int,

@@ -7334,3 +7334,55 @@ def arca_fiscal_test_connection():
         db.session.rollback()
         current_app.logger.exception("Falló prueba de conexión ARCA para company_id=%s", company_id)
         return jsonify({"success": False, "error": "No se pudo completar la prueba de conexión ARCA."}), 502
+
+
+@bp.post("/facturacion/arca/api/recuperar-bloqueo")
+@business_billing_admin_required
+def arca_fiscal_recover_interrupted_issuance():
+    from app import db
+    from services.fiscal.authorization_service import FiscalAuthorizationService
+    from services.fiscal.exceptions import FiscalError
+
+    company_id = getattr(current_user, "company_id", None)
+    try:
+        result = FiscalAuthorizationService.recover_interrupted_issuance(
+            db.session,
+            company_id=company_id,
+            actor_user_id=int(current_user.id),
+        )
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "status": "blocked", "error": str(exc)}), 409
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "Falló la recuperación fiscal; company_id=%s operator_user_id=%s",
+            company_id, current_user.id,
+        )
+        return jsonify({
+            "success": False,
+            "status": "error",
+            "error": "No se pudo completar la recuperación. El bloqueo fiscal se conserva; verificá el estado antes de reintentar.",
+        }), 500
+
+    document = result.get("document")
+    response = {
+        "success": result["status"] in {"no_lock", "authorized", "rejected"},
+        "status": result["status"],
+        "process_active": result["status"] == "process_active",
+        "fiscal_document_id": document.id if document else None,
+    }
+    if document is not None:
+        response.update({
+            "document_status": document.status,
+            "cbte_tipo": document.cbte_tipo,
+            "pos_number": document.pos_number,
+            "cbte_number": document.cbte_number,
+            "cae": document.cae if document.status == "authorized" else None,
+            "cae_due_date": (
+                document.cae_due_date.isoformat()
+                if document.status == "authorized" and document.cae_due_date
+                else None
+            ),
+        })
+    return jsonify(response), (200 if response["success"] else 202)
