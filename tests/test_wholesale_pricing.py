@@ -1578,6 +1578,7 @@ def test_pos_cart_pricing_explains_missing_wholesale_list(wholesale_database, ap
     assert body["price_list_id"] is None
     assert body["client_price_list_name"] is None
     assert body["lines"][0]["price_source"] == "minorista"
+    assert Decimal(str(body["lines"][0]["unit_price"])) == Decimal("100.00")
     assert body["lines"][0]["price_resolution_reason"] == "mayorista_sin_lista"
 
 
@@ -1954,17 +1955,68 @@ def test_quote_parser_blocks_wholesale_line_without_a_tier_for_its_quantity(whol
             logout_user()
 
 
-def test_pos_checkout_and_public_webchat_fail_closed_for_incomplete_wholesale_prices():
+def test_pos_checkout_falls_back_to_retail_but_public_webchat_stays_strict(wholesale_database, app):
     from pathlib import Path
+    from app import CashSession, Sale, SaleItem
+
+    data = wholesale_database
+    # The product has no active product tier for quantity 1; only the general
+    # discount rule from quantity 3 onward is available.
+    PriceListItem.query.filter_by(
+        company_id=data["company"].id,
+        price_list_id=data["price_list"].id,
+        product_id=data["product"].id,
+    ).update({"active": False}, synchronize_session=False)
+    db.session.add(PriceListDiscountRule(
+        company_id=data["company"].id,
+        price_list_id=data["price_list"].id,
+        min_quantity=Decimal("3.000"),
+        discount_percent=Decimal("15.00"),
+        active=True,
+    ))
+    data["product"].discount = Decimal("0.00")
+    db.session.add(CashSession(
+        user_id=data["admin"].id,
+        company_id=data["company"].id,
+        status="abierta",
+        opening_amount=Decimal("0.00"),
+    ))
+    db.session.commit()
+
+    browser = app.test_client()
+    _login_test_client(browser, data["admin"])
+    response = browser.post(
+        "/ventas/api/checkout",
+        headers={"X-Cart-Tenant": f"{data['company'].id}:{data['admin'].id}"},
+        json={
+            "items": [{"productId": data["product"].id, "quantity": 1}],
+            "client_id": data["wholesale_client"].id,
+            "metodo_pago": "Efectivo",
+            "checkout_token": "pos-wholesale-retail-fallback-quantity-one",
+        },
+    )
+
+    assert response.status_code == 200, response.get_json()
+    sale_id = response.get_json()["sale_id"]
+    sale = Sale.query.filter_by(id=sale_id, company_id=data["company"].id).one()
+    line = SaleItem.query.filter_by(sale_id=sale.id, product_id=data["product"].id).one()
+    assert Decimal(str(line.price)) == Decimal("100.00")
+    assert line.price_source == "minorista"
+    assert line.price_list_id is None
+    assert Decimal(str(sale.total_amount)) == Decimal("100.00")
 
     cart_script = Path("static/assets/js/cart-manager.js").read_text(encoding="utf-8")
     public_template = Path("templates/ai_agents/public_vendor_chat.html").read_text(encoding="utf-8")
     sale_service = Path("services/sales/sale_service.py").read_text(encoding="utf-8")
+    sale_routes = Path("sales.py").read_text(encoding="utf-8")
     vendor_service = Path("services/ai_agent/vendor_order_service.py").read_text(encoding="utf-8")
 
     assert "wholesalePricingIncomplete" in cart_script
-    assert "return false;" in cart_script[cart_script.index("wholesalePricingIncomplete"):]
+    incomplete_branch = cart_script[cart_script.index("if (wholesalePricingIncomplete)"):]
+    assert "Se cobrará el precio unitario estándar (minorista)" in incomplete_branch
+    assert "return true;" in incomplete_branch
     assert "cart.pricing_valid === false" in public_template
     assert "cart-pricing-warning" in public_template
-    assert "validate_wholesale_prices(lines, client=client)" in sale_service
+    assert "validate_wholesale_prices(lines, client=client)" not in sale_service
+    assert "validate_wholesale_prices(lines, client=selected_client)" not in sale_routes
     assert "validate_wholesale_prices(line_inputs, client=client)" in vendor_service
