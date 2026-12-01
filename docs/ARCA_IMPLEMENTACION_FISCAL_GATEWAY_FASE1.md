@@ -136,8 +136,8 @@ En Codespaces, con bases exclusivamente locales y material sintético:
 - `python -m flask --app app db heads`: una sola cabeza, `20261203_01_fiscal_guards`.
 - `python -m compileall -q .`: completado sin errores.
 - `pip-audit -r requirements.txt`: no encontró vulnerabilidades conocidas.
-- El PR #412 tiene checks `CI` y `StockArMobile tests` exitosos para el commit publicado anterior. El workflow separado `whatsapp-embedded-signup-ci.yml` falló en el evento push; GitHub no entregó logs para determinar su causa. No se toma el éxito de los otros workflows como aprobación de ese fallo.
-- La selección de pruebas configurada por el workflow WhatsApp se reprodujo localmente con Python del entorno: 73 aprobadas. Esto no explica ni invalida el fallo remoto; el run de GitHub no expuso jobs/logs.
+- Para el commit `e96ae7a2`, los checks del PR `CI`, `StockArMobile tests` y `PostgreSQL backup/restore regression tests` finalizaron exitosamente. El workflow separado `whatsapp-embedded-signup-ci.yml` falló en el evento push tanto para `48a06859` como para `e96ae7a`; GitHub no entregó jobs/logs para identificar la causa. No se toma el éxito de los otros workflows como aprobación de ese fallo.
+- La selección de pruebas configurada por el workflow WhatsApp se reprodujo localmente con Python del entorno: 73 aprobadas. Esto no explica ni invalida los fallos remotos.
 - Una revisión de seguridad automatizada adicional del cambio no identificó vulnerabilidades explotables. No equivale a aprobación independiente por un revisor humano ni a una auditoría de conformidad ARCA.
 - Las pruebas existentes generan PDF/QR ficticios y rechazan certificados sintéticos inválidos/vencidos; estas comprobaciones no reemplazan homologación oficial.
 
