@@ -77,6 +77,81 @@ def test_parse_rejects_unsupported():
         raise AssertionError("Expected ValueError")
 
 
+@pytest.mark.parametrize("status", ["BORRADOR", "ENVIADA", "CANCELADA"])
+def test_campaign_edit_invalidates_only_draft_audience(app, status):
+    from app import (
+        AuditLog, SaaSCampaign, SaaSCampaignEvent, SaaSCampaignRecipient,
+        SaaSLead, User, db,
+    )
+
+    with app.app_context():
+        admin = User(username="edit-admin", email="edit-admin@example.test", role="superadmin", active=True)
+        admin.set_password("test-password")
+        db.session.add(admin)
+        db.session.flush()
+        lead = SaaSLead(company_name="Test business", contact_name="Test contact", created_by_user_id=admin.id)
+        campaign = SaaSCampaign(
+            name="Original", subject="Original subject", channel="email",
+            body_html="<p>Original</p>", status=status, created_by_user_id=admin.id,
+            target_count=2, sent_count=1, failed_count=2, skipped_count=3, replied_count=4,
+        )
+        other = SaaSCampaign(
+            name="Other campaign", subject="Other subject", channel="email",
+            body_html="<p>Other</p>", status="BORRADOR", created_by_user_id=admin.id,
+        )
+        db.session.add_all([lead, campaign, other])
+        db.session.flush()
+        recipients = [
+            SaaSCampaignRecipient(campaign_id=campaign.id, lead_id=lead.id, channel="email", destination="qa@example.test"),
+            SaaSCampaignRecipient(campaign_id=other.id, lead_id=lead.id, channel="email", destination="qa@example.test"),
+        ]
+        db.session.add_all(recipients)
+        db.session.flush()
+        events = [
+            SaaSCampaignEvent(campaign_id=campaign.id, recipient_id=recipients[0].id, event_type="recipient_prepared"),
+            SaaSCampaignEvent(campaign_id=campaign.id, recipient_id=recipients[0].id, event_type="campaign_created", metadata_json='{"source":"test"}'),
+            SaaSCampaignEvent(campaign_id=other.id, recipient_id=recipients[1].id, event_type="recipient_prepared"),
+        ]
+        db.session.add_all(events)
+        db.session.commit()
+        campaign_id, other_id, lead_id = campaign.id, other.id, lead.id
+        admin_id = admin.id
+        recipient_ids = [recipient.id for recipient in recipients]
+        event_ids = [event.id for event in events]
+
+        client = app.test_client()
+        with client.session_transaction() as browser_session:
+            browser_session["_user_id"] = str(admin_id)
+            browser_session["_fresh"] = True
+        response = client.post(
+            f"/superadmin/crm/campaigns/{campaign_id}/edit",
+            data={"name": "Updated", "subject": "Updated subject", "channel": "email", "body_html": "<p>Updated</p>"},
+        )
+        assert response.status_code == 302
+        db.session.expire_all()
+        updated = db.session.get(SaaSCampaign, campaign_id)
+        assert updated.status == status
+        if status == "BORRADOR":
+            assert (updated.name, updated.subject, updated.body_html) == ("Updated", "Updated subject", "<p>Updated</p>")
+            assert [updated.target_count, updated.sent_count, updated.failed_count, updated.skipped_count, updated.replied_count] == [0, 0, 0, 0, 0]
+            assert db.session.get(SaaSCampaignRecipient, recipient_ids[0]) is None
+            assert db.session.get(SaaSCampaignEvent, event_ids[0]) is None
+            assert AuditLog.query.filter_by(action="saas_campaign_edit", entity_id=campaign_id, user_id=admin_id).count() == 1
+        else:
+            assert (updated.name, updated.subject, updated.body_html) == ("Original", "Original subject", "<p>Original</p>")
+            assert [updated.target_count, updated.sent_count, updated.failed_count, updated.skipped_count, updated.replied_count] == [2, 1, 2, 3, 4]
+            assert db.session.get(SaaSCampaignRecipient, recipient_ids[0]) is not None
+            assert db.session.get(SaaSCampaignEvent, event_ids[0]) is not None
+            assert AuditLog.query.filter_by(action="saas_campaign_edit", entity_id=campaign_id).count() == 0
+        assert db.session.get(SaaSLead, lead_id) is not None
+        preserved_event = db.session.get(SaaSCampaignEvent, event_ids[1])
+        assert preserved_event.campaign_id == campaign_id
+        assert preserved_event.metadata_json == '{"source":"test"}'
+        assert preserved_event.recipient_id == (None if status == "BORRADOR" else recipient_ids[0])
+        assert db.session.get(SaaSCampaignRecipient, recipient_ids[1]).campaign_id == other_id
+        assert db.session.get(SaaSCampaignEvent, event_ids[2]).campaign_id == other_id
+
+
 def test_campaign_recipient_selection_uses_email_suppression_policy(app):
     from app import SaaSCampaign, SaaSLead, SaaSLeadConsent, User, db
 

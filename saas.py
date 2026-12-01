@@ -3149,7 +3149,7 @@ def crm_campaign_prepare(campaign_id):
 @bp.route("/crm/campaigns/<int:campaign_id>/edit", methods=["POST"])
 @superadmin_required
 def crm_campaign_edit(campaign_id):
-    from app import SaaSCampaign, SaaSCampaignRecipient, db, record_audit
+    from app import SaaSCampaign, SaaSCampaignEvent, SaaSCampaignRecipient, db, record_audit
     from services.ai_agent.whatsapp_master_template_service import MASTER_TEMPLATE_PARAMETER_FIELDS
 
     _require_superadmin()
@@ -3202,6 +3202,12 @@ def crm_campaign_edit(campaign_id):
         SaaSCampaignEvent.campaign_id == campaign.id,
         SaaSCampaignEvent.event_type == "recipient_prepared",
     ).delete(synchronize_session=False)
+    recipient_ids = db.session.query(SaaSCampaignRecipient.id).filter(
+        SaaSCampaignRecipient.campaign_id == campaign.id,
+    )
+    db.session.query(SaaSCampaignEvent).filter(
+        SaaSCampaignEvent.recipient_id.in_(recipient_ids),
+    ).update({SaaSCampaignEvent.recipient_id: None}, synchronize_session=False)
     db.session.query(SaaSCampaignRecipient).filter(
         SaaSCampaignRecipient.campaign_id == campaign.id,
     ).delete(synchronize_session=False)
