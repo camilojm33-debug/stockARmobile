@@ -1114,8 +1114,8 @@ async function refreshCartPricing({ quiet = true, force = false } = {}) {
     renderCartModal();
     updateCheckoutTotals();
     if (wholesalePricingIncomplete) {
-      if (!quiet) showNotification('No se puede cobrar: una o más líneas no tienen una tarifa mayorista vigente para esa cantidad. Corregí la lista o los tramos y volvé a calcular.', 'danger');
-      return false;
+      if (!quiet) showNotification('No hay una tarifa mayorista vigente para uno o más productos. Se cobrará el precio unitario estándar (minorista).', 'warning');
+      return true;
     }
     return true;
   } catch (error) {
@@ -1157,7 +1157,7 @@ function updateCartWholesalePricingStatus(data) {
 
   if (!data?.price_list_id) {
     setCartWholesalePricingStatus(
-      'Este cliente está marcado como mayorista, pero no tiene una lista de precios asignada. Se mantienen los precios minoristas. Editá el cliente y asignale una lista mayorista activa.'
+      'Este cliente está marcado como mayorista, pero no tiene una lista de precios asignada. Se cobrará el precio unitario estándar (minorista). Podés continuar con la venta; asignale una lista mayorista activa cuando corresponda.'
     );
     return;
   }
@@ -1186,7 +1186,7 @@ function updateCartWholesalePricingStatus(data) {
   const productSummary = products.join(', ') + (fallbackLines.length > 3 ? ', y otros productos' : '');
   const listName = String(data.client_price_list_name || 'lista asignada');
   setCartWholesalePricingStatus(
-    `No se aplicó precio mayorista de "${listName}" a: ${productSummary}. ${reason} Se mantienen los precios minoristas para esas líneas; revisá la tarifa y el mínimo de cantidad.`
+    `No se aplicó precio mayorista de "${listName}" a: ${productSummary}. ${reason} Se cobrará el precio unitario estándar (minorista) para esas líneas. Podés continuar con la venta; revisá la tarifa y el mínimo de cantidad.`
   );
 }
 
