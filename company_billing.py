@@ -7155,7 +7155,7 @@ def arca_fiscal_issue_sale(sale_id):
 @business_billing_admin_required
 def arca_fiscal_connection_status():
     from datetime import datetime, timezone
-    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential, FiscalPointOfSale
+    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential, FiscalDocumentEvent, FiscalPointOfSale
 
     company_id = getattr(current_user, "company_id", None)
     connection = FiscalConnection.query.filter_by(company_id=company_id).first()
@@ -7174,6 +7174,9 @@ def arca_fiscal_connection_status():
             "source": "company",
         }
     points = FiscalPointOfSale.query.filter_by(company_id=company_id, connection_id=connection.id).order_by(FiscalPointOfSale.pos_number.asc()).all()
+    activity = FiscalDocumentEvent.query.filter_by(
+        company_id=company_id, connection_id=connection.id
+    ).order_by(FiscalDocumentEvent.created_at.desc(), FiscalDocumentEvent.id.desc()).limit(12).all()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     active_ticket = FiscalAuthTicket.query.filter_by(
         company_id=company_id,
@@ -7202,6 +7205,11 @@ def arca_fiscal_connection_status():
             "branch_id": point.branch_id,
             "active": point.active,
         } for point in points],
+        "recent_activity": [{
+            "event_type": event.event_type,
+            "summary": event.summary,
+            "occurred_at": event.created_at.isoformat() if event.created_at else None,
+        } for event in activity],
     })
 
 
