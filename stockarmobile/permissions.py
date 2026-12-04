@@ -75,6 +75,8 @@ def employee_endpoint_permission(endpoint: str | None, method: str = "GET"):
         return "ai_access"
     if ep.startswith(("dashboard.resolve_invoice_line", "dashboard.invoice_preview", "dashboard.process_invoice")):
         return "ai_access"
+    if ep == "crm.public_consent":
+        return None
     if ep.startswith(("crm.",)):
         return "crm"
 

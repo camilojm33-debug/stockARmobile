@@ -55,6 +55,171 @@ def test_crm_terminal_stages_are_closed():
     assert _stage_status("perdido") == "closed"
 
 
+def test_opportunity_client_cannot_change_with_linked_activities(app):
+    from app import Client, Company, User, db
+    from crm_models import CRMActivity, CRMOpportunity
+
+    company = Company(name="CRM integridad", active=True, preferences_json=json.dumps({"ai_agent": {"plan_code": "pro"}}))
+    db.session.add(company)
+    db.session.flush()
+    user = User(username="crm_integrity", email="crm-integrity@test.local", password_hash="x", role="admin", active=True, company_id=company.id)
+    first = Client(name="Primer cliente", company_id=company.id, active=True)
+    second = Client(name="Segundo cliente", company_id=company.id, active=True)
+    db.session.add_all([user, first, second])
+    db.session.flush()
+    stamp = datetime(2026, 1, 1)
+    opportunity = CRMOpportunity(company_id=company.id, client_id=first.id, title="Oportunidad", stage="nuevo", status="open", value=100, probability=50, owner_user_id=user.id, created_at=stamp, updated_at=stamp)
+    db.session.add(opportunity)
+    db.session.flush()
+    activity = CRMActivity(company_id=company.id, client_id=first.id, opportunity_id=opportunity.id, user_id=user.id, type="tarea", status="pending", subject="Seguimiento", created_at=stamp, updated_at=stamp)
+    db.session.add(activity)
+    db.session.commit()
+    http = app.test_client()
+    _login_crm_user(http, user)
+    response = http.post(f"/crm/opportunities/{opportunity.id}/edit", data={"client_id": second.id, "title": "Oportunidad", "stage": "nuevo", "value": "100", "probability": "50", "owner_user_id": user.id})
+    assert response.status_code == 400
+    db.session.refresh(opportunity)
+    db.session.refresh(activity)
+    assert opportunity.client_id == first.id
+    assert activity.client_id == first.id
+
+
+def test_crm_deduplicates_formatted_whatsapp_and_shows_old_pending(app):
+    from datetime import timedelta
+    from app import Client, Company, User, db
+    from crm_models import CRMActivity
+
+    company = Company(name="CRM historial", active=True, preferences_json=json.dumps({"ai_agent": {"plan_code": "pro"}}))
+    db.session.add(company)
+    db.session.flush()
+    user = User(username="crm_history", email="crm-history@test.local", password_hash="x", role="admin", active=True, company_id=company.id)
+    client = Client(name="Cliente existente", whatsapp="+54 9 11 2233-44 55", company_id=company.id, active=True)
+    db.session.add_all([user, client])
+    db.session.flush()
+    stamp = datetime(2026, 1, 1)
+    db.session.add(CRMActivity(company_id=company.id, client_id=client.id, type="tarea", status="pending", subject="Pendiente antiguo", created_at=stamp, updated_at=stamp))
+    for index in range(50):
+        created = stamp + timedelta(days=index + 1)
+        db.session.add(CRMActivity(company_id=company.id, client_id=client.id, type="tarea", status="completed", subject=f"Completado {index}", created_at=created, updated_at=created))
+    db.session.commit()
+    http = app.test_client()
+    _login_crm_user(http, user)
+    response = http.post("/crm/prospects/new", data={"name": "Posible duplicado", "whatsapp": "5491122334455"})
+    assert response.status_code == 302
+    assert Client.query.filter_by(company_id=company.id).count() == 1
+    page = http.get(f"/crm/clients/{client.id}")
+    assert b"Pendiente antiguo" in page.data
+    assert b"No hay seguimientos pendientes" not in page.data
+
+
+def test_crm_consent_permissions_and_internal_redirects(app):
+    from app import Client, Company, User, db
+    from crm_models import CRMOpportunity
+
+    company = Company(name="CRM permisos", active=True, preferences_json=json.dumps({"ai_agent": {"plan_code": "pro"}}))
+    db.session.add(company)
+    db.session.flush()
+    crm_user = User(username="crm_only", email="crm-only@test.local", password_hash="x", role="user", permissions_json=json.dumps(["crm"]), active=True, company_id=company.id)
+    other_user = User(username="no_crm", email="no-crm@test.local", password_hash="x", role="user", permissions_json="[]", active=True, company_id=company.id)
+    client = Client(name="Cliente", whatsapp="5491122334455", marketing_consent_token="crm-public-test", company_id=company.id, active=True)
+    db.session.add_all([crm_user, other_user, client])
+    db.session.flush()
+    stamp = datetime(2026, 1, 1)
+    opportunity = CRMOpportunity(company_id=company.id, client_id=client.id, title="Oportunidad", stage="nuevo", status="open", value=100, probability=50, owner_user_id=crm_user.id, created_at=stamp, updated_at=stamp)
+    db.session.add(opportunity)
+    db.session.commit()
+    http = app.test_client()
+    _login_crm_user(http, crm_user)
+    profile = http.get(f"/crm/clients/{client.id}")
+    assert profile.status_code == 200
+    assert b"Autorizar todos los disponibles" not in profile.data
+    assert http.post(f"/clientes/{client.id}/marketing-consent").status_code == 403
+    response = http.post(f"/crm/opportunities/{opportunity.id}/stage", data={"stage": "contactado"}, headers={"Referer": "https://example.com/externo"})
+    assert response.headers["Location"].startswith("/crm/")
+    _login_crm_user(http, other_user)
+    assert http.get("/crm/consent/crm-public-test").status_code == 200
+    assert http.post("/crm/consent/crm-public-test", data={"action": "accept_all"}).status_code == 200
+
+
+def test_crm_forms_preserve_values_owner_and_explicit_reopening_probability(app):
+    from app import Client, Company, User, db
+    from crm_models import CRMActivity, CRMOpportunity
+
+    company = Company(name="CRM formularios", active=True, preferences_json=json.dumps({"ai_agent": {"plan_code": "pro"}}))
+    db.session.add(company)
+    db.session.flush()
+    user = User(username="crm_form_owner", email="crm-form@test.local", password_hash="x", role="admin", active=True, company_id=company.id)
+    client = Client(name="Cliente formulario", whatsapp="5491122334455", company_id=company.id, active=True)
+    db.session.add_all([user, client])
+    db.session.flush()
+    stamp = datetime(2026, 1, 1)
+    opportunity = CRMOpportunity(company_id=company.id, client_id=client.id, title="Oportunidad", stage="ganado", status="closed", value=100, probability=100, owner_user_id=user.id, notes="Nota anterior", created_at=stamp, updated_at=stamp)
+    db.session.add(opportunity)
+    db.session.commit()
+    http = app.test_client()
+    _login_crm_user(http, user)
+
+    invalid_prospect = http.post("/crm/prospects/new", data={"name": "Nombre conservado", "whatsapp": "123", "notes": "Detalle conservado", "whatsapp_marketing_opt_in": "1"})
+    assert invalid_prospect.status_code == 400
+    assert b"Nombre conservado" in invalid_prospect.data
+    assert b"Detalle conservado" in invalid_prospect.data
+    assert b'id="whatsappMarketingOptIn" checked' in invalid_prospect.data
+
+    owner_page = http.get(f"/crm/opportunities/{opportunity.id}/edit?lookup=Cliente")
+    assert b"crm_form_owner" in owner_page.data
+    invalid_edit = http.post(f"/crm/opportunities/{opportunity.id}/edit", data={"client_id": client.id, "title": "Titulo conservado", "stage": "perdido", "value": "100", "probability": "30", "owner_user_id": user.id, "notes": "Notas conservadas"})
+    assert invalid_edit.status_code == 400
+    assert b"Titulo conservado" in invalid_edit.data
+    assert b"Notas conservadas" in invalid_edit.data
+
+    missing_probability = http.post(f"/crm/opportunities/{opportunity.id}/stage", data={"stage": "nuevo"})
+    assert missing_probability.status_code == 302
+    db.session.refresh(opportunity)
+    assert opportunity.status == "closed"
+    reopened = http.post(f"/crm/opportunities/{opportunity.id}/stage", data={"stage": "nuevo", "probability": "35"})
+    assert reopened.status_code == 302
+    db.session.refresh(opportunity)
+    assert opportunity.status == "open"
+    assert float(opportunity.probability) == 35
+    saved = http.post(f"/crm/opportunities/{opportunity.id}/edit", data={"client_id": client.id, "title": "Oportunidad", "stage": "nuevo", "value": "100", "probability": "35", "owner_user_id": user.id, "notes": ""})
+    assert saved.status_code == 302
+    db.session.refresh(opportunity)
+    assert opportunity.notes is None
+
+    prospect = http.post("/crm/prospects/new", data={"name": "Sin tarea", "whatsapp": "5491133334444"}, follow_redirects=True)
+    assert b"oportunidad guardada" in prospect.data
+    assert b"seguimiento guardados" not in prospect.data
+    assert CRMActivity.query.count() == 0
+
+
+def test_crm_followup_forms_preserve_submitted_values_on_error(app):
+    from app import Client, Company, User, db
+    from crm_models import CRMActivity
+
+    company = Company(name="CRM seguimiento", active=True, preferences_json=json.dumps({"ai_agent": {"plan_code": "pro"}}))
+    db.session.add(company)
+    db.session.flush()
+    user = User(username="crm_followup", email="crm-followup@test.local", password_hash="x", role="admin", active=True, company_id=company.id)
+    client = Client(name="Cliente", company_id=company.id, active=True)
+    db.session.add_all([user, client])
+    db.session.flush()
+    stamp = datetime(2026, 1, 1)
+    activity = CRMActivity(company_id=company.id, client_id=client.id, type="tarea", status="pending", subject="Original", created_at=stamp, updated_at=stamp)
+    db.session.add(activity)
+    db.session.commit()
+    http = app.test_client()
+    _login_crm_user(http, user)
+    payload = {"client_id": client.id, "type": "whatsapp", "subject": "Asunto conservado", "description": "Detalle conservado", "due_at": "fecha inválida"}
+    for path in ("/crm/activities", f"/crm/activities/{activity.id}/edit"):
+        response = http.post(path, data=payload)
+        assert response.status_code == 400
+        assert b"Asunto conservado" in response.data
+        assert b"Detalle conservado" in response.data
+        assert b'value="whatsapp" selected' in response.data
+    assert CRMActivity.query.count() == 1
+    assert activity.subject == "Original"
+
+
 def test_quote_conversion_updates_only_its_linked_crm_opportunity(app):
     from app import Client, Company, Quote, Sale, User, db, utcnow
     from crm_models import CRMOpportunity
