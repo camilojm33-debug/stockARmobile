@@ -53,3 +53,6 @@ def test_arca_status_reports_only_ticket_presence_not_wsaa_secrets():
     assert "active_ticket is not None" in route
     assert '"token"' not in route
     assert '"sign"' not in route
+    assert "FiscalDocumentEvent.query.filter_by" in route
+    assert '"recent_activity"' in route
+    assert "details_json" not in route
