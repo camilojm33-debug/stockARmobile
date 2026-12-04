@@ -1,0 +1,55 @@
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_fiscal_center_exposes_guided_setup_and_tenant_scoped_sections():
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+
+    assert "Centro fiscal ARCA" in template
+    assert "arca-setup-list" in template
+    assert 'data-setup-step="profile"' in template
+    assert 'data-setup-step="connection"' in template
+    assert 'data-setup-step="certificate"' in template
+    assert 'data-setup-step="authentication"' in template
+    assert 'data-setup-step="points"' in template
+    assert "aria-live=\"polite\"" in template
+
+
+def test_fiscal_profile_explains_official_tax_data_and_preserves_supported_arca_codes():
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+
+    assert "constancia de inscripción" in template
+    assert 'name="tax_id"' in template
+    assert 'name="legal_name"' in template
+    for code in ('value="1"', 'value="4"', 'value="6"', 'value="13"', 'value="16"'):
+        assert code in template
+
+
+def test_arca_credentials_are_selected_as_files_and_never_reflected_back():
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+
+    assert 'id="arca-certificate-file" type="file"' in template
+    assert 'id="arca-private-key-file" type="file"' in template
+    assert "La clave privada no vuelve a mostrarse" in template
+    assert 'body: JSON.stringify({certificate_pem: certificatePem, private_key_pem: privateKeyPem})' in template
+
+
+def test_legacy_company_settings_links_to_unified_arca_center():
+    template = (ROOT / "templates/company_billing/settings.html").read_text(encoding="utf-8")
+
+    assert "Abrir Centro fiscal ARCA" in template
+    assert "company_billing.business_billing_hub" in template
+    assert "Próximamente disponible." not in template
+
+
+def test_arca_status_reports_only_ticket_presence_not_wsaa_secrets():
+    source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
+    start = source.index('def arca_fiscal_connection_status():')
+    end = source.index('@bp.post("/facturacion/arca/api/conexion")', start)
+    route = source[start:end]
+
+    assert "wsaa_authenticated" in route
+    assert "active_ticket is not None" in route
+    assert '"token"' not in route
+    assert '"sign"' not in route
