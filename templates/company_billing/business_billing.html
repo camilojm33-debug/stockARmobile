@@ -443,7 +443,8 @@
           </div>
         </div>
         <div id="arca-delegated-credential-notice" class="alert alert-info d-none mb-4"><strong><i class="bi bi-building-lock me-1"></i>Certificado de operador delegado.</strong> StockArMobile administra el certificado y la clave privada del CUIT operador como secretos internos del servidor. El comercio no debe cargar, copiar ni compartir esas credenciales. El CUIT emisor de la factura sigue siendo el CUIT fiscal de este comercio.</div>
-        <div class="arca-pos-panel"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2"><div><span class="arca-eyebrow">ETAPA 5</span><h4 class="h6 fw-bold mb-0">Puntos de venta y sucursales</h4></div><span class="badge text-bg-light border" id="arca-pos-count">0 puntos sincronizados</span></div><p class="small text-muted">Consultá los puntos habilitados directamente en ARCA y asigná cada punto activo a una sucursal. La asignación es exclusiva dentro de esta empresa.</p><div id="arca-points-list" class="text-muted">Todavía no hay puntos de venta sincronizados.</div></div>
+        <div class="arca-pos-panel mb-4"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2"><div><span class="arca-eyebrow">ETAPA 5</span><h4 class="h6 fw-bold mb-0">Puntos de venta y sucursales</h4></div><span class="badge text-bg-light border" id="arca-pos-count">0 puntos sincronizados</span></div><p class="small text-muted">Consultá los puntos habilitados directamente en ARCA y asigná cada punto activo a una sucursal. La asignación es exclusiva dentro de esta empresa.</p><div id="arca-points-list" class="text-muted">Todavía no hay puntos de venta sincronizados.</div></div>
+        <div class="arca-activity-panel"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-3"><div><span class="arca-eyebrow">TRAZABILIDAD</span><h4 class="h6 fw-bold mb-0">Actividad fiscal reciente</h4><p class="small text-muted mb-0">Eventos de la conexión actual de esta empresa. No se muestran tokens, firmas ni contenidos sensibles.</p></div><button class="btn btn-sm btn-outline-secondary" id="arca-refresh-activity" type="button"><i class="bi bi-arrow-clockwise me-1"></i>Actualizar</button></div><div id="arca-activity-list" class="text-muted">Consultando actividad fiscal…</div></div>
         {% endif %}
       </div>
     </div>
@@ -674,17 +675,50 @@
       pointsNode.appendChild(table);
     }
 
+    function renderActivity(items) {
+      const container = document.getElementById("arca-activity-list");
+      container.replaceChildren();
+      if (!items || !items.length) {
+        container.textContent = "Todavía no hay eventos fiscales registrados para esta conexión.";
+        return;
+      }
+      const list = document.createElement("div");
+      list.className = "arca-activity-list";
+      items.forEach(item => {
+        const row = document.createElement("article");
+        row.className = "arca-activity-row";
+        const mark = document.createElement("span");
+        mark.className = "arca-activity-mark";
+        mark.setAttribute("aria-hidden", "true");
+        mark.textContent = "•";
+        const body = document.createElement("div");
+        body.className = "min-w-0";
+        const title = document.createElement("strong");
+        title.textContent = item.summary || item.event_type || "Evento fiscal";
+        const meta = document.createElement("small");
+        meta.textContent = [item.event_type, item.occurred_at].filter(Boolean).join(" · ");
+        body.append(title, meta);
+        row.append(mark, body);
+        list.appendChild(row);
+      });
+      container.appendChild(list);
+    }
+
     async function refresh() {
       try {
         const data = await api("/estado");
         renderStatus(data);
+        renderActivity(data.recent_activity || []);
       } catch (error) {
         setStatus(error.message, "error");
+        const activity = document.getElementById("arca-activity-list");
+        if (activity) activity.textContent = "No se pudo consultar la actividad fiscal.";
       }
     }
 
     modeSelect.addEventListener("change", updateCredentialModeView);
     updateCredentialModeView();
+    document.getElementById("arca-refresh-activity").addEventListener("click", refresh);
 
     document.getElementById("arca-save-connection").addEventListener("click", async event => {
       const button = event.currentTarget;
