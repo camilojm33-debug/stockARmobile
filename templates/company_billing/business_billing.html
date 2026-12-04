@@ -199,7 +199,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <fieldset {% if not is_admin %}disabled{% endif %}>
         <div class="row g-3">
-          <div class="col-md-6 col-xl-3"><label class="form-label" for="arca-tax-id">CUIT del emisor</label><input class="form-control" id="arca-tax-id" name="tax_id" inputmode="numeric" autocomplete="off" maxlength="14" pattern="[0-9\s-]{11,14}" value="{{ config.fiscal.tax_id or '' }}" placeholder="20XXXXXXXXX" aria-describedby="arca-tax-id-help"><div class="form-text" id="arca-tax-id-help">11 dígitos. Puede ingresarse con o sin guiones.</div></div>
+          <div class="col-md-6 col-xl-3"><label class="form-label" for="arca-tax-id">CUIT del emisor</label><input class="form-control" id="arca-tax-id" name="tax_id" inputmode="numeric" autocomplete="off" maxlength="14" pattern="[0-9 -]{11,14}" value="{{ config.fiscal.tax_id or '' }}" placeholder="20XXXXXXXXX" aria-describedby="arca-tax-id-help"><div class="form-text" id="arca-tax-id-help">11 dígitos. Puede ingresarse con o sin guiones.</div></div>
           <div class="col-md-6 col-xl-5"><label class="form-label" for="arca-legal-name">Razón social</label><input class="form-control" id="arca-legal-name" name="legal_name" maxlength="160" value="{{ config.fiscal.legal_name or '' }}" placeholder="Denominación registrada en ARCA"><div class="form-text">No reemplazar por el nombre de fantasía si no coincide con el registro.</div></div>
           <div class="col-md-6 col-xl-4">
             <label class="form-label" for="issuer-iva-condition-id">Condición frente al IVA · código ARCA</label>
