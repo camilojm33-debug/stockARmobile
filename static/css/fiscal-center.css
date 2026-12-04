@@ -50,3 +50,12 @@
 .arca-legacy-link-card p { max-width:620px; }
 @media (max-width: 991.98px) { .arca-summary-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media (max-width: 575.98px) { .arca-summary-grid { grid-template-columns:1fr 1fr; gap:.55rem; } .arca-summary-card { padding:.75rem; } .arca-summary-card strong { font-size:.88rem; } .arca-summary-card small { font-size:.7rem; } .arca-setup-step { grid-template-columns:1.85rem minmax(0,1fr); } .arca-step-state { grid-column:2; } .arca-center-hero { border-radius:.85rem; } }
+
+.arca-activity-panel { border:1px solid var(--arca-line); border-radius:.95rem; padding:1.15rem; background:#fff; }
+.arca-activity-list { display:grid; gap:.5rem; }
+.arca-activity-row { display:flex; align-items:flex-start; gap:.7rem; border-bottom:1px solid #edf1f6; padding:.65rem 0; }
+.arca-activity-row:last-child { border-bottom:0; }
+.arca-activity-mark { display:grid; place-items:center; flex:0 0 1.6rem; width:1.6rem; height:1.6rem; border-radius:50%; background:#edf4ff; color:#2165d5; font-size:1.3rem; line-height:1; }
+.arca-activity-row strong,.arca-activity-row small { display:block; overflow-wrap:anywhere; }
+.arca-activity-row strong { font-size:.84rem; }
+.arca-activity-row small { color:var(--arca-muted); font-size:.74rem; margin-top:.12rem; }
