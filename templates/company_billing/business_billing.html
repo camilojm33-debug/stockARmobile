@@ -29,7 +29,7 @@
     ] %}
     {% for tab_key, tab_label in tabs %}
     <li class="nav-item">
-      <a class="nav-link {{ 'active' if selected_tab == tab_key else '' }}" href="{{ url_for('company_billing.business_billing_hub', tab=tab_key) }}">{{ tab_label }}</a>
+      <a class="nav-link {{ 'active' if selected_tab == tab_key else '' }}" aria-label="{{ tab_label }}{% if tab_key == 'fiscal' %} · Configuración fiscal{% elif tab_key == 'electronica' %} · Facturación electrónica{% endif %}" href="{{ url_for('company_billing.business_billing_hub', tab=tab_key) }}">{{ tab_label }}</a>
     </li>
     {% endfor %}
   </ul>
