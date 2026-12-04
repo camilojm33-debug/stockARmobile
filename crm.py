@@ -220,6 +220,12 @@ def _opportunity_form_options(*, lookup="", selected_client_id=None, opportunity
 
     selected_client = _client_for_company(selected_client_id) if selected_client_id else None
     _append_if_missing(clients, selected_client)
+    if request.method == "POST":
+        _append_if_missing(clients, _client_for_company(request.form.get("client_id", type=int)))
+        for rows, model, field in ((quotes, Quote, "quote_id"), (sales, Sale, "sale_id")):
+            selected_id = request.form.get(field, type=int)
+            if selected_id:
+                _append_if_missing(rows, scope_query_to_company(model.query, model).filter(model.id == selected_id).first())
     if opportunity is not None:
         _append_if_missing(clients, _client_for_company(opportunity.client_id))
         if opportunity.quote_id:
@@ -244,6 +250,10 @@ def _opportunity_form_options(*, lookup="", selected_client_id=None, opportunity
             or_(User.username.ilike(like), User.email.ilike(like))
         )
     owners = owners_query.order_by(User.username).limit(100).all()
+    selected_owner_id = request.form.get("owner_user_id", type=int) if request.method == "POST" else None
+    selected_owner_id = selected_owner_id or (opportunity.owner_user_id if opportunity else current_user.id)
+    selected_owner = scope_query_to_company(User.query, User).filter(User.id == selected_owner_id).first()
+    _append_if_missing(owners, selected_owner)
     return {
         "clients": clients,
         "quotes": quotes,
@@ -272,6 +282,10 @@ def _parse_opportunity_form(client_id, opportunity_id=None):
     quote, sale = _resolve_commercial_links(client.id, quote_id, sale_id, opportunity_id)
     if opportunity_id:
         existing_opportunity = _opportunity_query().filter(CRMOpportunity.id == opportunity_id).first()
+        if existing_opportunity and existing_opportunity.client_id != client.id and _activity_query().filter(
+            CRMActivity.opportunity_id == opportunity_id
+        ).first():
+            raise ValueError("No se puede cambiar el cliente de una oportunidad con seguimientos vinculados.")
         if existing_opportunity and existing_opportunity.sale_id and (
             sale_id != existing_opportunity.sale_id or quote_id != existing_opportunity.quote_id
         ):
@@ -496,19 +510,25 @@ def prospect_new():
         def phone_digits(raw):
             return re.sub(r"\D+", "", str(raw or ""))
 
-        phone_digits_inputs = {phone_digits(value) for value in (phone, whatsapp) if value}
+        def phone_keys(raw):
+            return {phone_digits(raw), normalize_whatsapp_number(raw)} - {""}
+
+        phone_digits_inputs = set().union(*(phone_keys(value) for value in (phone, whatsapp) if value))
         candidate_query = scope_query_to_company(Client.query, Client)
         match_conditions = []
         for digits in phone_digits_inputs:
             if len(digits) >= 4:
                 tail = digits[-4:]
-                match_conditions.extend((Client.phone.ilike(f"%{tail}%"), Client.whatsapp.ilike(f"%{tail}%")))
-        candidates = candidate_query.filter(or_(*match_conditions)).limit(100).all() if match_conditions else []
+                for column in (Client.phone, Client.whatsapp):
+                    normalized_column = column
+                    for separator in (" ", "-", "+", "(", ")", ".", "/"):
+                        normalized_column = func.replace(normalized_column, separator, "")
+                    match_conditions.append(normalized_column.like(f"%{tail}%"))
+        candidates = candidate_query.filter(or_(*match_conditions)).all() if match_conditions else []
         exact_matches = {}
         for existing in candidates:
-            input_phones = {phone_digits(v) for v in (phone, whatsapp) if v}
-            existing_phones = {phone_digits(v) for v in (existing.phone, existing.whatsapp) if v}
-            if input_phones.intersection(existing_phones):
+            existing_phones = set().union(*(phone_keys(value) for value in (existing.phone, existing.whatsapp) if value))
+            if phone_digits_inputs.intersection(existing_phones):
                 exact_matches[existing.id] = existing
         if len(exact_matches) > 1:
             flash("Los datos coinciden con más de un cliente. Revisá la ficha existente antes de crear otra oportunidad.", "danger")
@@ -602,7 +622,7 @@ def prospect_new():
         db.session.commit()
         flash(
             ("Cliente existente reutilizado; " if not created_client else "Prospecto creado; ")
-            + "oportunidad y seguimiento guardados.",
+            + ("oportunidad y seguimiento guardados." if followup_subject or followup_due else "oportunidad guardada."),
             "success",
         )
         return redirect(url_for("crm.opportunity_detail", opportunity_id=opportunity.id))
@@ -708,7 +728,7 @@ def opportunity_edit(opportunity_id):
                 notes_override=values["notes"] if values["notes"] is not None else opportunity.notes,
             )
         else:
-            opportunity.notes = values["notes"] or opportunity.notes
+            opportunity.notes = values["notes"]
         opportunity.client_id = values["client"].id
         opportunity.title = values["title"]
         opportunity.stage = values["stage"]
@@ -778,14 +798,24 @@ def opportunity_stage(opportunity_id):
             required_stage = "perdido" if sale_is_annulled else "ganado"
             if stage != required_stage:
                 flash("La etapa debe reflejar el resultado real de la venta vinculada. Para cambiarla, corregí primero el estado de la venta.", "warning")
-                return redirect(request.referrer or url_for("crm.opportunity_detail", opportunity_id=opportunity.id))
+                return redirect(url_for("crm.opportunity_detail", opportunity_id=opportunity.id))
             opportunity.value = linked_sale.total_amount or opportunity.value
             if sale_is_annulled:
                 loss_reason = loss_reason or f"Venta vinculada #{linked_sale.id} anulada."
 
     if stage == "perdido" and not loss_reason and linked_sale is None:
         flash("Para cerrar una oportunidad como Perdida, indicá el motivo.", "danger")
-        return redirect(request.referrer or url_for("crm.opportunity_detail", opportunity_id=opportunity.id))
+        return redirect(url_for("crm.opportunity_detail", opportunity_id=opportunity.id))
+
+    if opportunity.status == "closed" and _stage_status(stage) == "open":
+        try:
+            probability = float(request.form.get("probability", ""))
+        except (TypeError, ValueError):
+            probability = -1
+        if not 0 <= probability <= 100:
+            flash("Indicá una probabilidad entre 0 y 100 para reabrir la oportunidad.", "danger")
+            return redirect(url_for("crm.opportunity_detail", opportunity_id=opportunity.id))
+        opportunity.probability = probability
 
     if stage == "perdido":
         opportunity.loss_reason = loss_reason
@@ -802,7 +832,7 @@ def opportunity_stage(opportunity_id):
     opportunity.updated_at = _now()
     db.session.commit()
     flash("Etapa actualizada.", "success")
-    return redirect(request.referrer or url_for("crm.pipeline"))
+    return redirect(url_for("crm.opportunity_detail", opportunity_id=opportunity.id))
 
 
 @bp.route("/activities", methods=["GET", "POST"])
@@ -814,45 +844,45 @@ def activities():
     if request.method == "POST":
         client_id = request.form.get("client_id", type=int)
         client = _client_for_company(client_id)
-        if not client:
-            flash("El cliente no pertenece a tu empresa o no existe.", "danger")
-            return redirect(url_for("crm.activities"))
         opportunity_id = request.form.get("opportunity_id", type=int)
         opportunity = (
             _opportunity_query().filter(CRMOpportunity.id == opportunity_id).first()
             if opportunity_id else None
         )
-        if opportunity_id and opportunity is None:
-            flash("La oportunidad no pertenece a tu empresa o ya no existe.", "danger")
-            return redirect(url_for("crm.activities"))
-        if opportunity and opportunity.client_id != client.id:
-            flash("La oportunidad no corresponde al cliente seleccionado.", "danger")
-            return redirect(url_for("crm.activities"))
         activity_type = request.form.get("type") if request.form.get("type") in dict(ACTIVITY_TYPES) else "tarea"
         due_raw = (request.form.get("due_at") or "").strip()
         due_at = _parse_datetime(due_raw)
-        if due_raw and due_at is None:
-            flash("La fecha del seguimiento no tiene un formato válido.", "danger")
+        error = None
+        if not client:
+            error = "El cliente no pertenece a tu empresa o no existe."
+        elif opportunity_id and opportunity is None:
+            error = "La oportunidad no pertenece a tu empresa o ya no existe."
+        elif opportunity and opportunity.client_id != client.id:
+            error = "La oportunidad no corresponde al cliente seleccionado."
+        elif due_raw and due_at is None:
+            error = "La fecha del seguimiento no tiene un formato válido."
+        if error:
+            flash(error, "danger")
+        else:
+            now = _now()
+            activity = CRMActivity(
+                company_id=_company_id(), client_id=client.id, opportunity_id=opportunity.id if opportunity else None,
+                user_id=current_user.id, type=activity_type, status="pending",
+                subject=(request.form.get("subject") or "").strip()[:180] or "Seguimiento comercial",
+                description=(request.form.get("description") or "").strip() or None,
+                due_at=due_at, created_at=now, updated_at=now,
+            )
+            db.session.add(activity)
+            db.session.commit()
+            flash("Seguimiento creado.", "success")
             return redirect(url_for("crm.activities", client_id=client.id, opportunity_id=opportunity.id if opportunity else None))
-        now = _now()
-        activity = CRMActivity(
-            company_id=_company_id(), client_id=client.id, opportunity_id=opportunity.id if opportunity else None,
-            user_id=current_user.id, type=activity_type, status="pending",
-            subject=(request.form.get("subject") or "").strip()[:180] or "Seguimiento comercial",
-            description=(request.form.get("description") or "").strip() or None,
-            due_at=due_at, created_at=now, updated_at=now,
-        )
-        db.session.add(activity)
-        db.session.commit()
-        flash("Seguimiento creado.", "success")
-        return redirect(url_for("crm.activities", client_id=client.id, opportunity_id=opportunity.id if opportunity else None))
 
     status_filter = (request.args.get("status") or "pending").strip().lower()
     if status_filter not in {"pending", "completed", "all"}:
         status_filter = "pending"
     selector_search = (request.args.get("lookup") or "").strip()[:120]
-    client_id = request.args.get("client_id", type=int)
-    opportunity_id = request.args.get("opportunity_id", type=int)
+    client_id = (request.form if request.method == "POST" else request.args).get("client_id", type=int)
+    opportunity_id = (request.form if request.method == "POST" else request.args).get("opportunity_id", type=int)
 
     activity_query = _activity_query()
     if status_filter in {"pending", "completed"}:
@@ -907,7 +937,7 @@ def activities():
         now=_now(),
         timezone_name=_company_timezone_name(),
         format_local_datetime=format_local_datetime,
-    )
+    ), 400 if request.method == "POST" else 200
 
 
 @bp.route("/activities/<int:activity_id>/edit", methods=["GET", "POST"])
@@ -922,32 +952,32 @@ def activity_edit(activity_id):
         client = _client_for_company(client_id)
         opportunity_id = request.form.get("opportunity_id", type=int)
         opportunity = _opportunity_query().filter(CRMOpportunity.id == opportunity_id).first() if opportunity_id else None
-        if not client or (opportunity_id and not opportunity):
-            flash("El cliente o la oportunidad seleccionados no pertenecen a tu empresa.", "danger")
-            return redirect(url_for("crm.activity_edit", activity_id=activity.id))
-        if opportunity and opportunity.client_id != client.id:
-            flash("La oportunidad debe pertenecer al cliente seleccionado.", "danger")
-            return redirect(url_for("crm.activity_edit", activity_id=activity.id))
         activity_type = request.form.get("type") if request.form.get("type") in dict(ACTIVITY_TYPES) else "tarea"
         due_raw = (request.form.get("due_at") or "").strip()
         due_at = _parse_datetime(due_raw)
-        if due_raw and due_at is None:
-            flash("La fecha del seguimiento no tiene un formato válido.", "danger")
-            return redirect(url_for("crm.activity_edit", activity_id=activity.id))
         subject = (request.form.get("subject") or "").strip()
-        if not subject:
-            flash("El asunto del seguimiento es obligatorio.", "danger")
-            return redirect(url_for("crm.activity_edit", activity_id=activity.id))
-        activity.client_id = client.id
-        activity.opportunity_id = opportunity.id if opportunity else None
-        activity.type = activity_type
-        activity.subject = subject[:180]
-        activity.description = (request.form.get("description") or "").strip() or None
-        activity.due_at = due_at
-        activity.updated_at = _now()
-        db.session.commit()
-        flash("Seguimiento actualizado.", "success")
-        return redirect(url_for("crm.activities", status="all"))
+        error = None
+        if not client or (opportunity_id and not opportunity):
+            error = "El cliente o la oportunidad seleccionados no pertenecen a tu empresa."
+        elif opportunity and opportunity.client_id != client.id:
+            error = "La oportunidad debe pertenecer al cliente seleccionado."
+        elif due_raw and due_at is None:
+            error = "La fecha del seguimiento no tiene un formato válido."
+        elif not subject:
+            error = "El asunto del seguimiento es obligatorio."
+        if error:
+            flash(error, "danger")
+        else:
+            activity.client_id = client.id
+            activity.opportunity_id = opportunity.id if opportunity else None
+            activity.type = activity_type
+            activity.subject = subject[:180]
+            activity.description = (request.form.get("description") or "").strip() or None
+            activity.due_at = due_at
+            activity.updated_at = _now()
+            db.session.commit()
+            flash("Seguimiento actualizado.", "success")
+            return redirect(url_for("crm.activities", status="all"))
 
     selector_search = (request.args.get("lookup") or "").strip()[:120]
     clients_query = scope_query_to_company(Client.query.filter(Client.active.is_(True)), Client)
@@ -970,6 +1000,11 @@ def activity_edit(activity_id):
         .limit(100).all()
     )
     _append_if_missing(clients, _client_for_company(activity.client_id))
+    if request.method == "POST":
+        _append_if_missing(clients, _client_for_company(request.form.get("client_id", type=int)))
+        submitted_opportunity_id = request.form.get("opportunity_id", type=int)
+        if submitted_opportunity_id:
+            _append_if_missing(opportunities, _opportunity_query().filter(CRMOpportunity.id == submitted_opportunity_id).first())
     if activity.opportunity_id:
         selected_opportunity = (
             _opportunity_query().options(joinedload(CRMOpportunity.client))
@@ -985,7 +1020,7 @@ def activity_edit(activity_id):
         selector_search=selector_search,
         timezone_name=_company_timezone_name(),
         format_local_datetime=format_local_datetime,
-    )
+    ), 400 if request.method == "POST" else 200
 
 
 @bp.route("/activities/<int:activity_id>/delete", methods=["POST"])
@@ -1010,7 +1045,7 @@ def activity_complete(activity_id):
     activity.updated_at = now
     db.session.commit()
     flash("Seguimiento marcado como realizado. Esta acción no envía ningún mensaje.", "success")
-    return redirect(request.referrer or url_for("crm.activities"))
+    return redirect(url_for("crm.activities"))
 
 
 @bp.route("/clients/<int:client_id>/contact/<channel>", methods=["POST"])
@@ -1214,6 +1249,13 @@ def client_360(client_id):
         company_id=_company_id(), client_id=client.id
     ).order_by(WhatsAppConsentEvent.occurred_at.desc()).limit(20).all()
 
+    pending_activities = (
+        _activity_query()
+        .filter(CRMActivity.client_id == client.id, CRMActivity.status == "pending")
+        .order_by(CRMActivity.due_at.asc().nullslast(), CRMActivity.id.desc())
+        .limit(50).all()
+    )
+
     timeline = []
     for item in activities:
         occurred_at = item.completed_at if item.status == "completed" and item.completed_at else item.created_at
@@ -1256,6 +1298,7 @@ def client_360(client_id):
         opportunities=opportunities,
         opportunities_total=opportunities_total,
         activities=activities,
+        pending_activities=pending_activities,
         whatsapp_consent_events=whatsapp_consent_events,
         timeline=timeline,
         total_spent=total_spent,

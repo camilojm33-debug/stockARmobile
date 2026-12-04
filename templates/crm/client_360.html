@@ -59,6 +59,7 @@
         <div class="small text-muted mb-1">Ciudad / provincia</div><div class="mb-2">{{ client.city or '—' }}{% if client.province %}, {{ client.province }}{% endif %}</div>
         <div class="small text-muted mb-1">Canal comercial</div><div>WhatsApp</div>
       </div></div>
+      {% set readonly = current_user.role|lower == 'user' and not current_user_has_permission('clients') %}
       {% include 'clientes/_consent_panel.html' %}
       <div class="card app-card mb-4"><div class="card-body"><div class="d-flex justify-content-between gap-2 align-items-center mb-3"><div><h2 class="h6 fw-bold mb-0">Oportunidades</h2><div class="small text-muted">Mostrando hasta 50 de {{ opportunities_total }}</div></div><a class="small" href="{{ url_for('crm.opportunity_new', client_id=client.id) }}">Crear</a></div>
         {% for item in opportunities %}
@@ -66,7 +67,7 @@
         {% else %}<div class="small text-muted">Sin oportunidades asociadas.</div>{% endfor %}
       </div></div>
       <div class="card app-card"><div class="card-body"><div class="d-flex justify-content-between gap-2 align-items-center mb-3"><h2 class="h6 fw-bold mb-0">Próximos seguimientos</h2><a class="small" href="{{ url_for('crm.activities', client_id=client.id) }}">Agregar</a></div>
-        {% for item in activities if item.status != 'completed' %}
+        {% for item in pending_activities %}
           <div class="border rounded-3 p-3 mb-2"><div class="fw-semibold">{{ item.subject }}</div><div class="small text-muted">{{ format_local_datetime(item.due_at, timezone_name, '%d/%m/%Y %H:%M') if item.due_at else 'Sin fecha programada' }}</div><a class="small" href="{{ url_for('crm.activity_edit', activity_id=item.id) }}">Editar seguimiento</a></div>
         {% else %}<div class="small text-muted">No hay seguimientos pendientes.</div>{% endfor %}
       </div></div>
