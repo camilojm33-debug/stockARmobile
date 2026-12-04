@@ -7154,12 +7154,13 @@ def arca_fiscal_issue_sale(sale_id):
 @bp.get("/facturacion/arca/api/estado")
 @business_billing_admin_required
 def arca_fiscal_connection_status():
-    from app import FiscalConnection, FiscalCredential, FiscalPointOfSale
+    from datetime import datetime, timezone
+    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential, FiscalPointOfSale
 
     company_id = getattr(current_user, "company_id", None)
     connection = FiscalConnection.query.filter_by(company_id=company_id).first()
     if connection is None:
-        return jsonify({"configured": False, "status": "not_configured"})
+        return jsonify({"configured": False, "status": "not_configured", "wsaa_authenticated": False})
     credential = FiscalCredential.query.filter_by(company_id=company_id, connection_id=connection.id).first()
     credential_summary = None
     if connection.mode == "delegated":
@@ -7173,8 +7174,16 @@ def arca_fiscal_connection_status():
             "source": "company",
         }
     points = FiscalPointOfSale.query.filter_by(company_id=company_id, connection_id=connection.id).order_by(FiscalPointOfSale.pos_number.asc()).all()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    active_ticket = FiscalAuthTicket.query.filter_by(
+        company_id=company_id,
+        connection_id=connection.id,
+        environment=connection.environment,
+        service_name=connection.service_name,
+    ).filter(FiscalAuthTicket.expires_at > now).first()
     return jsonify({
         "configured": True,
+        "wsaa_authenticated": active_ticket is not None,
         "connection": {
             "id": connection.id,
             "mode": connection.mode,
