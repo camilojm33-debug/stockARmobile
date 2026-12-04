@@ -14,7 +14,7 @@
     </div>
     <div class="d-flex flex-wrap gap-2">
       <a class="btn btn-outline-secondary" href="{{ url_for('products.index') }}"><i class="bi bi-arrow-left me-1"></i>Volver a inventario</a>
-      <a class="btn btn-outline-primary" href="{{ url_for('company_billing.business_billing_hub') }}"><i class="bi bi-receipt-cutoff me-1"></i>Facturación</a>
+      <a class="btn btn-outline-primary" href="{{ url_for('company_billing.business_billing_hub', tab='electronica') }}"><i class="bi bi-receipt-cutoff me-1"></i>Centro fiscal ARCA</a>
       <a class="btn btn-primary" href="{{ url_for('company_billing.subscription_portal') }}"><i class="bi bi-credit-card-2-front me-1"></i>Suscripción</a>
       {% if pin_verified %}
       <form method="post" action="{{ url_for('company_billing.company_settings_pin_logout') }}" onsubmit="if(!confirm('¿Deseas bloquear Mi Empresa y volver al panel principal?')){return false;} var pin=prompt('Confirmá tu PIN para bloquear Mi Empresa'); if(!pin){return false;} this.querySelector('input[name=access_pin]').value = pin; return true;">
@@ -1151,13 +1151,10 @@
         </div>
 
         <div class="col-12">
-          <div class="border rounded-3 p-3">
-            <h2 class="h6 fw-bold mb-3">Configuración electrónica</h2>
-            <div class="row g-3 mb-3">
-              <div class="col-md-3"><div class="small text-muted">Estado de conexión</div><span class="badge text-bg-secondary">Próximamente disponible.</span></div>
-              <div class="col-md-3"><div class="small text-muted">Certificado</div><div class="fw-semibold">{{ billing_config.electronic.certificate or '-' }}</div></div>
-              <div class="col-md-3"><div class="small text-muted">Fecha de vencimiento</div><div class="fw-semibold">{{ billing_config.electronic.certificate_expires_at or '-' }}</div></div>
-              <div class="col-md-3"><label class="form-label">Ambiente</label><select class="form-select" name="electronic_environment"><option value="homologacion" {% if (billing_config.electronic.environment or 'homologacion') == 'homologacion' %}selected{% endif %}>Homologación</option><option value="produccion" {% if (billing_config.electronic.environment or '') == 'produccion' %}selected{% endif %}>Producción</option></select></div>
+          <div class="arca-legacy-link-card">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+              <div><span class="arca-eyebrow">CENTRO FISCAL UNIFICADO</span><h2 class="h6 fw-bold mb-1">Conexión electrónica con ARCA</h2><p class="small text-muted mb-0">Administrá certificados, modalidad de conexión, pruebas y puntos de venta desde el centro fiscal.</p></div>
+              <a class="btn btn-primary" href="{{ url_for('company_billing.business_billing_hub', tab='electronica') }}"><i class="bi bi-arrow-up-right-circle me-1"></i>Abrir Centro fiscal ARCA</a>
             </div>
           </div>
         </div>

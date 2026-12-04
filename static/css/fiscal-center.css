@@ -1,0 +1,61 @@
+/* StockArMobile · Centro fiscal ARCA */
+.arca-center { --arca-ink:#17243a; --arca-muted:#63738b; --arca-line:#e5ebf3; --arca-blue:#2165d5; color:var(--arca-ink); }
+.arca-center-hero { padding:clamp(1.25rem,2.5vw,2rem); border-radius:1.25rem; background:linear-gradient(128deg,#102b50 0%,#164e86 58%,#2879bd 100%); color:#fff; box-shadow:0 18px 42px rgba(20,58,102,.16); }
+.arca-hero-top { display:flex; align-items:flex-start; justify-content:space-between; gap:1.25rem; flex-wrap:wrap; }
+.arca-eyebrow { display:inline-block; color:#6c86a7; font-size:.68rem; font-weight:800; letter-spacing:.12em; margin-bottom:.55rem; }
+.arca-center-hero .arca-eyebrow { color:#b8d7f8; }
+.arca-center-hero h2 { max-width:760px; font-size:clamp(1.45rem,2.5vw,2rem); font-weight:800; letter-spacing:-.035em; margin:0 0 .45rem; }
+.arca-center-hero p { max-width:760px; color:rgba(255,255,255,.78); margin:0; }
+.arca-environment-chip { display:inline-flex; align-items:center; gap:.55rem; border:1px solid rgba(255,255,255,.22); background:rgba(255,255,255,.1); border-radius:999px; padding:.65rem .9rem; color:#fff; font-size:.82rem; }
+.arca-summary-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.8rem; margin-top:1.6rem; }
+.arca-summary-card { min-width:0; padding:1rem; border:1px solid rgba(255,255,255,.16); border-radius:.9rem; background:rgba(255,255,255,.09); backdrop-filter:blur(8px); }
+.arca-summary-label { display:block; color:#c3dcf6; font-size:.78rem; margin-bottom:.35rem; }
+.arca-summary-card strong { display:block; font-size:1rem; overflow-wrap:anywhere; }
+.arca-summary-card small { display:block; margin-top:.3rem; color:rgba(255,255,255,.72); overflow-wrap:anywhere; }
+.arca-progress-wrap { margin-top:1.4rem; }
+.arca-progress-wrap span,.arca-progress-wrap strong { color:#fff; font-size:.84rem; }
+.arca-progress { height:.62rem; border-radius:999px; background:rgba(255,255,255,.2); }
+.arca-progress .progress-bar { border-radius:999px; background:#7ee0b1; transition:width .25s ease; }
+.arca-step-card,.arca-next-card,.arca-connection-card { border:1px solid var(--arca-line); border-radius:1rem; box-shadow:0 8px 28px rgba(31,55,88,.045); }
+.arca-step-counter { border-radius:999px; padding:.35rem .65rem; background:#eef4fc; color:#215a9c; font-weight:800; font-size:.78rem; }
+.arca-setup-list { list-style:none; margin:0; padding:0; }
+.arca-setup-step { display:grid; grid-template-columns:2rem minmax(0,1fr) auto; align-items:center; gap:.7rem; padding:.78rem 0; border-bottom:1px solid #edf1f6; }
+.arca-setup-step:last-child { border-bottom:0; padding-bottom:0; }
+.arca-step-index { width:1.85rem; height:1.85rem; display:grid; place-items:center; border-radius:50%; color:#5d718b; background:#edf1f6; font-size:.8rem; font-weight:800; }
+.arca-setup-step strong { display:block; font-size:.88rem; }
+.arca-setup-step small { display:block; color:var(--arca-muted); font-size:.76rem; margin-top:.12rem; }
+.arca-step-state { color:#7b899b; font-size:.7rem; font-weight:700; white-space:nowrap; }
+.arca-setup-step.is-current .arca-step-index { background:#fff2d8; color:#94600b; box-shadow:0 0 0 4px #fff8e9; }
+.arca-setup-step.is-current .arca-step-state { color:#94600b; }
+.arca-setup-step.is-complete .arca-step-index { font-size:0; background:#dcf6e9; color:#13774a; }
+.arca-setup-step.is-complete .arca-step-index:before { content:"✓"; font-size:.85rem; }
+.arca-setup-step.is-complete .arca-step-state { color:#13774a; }
+.arca-next-card { background:linear-gradient(145deg,#fff 0%,#f7faff 100%); }
+.arca-guidance { display:flex; align-items:flex-start; gap:.75rem; padding:.9rem 1rem; border:1px solid #dceafa; border-radius:.8rem; background:#f3f8ff; color:#26517e; }
+.arca-guidance>i { font-size:1.1rem; margin-top:.1rem; }
+.arca-guidance strong,.arca-guidance span { display:block; }
+.arca-guidance strong { font-size:.87rem; }
+.arca-guidance span { color:#5b718c; font-size:.82rem; margin-top:.2rem; }
+.arca-panel-heading { display:flex; justify-content:space-between; align-items:end; gap:1rem; flex-wrap:wrap; }
+.arca-form-card { border:1px solid var(--arca-line); border-radius:1rem; }
+.arca-form-card .form-label { font-weight:700; font-size:.84rem; }
+.arca-form-card .form-control,.arca-form-card .form-select { min-height:2.8rem; border-color:#dce4ef; }
+.arca-safe-alert { border:1px solid #f2dfa9; border-radius:.8rem; }
+.arca-status-panel,.arca-credential-panel,.arca-pos-panel { border:1px solid var(--arca-line); border-radius:.95rem; padding:1.15rem; background:#fff; }
+.arca-status-indicator { border-radius:999px; padding:.4rem .75rem; font-size:.76rem; font-weight:800; white-space:nowrap; background:#fff4dc; color:#8a5c0c; }
+.arca-status-indicator.is-success { background:#def7e9; color:#147447; }
+.arca-status-indicator.is-error { background:#fee7e7; color:#a42d36; }
+.arca-status-indicator.is-pending { background:#fff4dc; color:#8a5c0c; }
+.arca-legacy-link-card { border:1px solid #dce8f6; border-radius:.9rem; padding:1rem; background:linear-gradient(120deg,#f5f9ff,#fff); }
+.arca-legacy-link-card p { max-width:620px; }
+@media (max-width: 991.98px) { .arca-summary-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width: 575.98px) { .arca-summary-grid { grid-template-columns:1fr 1fr; gap:.55rem; } .arca-summary-card { padding:.75rem; } .arca-summary-card strong { font-size:.88rem; } .arca-summary-card small { font-size:.7rem; } .arca-setup-step { grid-template-columns:1.85rem minmax(0,1fr); } .arca-step-state { grid-column:2; } .arca-center-hero { border-radius:.85rem; } }
+
+.arca-activity-panel { border:1px solid var(--arca-line); border-radius:.95rem; padding:1.15rem; background:#fff; }
+.arca-activity-list { display:grid; gap:.5rem; }
+.arca-activity-row { display:flex; align-items:flex-start; gap:.7rem; border-bottom:1px solid #edf1f6; padding:.65rem 0; }
+.arca-activity-row:last-child { border-bottom:0; }
+.arca-activity-mark { display:grid; place-items:center; flex:0 0 1.6rem; width:1.6rem; height:1.6rem; border-radius:50%; background:#edf4ff; color:#2165d5; font-size:1.3rem; line-height:1; }
+.arca-activity-row strong,.arca-activity-row small { display:block; overflow-wrap:anywhere; }
+.arca-activity-row strong { font-size:.84rem; }
+.arca-activity-row small { color:var(--arca-muted); font-size:.74rem; margin-top:.12rem; }

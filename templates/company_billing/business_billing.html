@@ -17,19 +17,19 @@
 
   <ul class="nav nav-pills flex-wrap gap-2 mb-4">
     {% set tabs = [
-      ('dashboard', 'Dashboard'),
-      ('fiscal', 'Configuración fiscal'),
+      ('dashboard', 'Resumen'),
+      ('electronica', 'Centro fiscal ARCA'),
+      ('fiscal', 'Datos fiscales'),
       ('comprobantes', 'Tipos de comprobantes'),
       ('numeracion', 'Numeración'),
       ('puntos-venta', 'Puntos de venta'),
       ('plantillas', 'Plantillas'),
       ('emision', 'Configuración de emisión'),
-      ('electronica', 'Facturación electrónica'),
       ('reportes', 'Reportes')
     ] %}
     {% for tab_key, tab_label in tabs %}
     <li class="nav-item">
-      <a class="nav-link {{ 'active' if selected_tab == tab_key else '' }}" href="{{ url_for('company_billing.business_billing_hub', tab=tab_key) }}">{{ tab_label }}</a>
+      <a class="nav-link {{ 'active' if selected_tab == tab_key else '' }}" aria-label="{{ tab_label }}{% if tab_key == 'fiscal' %} · Configuración fiscal{% elif tab_key == 'electronica' %} · Facturación electrónica{% endif %}" href="{{ url_for('company_billing.business_billing_hub', tab=tab_key) }}">{{ tab_label }}</a>
     </li>
     {% endfor %}
   </ul>
@@ -187,39 +187,52 @@
   {% endif %}
 
   {% if selected_tab == 'fiscal' %}
-  <div class="card app-card">
-    <div class="card-header bg-white fw-bold">Configuración fiscal</div>
-    <div class="card-body">
-      {% if not is_admin %}<div class="alert alert-warning">Solo administradores pueden modificar esta sección.</div>{% endif %}
-      <form method="post" action="{{ url_for('company_billing.business_billing_save_fiscal') }}" class="row g-3">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <fieldset {% if not is_admin %}disabled{% endif %}>
-          <div class="row g-3">
-            <div class="col-md-3"><label class="form-label">CUIT</label><input class="form-control" name="tax_id" value="{{ config.fiscal.tax_id or '' }}"></div>
-            <div class="col-md-3"><label class="form-label">Razón Social</label><input class="form-control" name="legal_name" value="{{ config.fiscal.legal_name or '' }}"></div>
-            <div class="col-md-3"><label class="form-label">Condición IVA (descripción)</label><input class="form-control" name="iva_condition" value="{{ config.fiscal.iva_condition or '' }}" placeholder="Responsable Inscripto / Monotributo / Exento"></div>
-            <div class="col-md-3">
-              <label class="form-label" for="issuer-iva-condition-id">Condición IVA (código ARCA)</label>
-              <select class="form-select" id="issuer-iva-condition-id" name="iva_condition_id">
-                <option value="">Seleccionar condición fiscal</option>
-                <option value="1" {% if config.fiscal.iva_condition_id == 1 %}selected{% endif %}>1 · Responsable Inscripto</option>
-                <option value="4" {% if config.fiscal.iva_condition_id == 4 %}selected{% endif %}>4 · Sujeto Exento</option>
-                <option value="6" {% if config.fiscal.iva_condition_id == 6 %}selected{% endif %}>6 · Monotributo</option>
-                <option value="13" {% if config.fiscal.iva_condition_id == 13 %}selected{% endif %}>13 · Monotributista Social</option>
-                <option value="16" {% if config.fiscal.iva_condition_id == 16 %}selected{% endif %}>16 · Monotributista Trabajador Independiente</option>
-              </select>
-            </div>
-            <div class="col-md-3"><label class="form-label">Ingresos Brutos</label><input class="form-control" name="gross_income" value="{{ config.fiscal.gross_income or '' }}"></div>
-            <div class="col-md-3"><label class="form-label">Jurisdicción</label><input class="form-control" name="jurisdiction" value="{{ config.fiscal.jurisdiction or '' }}"></div>
-            <div class="col-md-3"><label class="form-label">Inicio actividades</label><input class="form-control" type="date" name="activity_start" value="{{ config.fiscal.activity_start or '' }}"></div>
-            <div class="col-md-3"><label class="form-label">Domicilio fiscal</label><input class="form-control" name="fiscal_address" value="{{ config.fiscal.fiscal_address or '' }}"></div>
-            <div class="col-md-3"><label class="form-label">Sucursal</label><input class="form-control" name="branch_name" value="{{ config.fiscal.branch_name or '' }}"></div>
-            <div class="col-12 d-flex justify-content-end"><button class="btn btn-primary" type="submit">Editar configuración fiscal</button></div>
-          </div>
-        </fieldset>
-      </form>
-    </div>
+  <div class="arca-panel-heading mb-3">
+    <div><span class="arca-eyebrow">CENTRO FISCAL · PASO 1</span><h2 class="h4 fw-bold mb-1">Datos fiscales de tu empresa</h2><p class="text-muted mb-0">Cargá los datos tal como aparecen en tu constancia de inscripción. Se usan para identificar al emisor de los comprobantes.</p></div>
+    <a class="btn btn-outline-primary" href="{{ url_for('company_billing.business_billing_hub', tab='electronica') }}">Volver al centro fiscal ARCA</a>
   </div>
+  <div class="card app-card arca-form-card"><div class="card-body p-4">
+    <div class="arca-guidance mb-4"><i class="bi bi-info-circle-fill" aria-hidden="true"></i><div><strong>Usá la información oficial de ARCA.</strong><span>La razón social no es necesariamente el nombre comercial. No completes una condición fiscal por aproximación: verificá el código y la descripción en tu constancia.</span></div></div>
+    {% if not is_admin %}<div class="alert alert-warning">Solo administradores pueden modificar esta sección.</div>{% endif %}
+    <form method="post" action="{{ url_for('company_billing.business_billing_save_fiscal') }}" id="arca-tax-profile-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <fieldset {% if not is_admin %}disabled{% endif %}>
+        <div class="row g-3">
+          <div class="col-md-6 col-xl-3"><label class="form-label" for="arca-tax-id">CUIT del emisor</label><input class="form-control" id="arca-tax-id" name="tax_id" inputmode="numeric" autocomplete="off" maxlength="14" pattern="[0-9 -]{11,14}" value="{{ config.fiscal.tax_id or '' }}" placeholder="20XXXXXXXXX" aria-describedby="arca-tax-id-help"><div class="form-text" id="arca-tax-id-help">11 dígitos. Puede ingresarse con o sin guiones.</div></div>
+          <div class="col-md-6 col-xl-5"><label class="form-label" for="arca-legal-name">Razón social</label><input class="form-control" id="arca-legal-name" name="legal_name" maxlength="160" value="{{ config.fiscal.legal_name or '' }}" placeholder="Denominación registrada en ARCA"><div class="form-text">No reemplazar por el nombre de fantasía si no coincide con el registro.</div></div>
+          <div class="col-md-6 col-xl-4">
+            <label class="form-label" for="issuer-iva-condition-id">Condición frente al IVA · código ARCA</label>
+            <select class="form-select" id="issuer-iva-condition-id" name="iva_condition_id" aria-describedby="arca-iva-help">
+              <option value="">Seleccionar condición fiscal</option>
+              <option value="1" {% if config.fiscal.iva_condition_id == 1 %}selected{% endif %}>1 · Responsable Inscripto</option>
+              <option value="4" {% if config.fiscal.iva_condition_id == 4 %}selected{% endif %}>4 · Sujeto Exento</option>
+              <option value="6" {% if config.fiscal.iva_condition_id == 6 %}selected{% endif %}>6 · Monotributo</option>
+              <option value="13" {% if config.fiscal.iva_condition_id == 13 %}selected{% endif %}>13 · Monotributista Social</option>
+              <option value="16" {% if config.fiscal.iva_condition_id == 16 %}selected{% endif %}>16 · Monotributista Trabajador Independiente</option>
+            </select><div class="form-text" id="arca-iva-help">El código debe coincidir con tu inscripción tributaria.</div>
+          </div>
+          <div class="col-md-6 col-xl-4"><label class="form-label" for="arca-iva-description">Condición IVA · descripción</label><input class="form-control" id="arca-iva-description" name="iva_condition" maxlength="80" value="{{ config.fiscal.iva_condition or '' }}" placeholder="Descripción según constancia"><div class="form-text">Revisá que la descripción corresponda al código seleccionado.</div></div>
+          <div class="col-md-6 col-xl-4"><label class="form-label" for="arca-activity-start">Inicio de actividades</label><input class="form-control" id="arca-activity-start" type="date" name="activity_start" value="{{ config.fiscal.activity_start or '' }}"></div>
+          <div class="col-md-6 col-xl-4"><label class="form-label" for="arca-fiscal-address">Domicilio fiscal</label><input class="form-control" id="arca-fiscal-address" name="fiscal_address" maxlength="255" value="{{ config.fiscal.fiscal_address or '' }}" placeholder="Domicilio declarado en ARCA"></div>
+          <div class="col-md-6 col-xl-4"><label class="form-label" for="arca-gross-income">Ingresos Brutos</label><input class="form-control" id="arca-gross-income" name="gross_income" maxlength="80" value="{{ config.fiscal.gross_income or '' }}" placeholder="Número o condición de inscripción"></div>
+          <div class="col-md-6 col-xl-4"><label class="form-label" for="arca-jurisdiction">Jurisdicción</label><input class="form-control" id="arca-jurisdiction" name="jurisdiction" maxlength="120" value="{{ config.fiscal.jurisdiction or '' }}" placeholder="Ej. Chaco / Convenio Multilateral"></div>
+          <div class="col-md-6 col-xl-4"><label class="form-label" for="arca-branch-name">Sucursal emisora predeterminada</label><input class="form-control" id="arca-branch-name" name="branch_name" maxlength="80" value="{{ config.fiscal.branch_name or 'Casa central' }}"><div class="form-text">Después podrás relacionar los puntos de venta con las sucursales.</div></div>
+        </div>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-top mt-4 pt-3"><span class="small text-muted"><i class="bi bi-shield-check me-1"></i>Los datos quedan guardados dentro de esta empresa.</span><button class="btn btn-primary px-4" type="submit"><i class="bi bi-check2-circle me-1"></i>Guardar datos fiscales</button></div>
+      </fieldset>
+    </form>
+  </div></div>
+  <script>
+  (() => {
+    const conditionSelect = document.getElementById("issuer-iva-condition-id");
+    const descriptionInput = document.getElementById("arca-iva-description");
+    if (!conditionSelect || !descriptionInput) return;
+    const labels = {"1":"Responsable Inscripto","4":"Sujeto Exento","6":"Monotributo","13":"Monotributista Social","16":"Monotributista Trabajador Independiente"};
+    conditionSelect.addEventListener("change", () => {
+      if (labels[conditionSelect.value]) descriptionInput.value = labels[conditionSelect.value];
+    });
+  })();
+  </script>
   {% endif %}
 
   {% if selected_tab == 'comprobantes' %}
@@ -375,85 +388,67 @@
   {% endif %}
 
   {% if selected_tab == 'electronica' %}
-  <div class="card app-card">
-    <div class="card-header bg-white fw-bold">Integración fiscal ARCA</div>
-    <div class="card-body">
-      <div class="alert alert-info">
-        <strong>El CUIT emisor siempre es el de este comercio.</strong>
-        En el modo delegado, la CUIT operadora aporta el certificado autorizado, pero no reemplaza al emisor fiscal.
+  {% set arca_tax_digits = (config.fiscal.tax_id or '')|replace('-', '')|replace(' ', '') %}
+  {% set arca_profile_complete = arca_tax_digits|length == 11 and config.fiscal.legal_name and config.fiscal.iva_condition_id %}
+  <section class="arca-center" aria-labelledby="arca-center-title">
+    <div class="arca-center-hero">
+      <div class="arca-hero-top"><div><span class="arca-eyebrow">STOCKARMOBILE · CENTRO FISCAL</span><h2 id="arca-center-title">Tu empresa, lista para facturar con ARCA</h2><p>Configurá los datos tributarios, conectá el servicio oficial y validá cada etapa desde un solo lugar.</p></div><div class="arca-environment-chip"><i class="bi bi-shield-lock-fill" aria-hidden="true"></i><span>La conexión se configura por empresa</span></div></div>
+      <div class="arca-summary-grid">
+        <article class="arca-summary-card"><span class="arca-summary-label">Perfil fiscal</span><strong id="arca-metric-profile">{{ 'Datos básicos cargados' if arca_profile_complete else 'Pendiente de completar' }}</strong><small>CUIT {{ config.fiscal.tax_id or 'sin informar' }}</small></article>
+        <article class="arca-summary-card"><span class="arca-summary-label">Conexión ARCA</span><strong id="arca-metric-connection">Consultando estado</strong><small id="arca-metric-mode">Todavía sin modalidad</small></article>
+        <article class="arca-summary-card"><span class="arca-summary-label">Certificado</span><strong id="arca-metric-certificate">Pendiente</strong><small id="arca-metric-expiry">Sin certificado cargado</small></article>
+        <article class="arca-summary-card"><span class="arca-summary-label">Puntos de venta</span><strong id="arca-metric-points">Sin sincronizar</strong><small>Consulta directa a WSFEv1</small></article>
       </div>
-      <div class="alert alert-warning">
-        La emisión de comprobantes desde las ventas seguirá deshabilitada hasta validar los datos fiscales del receptor,
-        la condición frente al IVA y la composición impositiva de cada operación. Un comprobante interno no equivale a un CAE.
-      </div>
-      {% if not is_admin %}
-      <div class="alert alert-warning">Solo los administradores pueden configurar la conexión ARCA.</div>
-      {% else %}
-      <div class="row g-3 mb-4">
-        <div class="col-md-4">
-          <label class="form-label" for="arca-mode">Modalidad de conexión</label>
-          <select class="form-select" id="arca-mode">
-            <option value="own">Certificado propio del comercio</option>
-            <option value="delegated">Certificado de operador delegado</option>
-          </select>
-        </div>
-        <div class="col-md-4">
-          <label class="form-label" for="arca-environment">Ambiente ARCA</label>
-          <select class="form-select" id="arca-environment">
-            <option value="homologacion">Homologación (pruebas)</option>
-            <option value="produccion">Producción</option>
-          </select>
-        </div>
-        <div class="col-md-4 d-flex align-items-end">
-          <button class="btn btn-primary w-100" id="arca-save-connection" type="button">Guardar conexión</button>
-        </div>
-      </div>
-
-      <div class="border rounded p-3 mb-4">
-        <h6 class="mb-2">Estado de la conexión</h6>
-        <div id="arca-status" class="text-muted">Consultando estado…</div>
-        <div class="d-flex flex-wrap gap-2 mt-3">
-          <button class="btn btn-outline-primary" id="arca-test-connection" type="button">Probar conexión con ARCA</button>
-          <button class="btn btn-outline-secondary" id="arca-sync-pos" type="button">Sincronizar puntos de venta</button>
-          <button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button>
-        </div>
-      </div>
-
-      <div id="arca-own-credential-panel" class="border rounded p-3 mb-4">
-        <h6>Cargar certificado y clave privada del comercio</h6>
-        <p class="small text-muted mb-3">
-          Esta carga corresponde exclusivamente al modo de certificado propio. Los archivos se envían por HTTPS,
-          se validan y se cifran antes de guardarse. Nunca se vuelven a mostrar.
-        </p>
-        <div class="row g-3">
-          <div class="col-md-6">
-            <label class="form-label" for="arca-certificate-file">Certificado público (.crt / .pem)</label>
-            <input class="form-control" id="arca-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file">
-          </div>
-          <div class="col-md-6">
-            <label class="form-label" for="arca-private-key-file">Clave privada (.key / .pem)</label>
-            <input class="form-control" id="arca-private-key-file" type="file" accept=".key,.pem,application/x-pem-file">
-          </div>
-          <div class="col-12 d-flex justify-content-end">
-            <button class="btn btn-primary" id="arca-upload-credentials" type="button">Validar y guardar credenciales cifradas</button>
-          </div>
-        </div>
-      </div>
-      <div id="arca-delegated-credential-notice" class="alert alert-info d-none mb-4">
-        <strong>Certificado de operador central.</strong>
-        En modalidad delegada, StockArMobile administra el certificado y la clave privada del CUIT operador
-        como secretos internos del servidor. El comercio no debe cargar, copiar ni compartir esas credenciales.
-        El CUIT emisor de la factura sigue siendo el CUIT fiscal del comercio.
-      </div>
-
-      <div class="border rounded p-3">
-        <h6>Puntos de venta y sucursales</h6>
-        <p class="small text-muted">Sincronizá los puntos habilitados en ARCA y asigná cada uno a su sucursal. La asignación es exclusiva por conexión.</p>
-        <div id="arca-points-list" class="text-muted">Todavía no hay puntos de venta sincronizados.</div>
-      </div>
-      {% endif %}
+      <div class="arca-progress-wrap"><div class="d-flex justify-content-between gap-2 align-items-center mb-2"><span class="fw-semibold">Avance de configuración</span><strong id="arca-progress-label">0 de 5 etapas</strong></div><div class="progress arca-progress" role="progressbar" aria-label="Progreso de configuración fiscal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="arca-progress-track"><div class="progress-bar" id="arca-progress-bar" style="width:0%"></div></div></div>
     </div>
-  </div>
+    <div class="row g-3 mt-1 mb-4">
+      <div class="col-xl-5"><div class="card app-card arca-step-card h-100"><div class="card-body p-4">
+        <div class="d-flex justify-content-between align-items-start gap-3 mb-3"><div><span class="arca-eyebrow">RECORRIDO GUIADO</span><h3 class="h5 fw-bold mb-0">Puesta en marcha</h3></div><span class="arca-step-counter" id="arca-step-counter">0/5</span></div>
+        <ol class="arca-setup-list" id="arca-setup-list">
+          <li class="arca-setup-step" data-setup-step="profile"><span class="arca-step-index">1</span><div><strong>Datos fiscales</strong><small>Identidad tributaria del emisor</small></div><span class="arca-step-state">Pendiente</span></li>
+          <li class="arca-setup-step" data-setup-step="connection"><span class="arca-step-index">2</span><div><strong>Conexión</strong><small>Modalidad y ambiente ARCA</small></div><span class="arca-step-state">Pendiente</span></li>
+          <li class="arca-setup-step" data-setup-step="certificate"><span class="arca-step-index">3</span><div><strong>Credenciales</strong><small>Certificado y clave validados</small></div><span class="arca-step-state">Pendiente</span></li>
+          <li class="arca-setup-step" data-setup-step="authentication"><span class="arca-step-index">4</span><div><strong>Autenticación</strong><small>Prueba real de WSAA y WSFEv1</small></div><span class="arca-step-state">Pendiente</span></li>
+          <li class="arca-setup-step" data-setup-step="points"><span class="arca-step-index">5</span><div><strong>Puntos de venta</strong><small>Sincronizar y vincular sucursales</small></div><span class="arca-step-state">Pendiente</span></li>
+        </ol>
+      </div></div></div>
+      <div class="col-xl-7"><div class="card app-card arca-next-card h-100"><div class="card-body p-4 d-flex flex-column">
+        <span class="arca-eyebrow">SIGUIENTE ACCIÓN RECOMENDADA</span><h3 class="h4 fw-bold mt-2" id="arca-next-title">Completá los datos fiscales</h3><p class="text-muted" id="arca-next-detail">Empezá por la CUIT, razón social y condición frente al IVA tal como figuran en la constancia de inscripción.</p>
+        <div class="arca-guidance mb-3"><i class="bi bi-info-circle-fill" aria-hidden="true"></i><div><strong>El emisor siempre es este comercio.</strong><span>En modalidad delegada, StockArMobile aporta el certificado del operador autorizado, pero nunca reemplaza la CUIT emisora de la empresa.</span></div></div>
+        <a class="btn btn-primary align-self-start mt-auto" id="arca-next-link" href="{{ url_for('company_billing.business_billing_hub', tab='fiscal') }}">Completar datos fiscales <i class="bi bi-arrow-right ms-1"></i></a>
+      </div></div></div>
+    </div>
+    <div class="card app-card arca-connection-card">
+      <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2"><div><span class="arca-eyebrow">ETAPAS 2 Y 3</span><h3 class="h5 fw-bold mb-0">Conexión y credenciales</h3></div><span class="badge rounded-pill text-bg-warning" id="arca-live-badge">Homologación recomendada</span></div>
+      <div class="card-body p-4">
+        <div class="alert alert-warning arca-safe-alert"><i class="bi bi-shield-exclamation me-2" aria-hidden="true"></i>La prueba de conexión valida autenticación y consulta de parámetros. No emite una factura ni genera un CAE. La emisión desde ventas continúa protegida por sus validaciones fiscales y de negocio.</div>
+        {% if not is_admin %}<div class="alert alert-warning">Solo los administradores de esta empresa pueden configurar la conexión ARCA.</div>{% else %}
+        <div class="row g-3 mb-4" id="arca-connection-setup">
+          <div class="col-md-5"><label class="form-label fw-semibold" for="arca-mode">Modalidad de conexión</label><select class="form-select form-select-lg" id="arca-mode"><option value="own">Certificado propio del comercio</option><option value="delegated">Certificado de operador delegado</option></select><div class="form-text">Elegí según quién aporta el certificado autorizado ante ARCA.</div></div>
+          <div class="col-md-4"><label class="form-label fw-semibold" for="arca-environment">Ambiente ARCA</label><select class="form-select form-select-lg" id="arca-environment"><option value="homologacion">Homologación · pruebas</option><option value="produccion">Producción</option></select><div class="form-text">Homologación y producción usan certificados separados.</div></div>
+          <div class="col-md-3 d-flex align-items-end"><button class="btn btn-primary btn-lg w-100" id="arca-save-connection" type="button"><i class="bi bi-cloud-check me-1"></i>Guardar conexión</button></div>
+        </div>
+        <div class="arca-status-panel mb-4" aria-live="polite">
+          <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start"><div><span class="arca-eyebrow">ESTADO ACTUAL</span><h4 class="h6 fw-bold mb-1">Diagnóstico de conexión</h4><div id="arca-status" class="text-muted">Consultando estado…</div></div><span class="arca-status-indicator" id="arca-status-indicator">Verificando</span></div>
+          <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-outline-primary" id="arca-test-connection" type="button"><i class="bi bi-activity me-1"></i>Probar conexión con ARCA</button><button class="btn btn-outline-secondary" id="arca-sync-pos" type="button"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar puntos de venta</button><button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button></div>
+          <div class="form-text mt-2">La prueba consulta WSAA y WSFEv1 en el ambiente elegido. Si falla, el sistema mostrará el diagnóstico devuelto por ARCA.</div>
+        </div>
+        <div id="arca-own-credential-panel" class="arca-credential-panel mb-4">
+          <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start mb-2"><div><span class="arca-eyebrow">CERTIFICADO DEL COMERCIO</span><h4 class="h6 fw-bold mb-1">Cargar certificado y clave privada</h4><p class="small text-muted mb-0">Esta sección se utiliza solo con certificado propio.</p></div><span class="badge text-bg-light border"><i class="bi bi-lock-fill me-1"></i>Cifrado al guardar</span></div>
+          <div class="arca-guidance mb-3"><i class="bi bi-shield-lock-fill" aria-hidden="true"></i><div><strong>Las credenciales se protegen en el servidor.</strong><span>Se envían por HTTPS, se validan y se cifran antes de almacenarse. La clave privada no vuelve a mostrarse y nunca debe compartirse por WhatsApp o correo.</span></div></div>
+          <div class="row g-3">
+            <div class="col-lg-6"><label class="form-label fw-semibold" for="arca-certificate-file">Certificado público (.crt / .pem)</label><input class="form-control" id="arca-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file,text/plain"><div class="form-text">Archivo público emitido por ARCA para la CUIT operadora.</div></div>
+            <div class="col-lg-6"><label class="form-label fw-semibold" for="arca-private-key-file">Clave privada (.key / .pem)</label><input class="form-control" id="arca-private-key-file" type="file" accept=".key,.pem,application/x-pem-file,text/plain"><div class="form-text">Debe corresponder exactamente al certificado. No la pegues en el chat.</div></div>
+            <div class="col-12 d-flex justify-content-end"><button class="btn btn-primary" id="arca-upload-credentials" type="button"><i class="bi bi-shield-check me-1"></i>Validar y guardar credenciales cifradas</button></div>
+          </div>
+        </div>
+        <div id="arca-delegated-credential-notice" class="alert alert-info d-none mb-4"><strong><i class="bi bi-building-lock me-1"></i>Certificado de operador delegado.</strong> StockArMobile administra el certificado y la clave privada del CUIT operador como secretos internos del servidor. El comercio no debe cargar, copiar ni compartir esas credenciales. El CUIT emisor de la factura sigue siendo el CUIT fiscal de este comercio.</div>
+        <div class="arca-pos-panel mb-4"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2"><div><span class="arca-eyebrow">ETAPA 5</span><h4 class="h6 fw-bold mb-0">Puntos de venta y sucursales</h4></div><span class="badge text-bg-light border" id="arca-pos-count">0 puntos sincronizados</span></div><p class="small text-muted">Consultá los puntos habilitados directamente en ARCA y asigná cada punto activo a una sucursal. La asignación es exclusiva dentro de esta empresa.</p><div id="arca-points-list" class="text-muted">Todavía no hay puntos de venta sincronizados.</div></div>
+        <div class="arca-activity-panel"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-3"><div><span class="arca-eyebrow">TRAZABILIDAD</span><h4 class="h6 fw-bold mb-0">Actividad fiscal reciente</h4><p class="small text-muted mb-0">Eventos de la conexión actual de esta empresa. No se muestran tokens, firmas ni contenidos sensibles.</p></div><button class="btn btn-sm btn-outline-secondary" id="arca-refresh-activity" type="button"><i class="bi bi-arrow-clockwise me-1"></i>Actualizar</button></div><div id="arca-activity-list" class="text-muted">Consultando actividad fiscal…</div></div>
+        {% endif %}
+      </div>
+    </div>
+  </section>
 
   {% if is_admin %}
   <script>
@@ -472,6 +467,14 @@
       {% endfor %}
     ];
     let currentState = null;
+    const fiscalProfileComplete = {{ (arca_profile_complete and true)|tojson }};
+    const stepDefinitions = [
+      {key:"profile", title:"Completá los datos fiscales", detail:"Ingresá CUIT, razón social y condición frente al IVA según la constancia de inscripción.", href:"{{ url_for('company_billing.business_billing_hub', tab='fiscal') }}", action:"Completar datos fiscales"},
+      {key:"connection", title:"Configurá la conexión", detail:"Elegí certificado propio o modalidad delegada y mantené el ambiente de homologación para las pruebas.", href:"#arca-connection-setup", action:"Configurar conexión"},
+      {key:"certificate", title:"Validá las credenciales", detail:"Cargá el certificado y la clave privada correspondientes a la CUIT operadora.", href:"#arca-own-credential-panel", action:"Cargar credenciales"},
+      {key:"authentication", title:"Probá la autenticación", detail:"Ejecutá la prueba para validar WSAA y la respuesta de WSFEv1 sin emitir comprobantes.", href:"#arca-test-connection", action:"Probar conexión"},
+      {key:"points", title:"Sincronizá los puntos de venta", detail:"Traé los puntos activos desde ARCA y asigná cada uno a su sucursal.", href:"#arca-points-list", action:"Sincronizar puntos"}
+    ];
 
     async function api(path, options = {}) {
       const response = await fetch(base + path, {
@@ -502,38 +505,108 @@
       delegatedCredentialNotice.classList.toggle("d-none", !delegated);
     }
 
+    function updateSetupWizard(data) {
+      const connection = data.connection || {};
+      const credential = data.credentials;
+      const points = data.points_of_sale || [];
+      const complete = {
+        profile: fiscalProfileComplete,
+        connection: Boolean(data.configured),
+        certificate: Boolean(credential),
+        authentication: Boolean(data.wsaa_authenticated),
+        points: points.some(point => point.active)
+      };
+      const ordered = ["profile", "connection", "certificate", "authentication", "points"];
+      const completedCount = ordered.filter(key => complete[key]).length;
+      const percent = Math.round((completedCount / ordered.length) * 100);
+      document.getElementById("arca-progress-bar").style.width = percent + "%";
+      document.getElementById("arca-progress-label").textContent = completedCount + " de 5 etapas";
+      document.getElementById("arca-progress-track").setAttribute("aria-valuenow", String(percent));
+      document.getElementById("arca-step-counter").textContent = completedCount + "/5";
+
+      const firstPending = ordered.find(key => !complete[key]);
+      ordered.forEach(key => {
+        const item = document.querySelector('[data-setup-step="' + key + '"]');
+        if (!item) return;
+        const done = complete[key];
+        item.classList.toggle("is-complete", done);
+        item.classList.toggle("is-current", !done && key === firstPending);
+        const state = item.querySelector(".arca-step-state");
+        state.textContent = done ? "Completado" : key === firstPending ? "Siguiente" : "Pendiente";
+      });
+
+      const next = stepDefinitions.find(item => item.key === firstPending);
+      const nextTitle = document.getElementById("arca-next-title");
+      const nextDetail = document.getElementById("arca-next-detail");
+      const nextLink = document.getElementById("arca-next-link");
+      if (next) {
+        nextTitle.textContent = next.title;
+        nextDetail.textContent = next.detail;
+        nextLink.textContent = next.action + " →";
+        nextLink.href = next.href;
+      } else {
+        nextTitle.textContent = "La configuración base está completa";
+        nextDetail.textContent = "Las cinco etapas están completadas. Mantené el certificado vigente y repetí el diagnóstico cuando renueves credenciales o cambies la configuración.";
+        nextLink.textContent = "Ver diagnóstico de conexión →";
+        nextLink.href = "#arca-status";
+      }
+
+      document.getElementById("arca-metric-profile").textContent = fiscalProfileComplete ? "Datos básicos cargados" : "Pendiente de completar";
+      document.getElementById("arca-metric-connection").textContent = data.configured ? (connection.status === "ready" ? "Configurada" : "Pendiente") : "Sin configurar";
+      document.getElementById("arca-metric-mode").textContent = data.configured ? ((connection.mode === "delegated" ? "Operador delegado" : "Certificado propio") + " · " + (connection.environment || "")) : "Elegí una modalidad";
+      document.getElementById("arca-metric-certificate").textContent = credential ? "Validado" : "Pendiente";
+      document.getElementById("arca-metric-expiry").textContent = credential ? ("Vence " + (credential.not_after || "fecha no disponible")) : "Sin certificado cargado";
+      document.getElementById("arca-metric-points").textContent = points.length ? (points.length + " sincronizados") : "Sin sincronizar";
+      document.getElementById("arca-pos-count").textContent = points.length + (points.length === 1 ? " punto sincronizado" : " puntos sincronizados");
+      const indicator = document.getElementById("arca-status-indicator");
+      if (!data.configured) {
+        indicator.className = "arca-status-indicator is-pending";
+        indicator.textContent = "Sin configurar";
+      } else if (connection.status === "ready" && data.wsaa_authenticated) {
+        indicator.className = "arca-status-indicator is-success";
+        indicator.textContent = "Autenticado";
+      } else if (connection.status === "error") {
+        indicator.className = "arca-status-indicator is-error";
+        indicator.textContent = "Requiere revisión";
+      } else {
+        indicator.className = "arca-status-indicator is-pending";
+        indicator.textContent = "Pendiente de pruebas";
+      }
+    }
+
     function renderStatus(data) {
       currentState = data;
-      if (!data.configured) {
-        setStatus("La empresa todavía no configuró una conexión ARCA.");
-        confirmButton.classList.add("d-none");
-        pointsNode.textContent = "Todavía no hay puntos de venta sincronizados.";
-        return;
-      }
-      const connection = data.connection;
+      const connection = data.connection || {};
       const credential = data.credentials;
-      document.getElementById("arca-mode").value = connection.mode;
-      document.getElementById("arca-environment").value = connection.environment;
-      updateCredentialModeView();
-      const labels = {
-        pending_credentials: "Pendiente de credenciales",
-        pending_delegation: "Pendiente de confirmar delegación",
-        ready: "Configurada",
-        error: "Requiere revisión"
-      };
-      const mode = connection.mode === "delegated" ? "Delegada" : "Propia";
-      const details = [
-        "Estado: " + (labels[connection.status] || connection.status),
-        "Modalidad: " + mode,
-        "Ambiente: " + connection.environment,
-        "CUIT emisor: " + connection.issuer_cuit,
-        connection.operator_cuit ? "CUIT operadora: " + connection.operator_cuit : null,
-        credential ? "Certificado: " + credential.fingerprint + " · vence " + credential.not_after : "Certificado: no cargado",
-        connection.delegation_confirmed ? "Delegación: confirmada en el sistema" : null
-      ].filter(Boolean);
-      setStatus(details.join(" | "), connection.status === "ready" ? "success" : "info");
-      confirmButton.classList.toggle("d-none", !(connection.mode === "delegated" && credential && !connection.delegation_confirmed));
+      if (!data.configured) {
+        setStatus("La empresa todavía no configuró una conexión ARCA. Primero completá los datos fiscales y guardá la modalidad de conexión.");
+        confirmButton.classList.add("d-none");
+      } else {
+        document.getElementById("arca-mode").value = connection.mode;
+        document.getElementById("arca-environment").value = connection.environment;
+        updateCredentialModeView();
+        const labels = {
+          pending_credentials: "Pendiente de credenciales",
+          pending_delegation: "Pendiente de confirmar delegación",
+          ready: "Credenciales configuradas",
+          error: "Requiere revisión"
+        };
+        const mode = connection.mode === "delegated" ? "Delegada" : "Propia";
+        const details = [
+          "Estado: " + (labels[connection.status] || connection.status),
+          "Modalidad: " + mode,
+          "Ambiente: " + connection.environment,
+          "CUIT emisor: " + connection.issuer_cuit,
+          connection.operator_cuit ? "CUIT operadora: " + connection.operator_cuit : null,
+          credential ? "Certificado: " + credential.fingerprint + " · vence " + credential.not_after : "Certificado: no cargado",
+          connection.delegation_confirmed ? "Delegación: confirmada en el sistema" : null,
+          data.wsaa_authenticated ? "Autenticación WSAA: vigente" : null
+        ].filter(Boolean);
+        setStatus(details.join(" | "), connection.status === "ready" && data.wsaa_authenticated ? "success" : "info");
+        confirmButton.classList.toggle("d-none", !(connection.mode === "delegated" && credential && !connection.delegation_confirmed));
+      }
       renderPoints(data.points_of_sale || []);
+      updateSetupWizard(data);
     }
 
     function renderPoints(points) {
@@ -602,17 +675,50 @@
       pointsNode.appendChild(table);
     }
 
+    function renderActivity(items) {
+      const container = document.getElementById("arca-activity-list");
+      container.replaceChildren();
+      if (!items || !items.length) {
+        container.textContent = "Todavía no hay eventos fiscales registrados para esta conexión.";
+        return;
+      }
+      const list = document.createElement("div");
+      list.className = "arca-activity-list";
+      items.forEach(item => {
+        const row = document.createElement("article");
+        row.className = "arca-activity-row";
+        const mark = document.createElement("span");
+        mark.className = "arca-activity-mark";
+        mark.setAttribute("aria-hidden", "true");
+        mark.textContent = "•";
+        const body = document.createElement("div");
+        body.className = "min-w-0";
+        const title = document.createElement("strong");
+        title.textContent = item.summary || item.event_type || "Evento fiscal";
+        const meta = document.createElement("small");
+        meta.textContent = [item.event_type, item.occurred_at].filter(Boolean).join(" · ");
+        body.append(title, meta);
+        row.append(mark, body);
+        list.appendChild(row);
+      });
+      container.appendChild(list);
+    }
+
     async function refresh() {
       try {
         const data = await api("/estado");
         renderStatus(data);
+        renderActivity(data.recent_activity || []);
       } catch (error) {
         setStatus(error.message, "error");
+        const activity = document.getElementById("arca-activity-list");
+        if (activity) activity.textContent = "No se pudo consultar la actividad fiscal.";
       }
     }
 
     modeSelect.addEventListener("change", updateCredentialModeView);
     updateCredentialModeView();
+    document.getElementById("arca-refresh-activity").addEventListener("click", refresh);
 
     document.getElementById("arca-save-connection").addEventListener("click", async event => {
       const button = event.currentTarget;
@@ -686,6 +792,7 @@
       try {
         const data = await api("/probar", {method: "POST"});
         setStatus(data.message + " Ambiente: " + data.environment + " · Puntos detectados: " + data.available_points_count, "success");
+        await refresh();
       } catch (error) {
         setStatus(error.message, "error");
       } finally {
@@ -736,6 +843,10 @@
   </div>
   {% endif %}
 </div>
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/fiscal-center.css') }}">
 {% endblock %}
 
 {% block extra_js %}
