@@ -6856,6 +6856,7 @@ def arca_fiscal_sync_points_of_sale():
     from services.fiscal.wsfev1_client import WSFEv1Client
 
     company_id = getattr(current_user, "company_id", None)
+    connection = None
     try:
         _company, connection = resolve_connection(company_id=company_id, require_ready=True)
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
@@ -6899,6 +6900,25 @@ def arca_fiscal_sync_points_of_sale():
         db.session.commit()
         return jsonify({"success": True, "synced_count": len(synced), "points_of_sale": synced})
     except FiscalError as exc:
+        if (
+            connection is not None
+            and connection.environment == "homologacion"
+            and WSFEv1Client.is_empty_points_result_error(exc)
+        ):
+            # Homologation may return 602 for an empty test POS catalogue. Preserve
+            # any existing local POS rows and report a warning instead of failure.
+            db.session.commit()
+            return jsonify({
+                "success": True,
+                "no_points_available": True,
+                "synced_count": 0,
+                "points_of_sale": [],
+                "warning": (
+                    "WSAA y WSFEv1 están disponibles, pero ARCA no devolvió puntos de venta "
+                    "en homologación (código 602). No se modificaron los puntos locales. "
+                    "La consulta de puntos no invalida la autenticación."
+                ),
+            }), 200
         db.session.rollback()
         return jsonify({"success": False, "error": str(exc)}), 400
     except Exception:
@@ -7406,9 +7426,9 @@ def arca_fiscal_confirm_delegation():
 @bp.post("/facturacion/arca/api/probar")
 @business_billing_admin_required
 def arca_fiscal_test_connection():
-    from app import FiscalConnection, db
+    from app import db
     from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
-    from services.fiscal.exceptions import FiscalError
+    from services.fiscal.exceptions import FiscalAuthorizationError, FiscalError
 
     company_id = getattr(current_user, "company_id", None)
     try:
@@ -7423,18 +7443,36 @@ def arca_fiscal_test_connection():
         )
         auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
         client = __import__("services.fiscal.wsfev1_client", fromlist=["WSFEv1Client"]).WSFEv1Client(environment=connection.environment)
-        response = client.available_points(auth=auth)
+
+        # Validate the authenticated WSFEv1 service using a catalogue method. Do not
+        # make successful authentication depend on a populated POS catalogue.
+        client.available_invoice_types(auth=auth)
+
+        points_warning = None
+        try:
+            response = client.available_points(auth=auth)
+            result = response.get("ResultGet") or {}
+            points = result.get("PtoVenta") or []
+            if isinstance(points, dict):
+                points = [points]
+        except FiscalAuthorizationError as exc:
+            if connection.environment != "homologacion" or not client.is_empty_points_result_error(exc):
+                raise
+            points = []
+            points_warning = (
+                "ARCA no devolvió puntos de venta en homologación (código 602). "
+                "WSAA y la consulta autenticada de WSFEv1 funcionaron; el listado vacío "
+                "no invalida la conexión. La etapa de puntos de venta seguirá pendiente."
+            )
+
         db.session.commit()
-        result = response.get("ResultGet") or {}
-        points = result.get("PtoVenta") or []
-        if isinstance(points, dict):
-            points = [points]
         return jsonify({
             "success": True,
             "environment": connection.environment,
             "issuer_cuit": connection.issuer_cuit,
             "available_points_count": len(points),
-            "message": "WSAA autenticó y WSFEv1 respondió correctamente.",
+            "points_query_warning": points_warning,
+            "message": "WSAA autenticó y WSFEv1 respondió correctamente mediante la consulta de tipos de comprobante.",
         })
     except FiscalError as exc:
         db.session.rollback()
