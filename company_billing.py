@@ -7152,6 +7152,63 @@ def arca_fiscal_issue_sale(sale_id):
         return jsonify({"success": False, "error": "No se pudo completar la emisión fiscal. Verificá el estado antes de reintentar."}), 500
 
 
+@bp.post("/facturacion/arca/api/comprobantes/<int:original_document_id>/nota")
+@business_billing_admin_required
+def arca_fiscal_issue_adjustment_note(original_document_id):
+    from app import db
+    from services.fiscal.credit_debit_notes import FiscalCreditDebitNoteService
+    from services.fiscal.exceptions import FiscalAuthorizationUnknown, FiscalError
+
+    company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    kind = str(payload.get("kind") or "").strip().lower()
+    if kind not in {"credit", "debit"}:
+        return jsonify({"success": False, "error": "kind debe ser credit o debit."}), 400
+    if kind == "credit" and payload.get("confirm_no_external_adjustments") is not True:
+        return jsonify({
+            "success": False,
+            "error": "Verificá en ARCA los ajustes emitidos fuera de StockArMobile y confirmá esa revisión antes de emitir.",
+        }), 400
+    try:
+        document = FiscalCreditDebitNoteService.issue(
+            db.session,
+            company_id=int(company_id),
+            original_document_id=int(original_document_id),
+            kind=kind,
+            amounts=payload.get("amounts"),
+            idempotency_token=payload.get("idempotency_key"),
+            confirm_no_external_adjustments=payload.get("confirm_no_external_adjustments") is True,
+        )
+        return jsonify({
+            "success": document.status == "authorized",
+            "status": document.status,
+            "fiscal_document_id": document.id,
+            "original_fiscal_document_id": original_document_id,
+            "environment": document.environment,
+            "issuer_cuit": document.issuer_cuit,
+            "cbte_tipo": document.cbte_tipo,
+            "pos_number": document.pos_number,
+            "cbte_number": document.cbte_number,
+            "cae": document.cae,
+            "cae_due_date": document.cae_due_date.isoformat() if document.cae_due_date else None,
+        }), (200 if document.status == "authorized" else 202)
+    except FiscalAuthorizationUnknown as exc:
+        return jsonify({"success": False, "status": "unknown", "error": str(exc)}), 202
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "No se pudo emitir nota fiscal; company_id=%s original_document_id=%s",
+            company_id, original_document_id,
+        )
+        return jsonify({
+            "success": False,
+            "error": "No se pudo completar la nota fiscal. Verificá el estado antes de repetir la solicitud con la misma clave.",
+        }), 500
+
+
 # ---------------------------------------------------------------------------
 # ARCA fiscal gateway configuration. Credentials are accepted only over this
 # authenticated tenant-admin endpoint and encrypted before database storage.

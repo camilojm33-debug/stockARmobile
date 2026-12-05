@@ -24,7 +24,11 @@ from .exceptions import FiscalAuthorizationError
 from .qr_service import create_qr_png
 
 
-DOC_LABELS = {1: "FACTURA A", 6: "FACTURA B", 11: "FACTURA C"}
+DOC_LABELS = {
+    1: "FACTURA A", 2: "NOTA DE DÉBITO A", 3: "NOTA DE CRÉDITO A",
+    6: "FACTURA B", 7: "NOTA DE DÉBITO B", 8: "NOTA DE CRÉDITO B",
+    11: "FACTURA C", 12: "NOTA DE DÉBITO C", 13: "NOTA DE CRÉDITO C",
+}
 
 
 def _money(value):
