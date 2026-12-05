@@ -15,7 +15,14 @@
 .arca-progress-wrap { margin-top:1.4rem; }
 .arca-progress-wrap span,.arca-progress-wrap strong { color:#fff; font-size:.84rem; }
 .arca-progress { height:.62rem; border-radius:999px; background:rgba(255,255,255,.2); }
-.arca-progress .progress-bar { border-radius:999px; background:#7ee0b1; transition:width .25s ease; }
+.arca-progress .progress-bar { border-radius:999px; background:#7ee0b1; transition:width .35s ease; }
+.arca-progress-feedback { min-height:1.25rem; color:rgba(255,255,255,.78); }
+.arca-progress-feedback.is-info { color:#e4f1ff; }
+.arca-progress-feedback.is-success { color:#b9f2d4; }
+.arca-progress-feedback.is-warning { color:#ffe4a8; }
+.arca-progress-feedback.is-error { color:#ffd0d0; }
+.arca-setup-step.is-running .arca-step-index { background:#fff2d8; color:#94600b; box-shadow:0 0 0 4px #fff8e9; }
+.arca-setup-step.is-running .arca-step-state { color:#94600b; }
 .arca-step-card,.arca-next-card,.arca-connection-card { border:1px solid var(--arca-line); border-radius:1rem; box-shadow:0 8px 28px rgba(31,55,88,.045); }
 .arca-step-counter { border-radius:999px; padding:.35rem .65rem; background:#eef4fc; color:#215a9c; font-weight:800; font-size:.78rem; }
 .arca-setup-list { list-style:none; margin:0; padding:0; }

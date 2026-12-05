@@ -61,3 +61,20 @@ def test_arca_status_reports_only_ticket_presence_not_wsaa_secrets():
     assert "FiscalDocumentEvent.query.filter_by" in route
     assert '"recent_activity"' in route
     assert "details_json" not in route
+
+
+
+def test_fiscal_center_shows_live_progress_feedback_for_each_setup_action():
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+
+    assert 'id="arca-progress-feedback"' in template
+    assert 'role="status" aria-live="polite"' in template
+    assert 'aria-valuetext="0 de 5 etapas completadas"' in template
+    assert "beginSetupOperation" in template
+    assert "finishSetupOperation" in template
+    assert "failSetupOperation" in template
+    assert "activeSetupOperation" in template
+    assert 'cache: "no-store"' in template
+    assert "Los archivos se limpiaron del formulario por seguridad." in template
+    assert "Consultando ARCA…" in template
+    assert "Vinculá cada punto activo a una sucursal" in template
