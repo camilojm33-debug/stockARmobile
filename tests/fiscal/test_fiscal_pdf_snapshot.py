@@ -273,7 +273,8 @@ def test_fiscal_credit_note_pdf_displays_associated_original_snapshot(monkeypatc
     assert output.read().startswith(b"%PDF-fake")
     story_text = "\n".join(_flowable_text(captured["doc"].story))
     assert "NOTA DE CRÉDITO B" in story_text
-    assert "Comprobante asociado: FACTURA B 00007-00000004" in story_text
+    normalized_story_text = story_text.replace("<b>", "").replace("</b>", "")
+    assert "Comprobante asociado: FACTURA B 00007-00000004" in normalized_story_text
     assert "CUIT 20123456786" in story_text
     assert "01/12/2026" in story_text
 
