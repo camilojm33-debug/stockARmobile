@@ -567,7 +567,7 @@
     }
 
     function setStatus(message, kind = "info") {
-      statusNode.className = kind === "error" ? "text-danger" : kind === "success" ? "text-success" : "text-muted";
+      statusNode.className = kind === "error" ? "text-danger" : kind === "success" ? "text-success" : kind === "warning" ? "text-warning" : "text-muted";
       statusNode.textContent = message;
     }
 
@@ -584,15 +584,15 @@
       if (currentState) updateSetupWizard(currentState);
     }
 
-    async function finishSetupOperation(message) {
+    async function finishSetupOperation(message, kind = "success") {
       const refreshed = await refresh();
       activeSetupOperation = null;
       if (currentState) updateSetupWizard(currentState);
       const finalMessage = refreshed
         ? message
         : message + " La operación fue aceptada, pero no se pudo actualizar el estado; pulsá «Actualizar» para volver a consultar.";
-      setProgressFeedback(finalMessage, refreshed ? "success" : "warning");
-      setStatus(finalMessage, refreshed ? "success" : "info");
+      setProgressFeedback(finalMessage, refreshed ? kind : "warning");
+      setStatus(finalMessage, refreshed ? kind : "info");
     }
 
     function failSetupOperation(error) {
@@ -930,7 +930,8 @@
       setButtonBusy(button, "Consultando ARCA…");
       try {
         const data = await api("/probar", {method: "POST"});
-        await finishSetupOperation(data.message + " Ambiente: " + data.environment + " · Puntos detectados: " + data.available_points_count + ".");
+        const details = data.message + " Ambiente: " + data.environment + " · Puntos detectados: " + data.available_points_count + ".";
+        await finishSetupOperation(data.points_query_warning ? details + " " + data.points_query_warning : details, data.points_query_warning ? "warning" : "success");
       } catch (error) {
         failSetupOperation(error);
       } finally {
@@ -944,7 +945,11 @@
       setButtonBusy(button, "Sincronizando…");
       try {
         const data = await api("/puntos-de-venta/sincronizar", {method: "POST"});
-        await finishSetupOperation("Puntos de venta sincronizados: " + data.synced_count + ". Vinculá cada punto activo a una sucursal para completar esta etapa.");
+        if (data.no_points_available) {
+          await finishSetupOperation(data.warning, "warning");
+        } else {
+          await finishSetupOperation("Puntos de venta sincronizados: " + data.synced_count + ". Vinculá cada punto activo a una sucursal para completar esta etapa.");
+        }
       } catch (error) {
         failSetupOperation(error);
       } finally {

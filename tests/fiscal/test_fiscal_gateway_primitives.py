@@ -50,6 +50,39 @@ def test_points_query_exposes_sanitized_arca_error_code_and_message(monkeypatch)
     assert "no se encuentra autorizado" in str(error.value)
 
 
+def test_authenticated_invoice_types_query_confirms_wsfev1_response(monkeypatch):
+    client = WSFEv1Client(environment="homologacion")
+    expected = {"ResultGet": {"CbteTipo": [{"Id": "6", "Desc": "Factura B"}]}}
+    calls = []
+
+    def fake_call(method, *, arguments=None):
+        calls.append((method, arguments))
+        return expected
+
+    monkeypatch.setattr(client, "call", fake_call)
+    assert client.available_invoice_types(auth={"Token": "t", "Sign": "s", "Cuit": 20365069043}) == expected
+    assert calls[0][0] == "FEParamGetTiposCbte"
+    assert calls[0][1]["Auth"]["Cuit"] == 20365069043
+
+
+@pytest.mark.parametrize(
+    "response",
+    [{}, {"Errors": {"Err": {"Code": 600, "Msg": "No autorizado"}}}, {"ResultGet": ""}],
+)
+def test_authenticated_invoice_types_query_fails_closed(monkeypatch, response):
+    client = WSFEv1Client(environment="homologacion")
+    monkeypatch.setattr(client, "call", lambda *args, **kwargs: response)
+    with pytest.raises(FiscalAuthorizationError, match="WSFEv1 no confirmó"):
+        client.available_invoice_types(auth={})
+
+
+def test_empty_points_code_602_is_classified_only_for_pos_method():
+    assert WSFEv1Client.is_empty_points_result_error(
+        "ARCA no confirmó la consulta de puntos de venta. Diagnóstico de ARCA: Código 602: Sin Resultados: - Metodo FEParamGetPtosVenta."
+    )
+    assert not WSFEv1Client.is_empty_points_result_error("Código 600: Usuario no autorizado.")
+
+
 def _certificate_pair(cuit="20-12345678-6", *, valid_days=30):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     issuer_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
