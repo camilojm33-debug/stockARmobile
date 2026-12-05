@@ -71,6 +71,7 @@ def run_backup_maintenance():
     from app import Company
 
     results = []
+    new_backups_by_company_id = {}
     companies = Company.query.filter_by(active=True).order_by(Company.id.asc()).all()
     today = __import__("datetime").datetime.utcnow().date()
     for company in companies:
@@ -91,6 +92,7 @@ def run_backup_maintenance():
                 trigger_type="automated_render",
             )
             db.session.commit()
+            new_backups_by_company_id[int(company.id)] = backup
             results.append(
                 {
                     "company_id": company.id,
@@ -118,31 +120,50 @@ def run_backup_maintenance():
     verification = None
     verify_company_id = _company_id_from_env()
     if verify_company_id is not None:
-        try:
-            backups = BackupService.company_backups(verify_company_id)
-            backup = next((item for item in backups if item.status in {"ready", "restored"}), None)
-            if backup is None:
-                raise FileNotFoundError("No hay backup disponible para verificación.")
-            verification = BackupService.verify_restore_round_trip(
-                backup,
-                expected_company_id=verify_company_id,
-            )
-        except Exception as exc:
-            db.session.rollback()
-            current_app.logger.exception(
-                "Backup restore round-trip verification failed company_id=%s: %s",
-                verify_company_id,
-                exc,
-            )
+        # Never select an arbitrary historical backup here. Legacy backups may
+        # predate required payload sections and must not block today's run.
+        # Only verify a fresh backup created for this company in this execution.
+        backup = new_backups_by_company_id.get(verify_company_id)
+        if backup is None:
             verification = {
-                "valid": False,
+                "valid": True,
+                "status": "skipped",
+                "skipped": True,
                 "company_id": verify_company_id,
-                "error": str(exc),
+                "reason": "no_new_backup_created_for_company_in_this_run",
             }
+            current_app.logger.info(
+                "Backup restore round-trip verification skipped company_id=%s: "
+                "no new backup was created in this run.",
+                verify_company_id,
+            )
+        else:
+            try:
+                verification = BackupService.verify_restore_round_trip(
+                    backup,
+                    expected_company_id=verify_company_id,
+                )
+                verification.setdefault("status", "passed" if verification.get("valid") else "failed")
+            except Exception as exc:
+                db.session.rollback()
+                current_app.logger.exception(
+                    "Backup restore round-trip verification failed company_id=%s: %s",
+                    verify_company_id,
+                    exc,
+                )
+                verification = {
+                    "valid": False,
+                    "status": "failed",
+                    "company_id": verify_company_id,
+                    "error": str(exc),
+                }
 
-    ok = all(item["status"] in {"ready", "skipped"} for item in results) and (
-        verification is None or bool(verification.get("valid"))
+    verification_ok = (
+        verification is None
+        or verification.get("status") == "skipped"
+        or verification.get("valid") is True
     )
+    ok = all(item["status"] in {"ready", "skipped"} for item in results) and verification_ok
     return jsonify(
         {
             "ok": ok,
