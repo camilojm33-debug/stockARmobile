@@ -250,6 +250,11 @@ def _sanitize_event_details(value):
             sanitized,
         )
         sanitized = re.sub(
+            r"(?is)(<(?:token|sign|authorization|password|private[_-]?key|access[_-]?token|refresh[_-]?token)\b[^>]*>).*?(</(?:token|sign|authorization|password|private[_-]?key|access[_-]?token|refresh[_-]?token)\s*>)",
+            r"\1[REDACTED]\2",
+            sanitized,
+        )
+        sanitized = re.sub(
             r"(?i)([\"']?(?:access[_ -]?token|refresh[_ -]?token|token|sign|authorization|password|secret|private[_ -]?key)[\"']?\s*[:=]\s*[\"']?)([^,;\s\"'}]+)",
             r"\1[REDACTED]",
             sanitized,
