@@ -141,8 +141,14 @@
                       <option value="debit">Nota de débito</option>
                     </select>
                     <label class="form-label small">Motivo administrativo</label>
-                    <input class="form-control form-control-sm mb-2" name="reason" minlength="8" maxlength="240" required
-                           placeholder="Motivo de la corrección">
+                    <select class="form-select form-select-sm mb-2" name="reason_code" required>
+                      <option value="">Seleccionar…</option>
+                      <option value="refund">Devolución</option>
+                      <option value="price_adjustment">Ajuste de precio</option>
+                      <option value="discount">Bonificación</option>
+                      <option value="billing_error">Error de facturación</option>
+                      <option value="other">Otro motivo</option>
+                    </select>
                     <div class="row g-2">
                       {% for field, label in [('ImpTotal','Total'),('ImpTotConc','No gravado'),('ImpNeto','Neto gravado'),('ImpOpEx','Exento'),('ImpIVA','IVA'),('ImpTrib','Tributos')] %}
                       <div class="col-6">
@@ -1028,7 +1034,7 @@ document.querySelectorAll("[data-adjustment-note-form]").forEach(form => {
         },
         body: JSON.stringify({
           kind,
-          reason: form.querySelector('[name="reason"]').value.trim(),
+          reason_code: form.querySelector('[name="reason_code"]').value,
           amounts,
           idempotency_key: idempotencyKey,
           confirm_no_external_adjustments: form.querySelector('[name="confirm_no_external_adjustments"]').checked

@@ -203,3 +203,17 @@ def test_note_payload_rejects_non_sale_original_source():
             amounts=_amounts(),
             issued_on=date(2026, 12, 4),
         )
+
+
+
+def test_adjustment_note_ui_is_admin_and_homologation_scoped():
+    from pathlib import Path
+
+    template = Path("templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+    assert "data-adjustment-note-form" in template
+    assert "row.fiscal_document_environment == 'homologacion'" in template
+    assert "row.fiscal_document_cbte_tipo in [1, 6]" in template
+    assert "row.fiscal_note_unresolved" in template
+    assert "reason_code" in template
+    assert "confirm_no_external_adjustments" in template
+    assert "Emitir nota en homologación" in template

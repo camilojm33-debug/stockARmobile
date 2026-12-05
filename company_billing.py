@@ -7168,9 +7168,10 @@ def arca_fiscal_issue_adjustment_note(original_document_id):
     kind = str(payload.get("kind") or "").strip().lower()
     if kind not in {"credit", "debit"}:
         return jsonify({"success": False, "error": "kind debe ser credit o debit."}), 400
-    reason = str(payload.get("reason") or "").strip()
-    if len(reason) < 8 or len(reason) > 240:
-        return jsonify({"success": False, "error": "Indicá un motivo administrativo de entre 8 y 240 caracteres."}), 400
+    reason_code = str(payload.get("reason_code") or "").strip()
+    allowed_reason_codes = {"refund", "price_adjustment", "discount", "billing_error", "other"}
+    if reason_code not in allowed_reason_codes:
+        return jsonify({"success": False, "error": "Seleccioná un motivo administrativo válido."}), 400
     if kind == "credit" and payload.get("confirm_no_external_adjustments") is not True:
         return jsonify({
             "success": False,
@@ -7185,7 +7186,7 @@ def arca_fiscal_issue_adjustment_note(original_document_id):
             detail=(
                 f"tipo={kind}; comprobante_original_id={int(original_document_id)}; "
                 f"revision_ajustes_externos_confirmada={payload.get('confirm_no_external_adjustments') is True}; "
-                f"motivo={reason}"
+                f"motivo_codigo={reason_code}"
             ),
             ip_address=request.remote_addr,
         ))
