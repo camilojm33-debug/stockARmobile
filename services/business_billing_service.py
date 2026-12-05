@@ -580,7 +580,22 @@ class BusinessBillingService:
         )
         persisted_fiscal_sale = {}
         previous_fiscal_sale = {}
+        notes_by_original = {}
         connection = FiscalConnection.query.filter_by(company_id=company_id).first()
+        if connection is not None:
+            note_documents = (
+                FiscalDocument.query.filter(
+                    FiscalDocument.company_id == company_id,
+                    FiscalDocument.source_type.in_({"credit_note", "debit_note"}),
+                    FiscalDocument.connection_id == connection.id,
+                    FiscalDocument.environment == connection.environment,
+                    FiscalDocument.issuer_cuit == connection.issuer_cuit,
+                )
+                .order_by(FiscalDocument.issued_at.desc(), FiscalDocument.id.desc())
+                .all()
+            )
+            for note in note_documents:
+                notes_by_original.setdefault(int(note.source_id), []).append(note)
         for fiscal_doc in fiscal_docs:
             if connection and fiscal_doc.connection_id == connection.id and fiscal_doc.environment == connection.environment and fiscal_doc.issuer_cuit == connection.issuer_cuit:
                 if fiscal_doc.source_id not in persisted_fiscal_sale:
@@ -675,6 +690,13 @@ class BusinessBillingService:
                     "fiscal_status": (fiscal_status_labels.get(fiscal_status, "") + " · " + fiscal_doc.environment.capitalize()) if fiscal_doc is not None else "",
                     "fiscal_status_key": fiscal_status,
                     "fiscal_document_id": getattr(fiscal_doc, "id", None),
+                    "fiscal_document_cbte_tipo": getattr(fiscal_doc, "cbte_tipo", None),
+                    "fiscal_document_environment": getattr(fiscal_doc, "environment", None),
+                    "fiscal_notes": notes_by_original.get(int(fiscal_doc.id), []) if fiscal_doc is not None else [],
+                    "fiscal_note_unresolved": any(
+                        note.status in {"pending", "unknown"}
+                        for note in notes_by_original.get(int(fiscal_doc.id), [])
+                    ) if fiscal_doc is not None else False,
                     "fiscal_previous_document": previous_fiscal_sale.get(int(sale.id)),
                     "fiscal_cae": getattr(fiscal_doc, "cae", None),
                     "can_emit_fiscal": bool(

@@ -107,6 +107,12 @@ class FiscalCreditDebitNoteService:
                 raise ValueError("issuer CUIT")
             if not isinstance(receiver_snapshot, dict):
                 raise ValueError("receiver snapshot")
+            if int(receiver_snapshot["doc_type"]) != int(original_detail["DocTipo"]):
+                raise ValueError("receiver doc_type")
+            if int(receiver_snapshot["doc_number"]) != int(original_detail["DocNro"]):
+                raise ValueError("receiver doc_number")
+            if int(receiver_snapshot["iva_condition_id"]) != int(original_detail["CondicionIVAReceptorId"]):
+                raise ValueError("receiver IVA condition")
         except (KeyError, TypeError, ValueError) as exc:
             raise FiscalAuthorizationError("La fotografía fiscal del comprobante original no coincide con su identidad autorizada.") from exc
         original_date = str(original_detail.get("CbteFch") or "")
@@ -138,6 +144,8 @@ class FiscalCreditDebitNoteService:
             "Cuit": str(original_document.issuer_cuit),
             "CbteFch": original_date,
         }
+        if association["Cuit"] != str(issuer_snapshot.get("cuit") or ""):
+            raise FiscalAuthorizationError("La CUIT del comprobante asociado no coincide con la fotografía histórica del emisor.")
         detail = {
             "Concepto": int(original_detail["Concepto"]),
             "DocTipo": int(original_detail["DocTipo"]),
@@ -226,6 +234,11 @@ class FiscalCreditDebitNoteService:
             raise FiscalAuthorizationError("La clave de idempotencia resultante supera el máximo admitido.")
 
         company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        if str(connection.environment or "").strip().lower() != "homologacion":
+            raise FiscalConfigurationError(
+                "La emisión de notas de crédito/débito permanece habilitada solo para homologación. "
+                "Producción requiere revisión tributaria, homologación documentada y una habilitación independiente."
+            )
         original = FiscalDocument.query.filter_by(
             id=int(original_document_id), company_id=int(company_id)
         ).with_for_update().first()

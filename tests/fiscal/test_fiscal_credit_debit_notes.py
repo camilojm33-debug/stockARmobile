@@ -190,3 +190,16 @@ def test_notes_for_original_c_invoice_remain_blocked_pending_official_clarificat
             amounts=amounts,
             issued_on=date(2026, 12, 4),
         )
+
+
+
+def test_note_payload_rejects_non_sale_original_source():
+    original = _original()
+    original.source_type = "credit_note"
+    with pytest.raises(FiscalAuthorizationError, match="facturas originales"):
+        FiscalCreditDebitNoteService.build_payload(
+            original_document=original,
+            kind="credit",
+            amounts=_amounts(),
+            issued_on=date(2026, 12, 4),
+        )

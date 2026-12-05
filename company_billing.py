@@ -7168,6 +7168,9 @@ def arca_fiscal_issue_adjustment_note(original_document_id):
     kind = str(payload.get("kind") or "").strip().lower()
     if kind not in {"credit", "debit"}:
         return jsonify({"success": False, "error": "kind debe ser credit o debit."}), 400
+    reason = str(payload.get("reason") or "").strip()
+    if len(reason) < 8 or len(reason) > 240:
+        return jsonify({"success": False, "error": "Indicá un motivo administrativo de entre 8 y 240 caracteres."}), 400
     if kind == "credit" and payload.get("confirm_no_external_adjustments") is not True:
         return jsonify({
             "success": False,
@@ -7181,7 +7184,8 @@ def arca_fiscal_issue_adjustment_note(original_document_id):
             user_id=current_user.id,
             detail=(
                 f"tipo={kind}; comprobante_original_id={int(original_document_id)}; "
-                f"revision_ajustes_externos_confirmada={payload.get('confirm_no_external_adjustments') is True}"
+                f"revision_ajustes_externos_confirmada={payload.get('confirm_no_external_adjustments') is True}; "
+                f"motivo={reason}"
             ),
             ip_address=request.remote_addr,
         ))
@@ -7207,7 +7211,16 @@ def arca_fiscal_issue_adjustment_note(original_document_id):
             "cbte_number": document.cbte_number,
             "cae": document.cae,
             "cae_due_date": document.cae_due_date.isoformat() if document.cae_due_date else None,
-        }), (200 if document.status == "authorized" else 202)
+            "pdf_url": (
+                url_for("company_billing.arca_fiscal_document_pdf", fiscal_document_id=document.id)
+                if document.status == "authorized" else None
+            ),
+        }), (
+            200 if document.status == "authorized"
+            else 202 if document.status in {"pending", "unknown"}
+            else 422 if document.status == "rejected"
+            else 500
+        )
     except FiscalAuthorizationUnknown as exc:
         return jsonify({"success": False, "status": "unknown", "error": str(exc)}), 202
     except FiscalError as exc:
