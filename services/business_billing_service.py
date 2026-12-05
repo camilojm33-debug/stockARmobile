@@ -553,7 +553,7 @@ class BusinessBillingService:
 
     @staticmethod
     def list_documents(company_id, config, filters):
-        from app import BusinessDocument, FiscalDocument, Quote, Sale
+        from app import BusinessDocument, FiscalConnection, FiscalDocument, Quote, Sale
 
         date_from = filters.get("date_from")
         date_to = filters.get("date_to")
@@ -579,9 +579,29 @@ class BusinessBillingService:
             .all()
         )
         persisted_fiscal_sale = {}
+        previous_fiscal_sale = {}
+        notes_by_original = {}
+        connection = FiscalConnection.query.filter_by(company_id=company_id).first()
+        if connection is not None:
+            note_documents = (
+                FiscalDocument.query.filter(
+                    FiscalDocument.company_id == company_id,
+                    FiscalDocument.source_type.in_({"credit_note", "debit_note"}),
+                    FiscalDocument.connection_id == connection.id,
+                    FiscalDocument.environment == connection.environment,
+                    FiscalDocument.issuer_cuit == connection.issuer_cuit,
+                )
+                .order_by(FiscalDocument.issued_at.desc(), FiscalDocument.id.desc())
+                .all()
+            )
+            for note in note_documents:
+                notes_by_original.setdefault(int(note.source_id), []).append(note)
         for fiscal_doc in fiscal_docs:
-            if fiscal_doc.source_id not in persisted_fiscal_sale:
-                persisted_fiscal_sale[int(fiscal_doc.source_id)] = fiscal_doc
+            if connection and fiscal_doc.connection_id == connection.id and fiscal_doc.environment == connection.environment and fiscal_doc.issuer_cuit == connection.issuer_cuit:
+                if fiscal_doc.source_id not in persisted_fiscal_sale:
+                    persisted_fiscal_sale[int(fiscal_doc.source_id)] = fiscal_doc
+            elif fiscal_doc.source_id not in previous_fiscal_sale:
+                previous_fiscal_sale[int(fiscal_doc.source_id)] = fiscal_doc
 
         persisted_docs = (
             BusinessDocument.query.filter_by(company_id=company_id)
@@ -667,9 +687,17 @@ class BusinessBillingService:
                     "user_name": user_name,
                     "payment_method": sale.payment_method or "-",
                     "can_emit": bool(getattr(sale, "requiere_comprobante", False) and not bool(getattr(sale, "comprobante_emitido", False))),
-                    "fiscal_status": fiscal_status_labels.get(fiscal_status, ""),
+                    "fiscal_status": (fiscal_status_labels.get(fiscal_status, "") + " · " + fiscal_doc.environment.capitalize()) if fiscal_doc is not None else "",
                     "fiscal_status_key": fiscal_status,
                     "fiscal_document_id": getattr(fiscal_doc, "id", None),
+                    "fiscal_document_cbte_tipo": getattr(fiscal_doc, "cbte_tipo", None),
+                    "fiscal_document_environment": getattr(fiscal_doc, "environment", None),
+                    "fiscal_notes": notes_by_original.get(int(fiscal_doc.id), []) if fiscal_doc is not None else [],
+                    "fiscal_note_unresolved": any(
+                        note.status in {"pending", "unknown"}
+                        for note in notes_by_original.get(int(fiscal_doc.id), [])
+                    ) if fiscal_doc is not None else False,
+                    "fiscal_previous_document": previous_fiscal_sale.get(int(sale.id)),
                     "fiscal_cae": getattr(fiscal_doc, "cae", None),
                     "can_emit_fiscal": bool(
                         getattr(sale, "requiere_comprobante", False)

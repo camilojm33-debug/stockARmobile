@@ -14,6 +14,11 @@ def test_fiscal_center_exposes_guided_setup_and_tenant_scoped_sections():
     assert 'data-setup-step="authentication"' in template
     assert 'data-setup-step="points"' in template
     assert "aria-live=\"polite\"" in template
+    assert "point.active && point.branch_id" in template
+    assert "WSFE se verifica por separado" in template
+    assert "no acredita una consulta WSFE vigente" in template
+    assert 'id="arca-recover-lock"' in template
+    assert 'api("/recuperar-bloqueo"' in template
 
 
 def test_fiscal_profile_explains_official_tax_data_and_preserves_supported_arca_codes():

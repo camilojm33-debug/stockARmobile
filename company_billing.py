@@ -6957,9 +6957,13 @@ def arca_fiscal_document_pdf(fiscal_document_id):
     document = FiscalDocument.query.filter_by(
         id=fiscal_document_id, company_id=company.id, status="authorized"
     ).first_or_404()
-    if document.source_type != "sale":
+    if document.source_type == "sale":
+        sale = Sale.query.filter_by(id=document.source_id, company_id=company.id).first_or_404()
+    elif document.source_type in {"credit_note", "debit_note"}:
+        # Fiscal adjustment PDFs are rendered only from the immutable note snapshot.
+        sale = None
+    else:
         abort(404)
-    sale = Sale.query.filter_by(id=document.source_id, company_id=company.id).first_or_404()
     config = _billing_business_config(company)
     try:
         pdf = build_fiscal_pdf(
@@ -7004,26 +7008,31 @@ def arca_fiscal_issue_sale(sale_id):
         .first_or_404()
     )
 
-    previous_authorized = FiscalDocument.query.filter_by(
-        company_id=company.id, source_type="sale", source_id=sale.id, status="authorized"
-    ).first()
-    if previous_authorized is not None:
-        return jsonify({
-            "success": True,
-            "already_authorized": True,
-            "fiscal_document_id": previous_authorized.id,
-            "cbte_tipo": previous_authorized.cbte_tipo,
-            "pos_number": previous_authorized.pos_number,
-            "cbte_number": previous_authorized.cbte_number,
-            "cae": previous_authorized.cae,
-            "cae_due_date": previous_authorized.cae_due_date.isoformat() if previous_authorized.cae_due_date else None,
-        })
-
     try:
         _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
+        previous_authorized = FiscalDocument.query.filter_by(
+            company_id=company.id, connection_id=connection.id, issuer_cuit=connection.issuer_cuit,
+            environment=connection.environment, source_type="sale", source_id=sale.id, status="authorized",
+        ).first()
+        if previous_authorized is not None:
+            return jsonify({
+                "success": True,
+                "already_authorized": True,
+                "fiscal_document_id": previous_authorized.id,
+                "environment": previous_authorized.environment,
+                "issuer_cuit": previous_authorized.issuer_cuit,
+                "cbte_tipo": previous_authorized.cbte_tipo,
+                "pos_number": previous_authorized.pos_number,
+                "cbte_number": previous_authorized.cbte_number,
+                "cae": previous_authorized.cae,
+                "cae_due_date": previous_authorized.cae_due_date.isoformat() if previous_authorized.cae_due_date else None,
+            })
         pending_document = (
             FiscalDocument.query.filter(
                 FiscalDocument.company_id == company.id,
+                FiscalDocument.connection_id == connection.id,
+                FiscalDocument.issuer_cuit == connection.issuer_cuit,
+                FiscalDocument.environment == connection.environment,
                 FiscalDocument.source_type == "sale",
                 FiscalDocument.source_id == sale.id,
                 FiscalDocument.status.in_({"pending", "unknown"}),
@@ -7097,7 +7106,7 @@ def arca_fiscal_issue_sale(sale_id):
             default=lambda value: format(value, "f") if isinstance(value, Decimal) else str(value),
         ).encode("utf-8")
         fingerprint = hashlib.sha256(canonical).hexdigest()
-        idempotency_key = f"sale:{sale.id}:{fingerprint[:64]}"
+        idempotency_key = f"sale:{connection.environment}:{sale.id}:{fingerprint[:64]}"
         document = FiscalAuthorizationService.authorize(
             db.session,
             company_id=company.id,
@@ -7145,6 +7154,89 @@ def arca_fiscal_issue_sale(sale_id):
             company.id, sale.id,
         )
         return jsonify({"success": False, "error": "No se pudo completar la emisión fiscal. Verificá el estado antes de reintentar."}), 500
+
+
+@bp.post("/facturacion/arca/api/comprobantes/<int:original_document_id>/nota")
+@business_billing_admin_required
+def arca_fiscal_issue_adjustment_note(original_document_id):
+    from app import AuditLog, db
+    from services.fiscal.credit_debit_notes import FiscalCreditDebitNoteService
+    from services.fiscal.exceptions import FiscalAuthorizationUnknown, FiscalError
+
+    company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    kind = str(payload.get("kind") or "").strip().lower()
+    if kind not in {"credit", "debit"}:
+        return jsonify({"success": False, "error": "kind debe ser credit o debit."}), 400
+    reason_code = str(payload.get("reason_code") or "").strip()
+    allowed_reason_codes = {"refund", "price_adjustment", "discount", "billing_error", "other"}
+    if reason_code not in allowed_reason_codes:
+        return jsonify({"success": False, "error": "Seleccioná un motivo administrativo válido."}), 400
+    if kind == "credit" and payload.get("confirm_no_external_adjustments") is not True:
+        return jsonify({
+            "success": False,
+            "error": "Verificá en ARCA los ajustes emitidos fuera de StockArMobile y confirmá esa revisión antes de emitir.",
+        }), 400
+    try:
+        db.session.add(AuditLog(
+            action="fiscal_adjustment_note_requested",
+            entity="fiscal_document",
+            company_id=company_id,
+            user_id=current_user.id,
+            detail=(
+                f"tipo={kind}; comprobante_original_id={int(original_document_id)}; "
+                f"revision_ajustes_externos_confirmada={payload.get('confirm_no_external_adjustments') is True}; "
+                f"motivo_codigo={reason_code}"
+            ),
+            ip_address=request.remote_addr,
+        ))
+        db.session.commit()
+        document = FiscalCreditDebitNoteService.issue(
+            db.session,
+            company_id=int(company_id),
+            original_document_id=int(original_document_id),
+            kind=kind,
+            amounts=payload.get("amounts"),
+            idempotency_token=payload.get("idempotency_key"),
+            confirm_no_external_adjustments=payload.get("confirm_no_external_adjustments") is True,
+        )
+        return jsonify({
+            "success": document.status == "authorized",
+            "status": document.status,
+            "fiscal_document_id": document.id,
+            "original_fiscal_document_id": original_document_id,
+            "environment": document.environment,
+            "issuer_cuit": document.issuer_cuit,
+            "cbte_tipo": document.cbte_tipo,
+            "pos_number": document.pos_number,
+            "cbte_number": document.cbte_number,
+            "cae": document.cae,
+            "cae_due_date": document.cae_due_date.isoformat() if document.cae_due_date else None,
+            "pdf_url": (
+                url_for("company_billing.arca_fiscal_document_pdf", fiscal_document_id=document.id)
+                if document.status == "authorized" else None
+            ),
+        }), (
+            200 if document.status == "authorized"
+            else 202 if document.status in {"pending", "unknown"}
+            else 422 if document.status == "rejected"
+            else 500
+        )
+    except FiscalAuthorizationUnknown as exc:
+        return jsonify({"success": False, "status": "unknown", "error": str(exc)}), 202
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "No se pudo emitir nota fiscal; company_id=%s original_document_id=%s",
+            company_id, original_document_id,
+        )
+        return jsonify({
+            "success": False,
+            "error": "No se pudo completar la nota fiscal. Verificá el estado antes de repetir la solicitud con la misma clave.",
+        }), 500
 
 
 # ---------------------------------------------------------------------------
@@ -7356,12 +7448,21 @@ def arca_fiscal_test_connection():
 @bp.post("/facturacion/arca/api/recuperar-bloqueo")
 @business_billing_admin_required
 def arca_fiscal_recover_interrupted_issuance():
-    from app import db
+    from app import AuditLog, db
     from services.fiscal.authorization_service import FiscalAuthorizationService
     from services.fiscal.exceptions import FiscalError
 
     company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    reason = str(payload.get("reason") or "").strip()
+    if reason not in {"resultado_indeterminado", "proceso_interrumpido", "verificacion_manual"}:
+        return jsonify({"success": False, "error": "Seleccioná un motivo válido para la conciliación."}), 400
     try:
+        db.session.add(AuditLog(
+            action="fiscal_recovery_requested", entity="fiscal_connection", company_id=company_id,
+            user_id=current_user.id, detail=f"Motivo: {reason}", ip_address=request.remote_addr,
+        ))
+        db.session.commit()
         result = FiscalAuthorizationService.recover_interrupted_issuance(
             db.session,
             company_id=company_id,
@@ -7392,6 +7493,7 @@ def arca_fiscal_recover_interrupted_issuance():
     if document is not None:
         response.update({
             "document_status": document.status,
+            "environment": document.environment,
             "cbte_tipo": document.cbte_tipo,
             "pos_number": document.pos_number,
             "cbte_number": document.cbte_number,

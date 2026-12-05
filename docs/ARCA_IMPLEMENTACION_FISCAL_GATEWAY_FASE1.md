@@ -81,7 +81,8 @@ Las ventas históricas que no tienen fotografía fiscal no se completan retroact
 - No se validó la delegación consultando ARCA; la confirmación es administrativa y exige completar el trámite externo.
 - No se ejecutaron todavía pruebas de homologación con WSAA/WSFEv1 reales.
 - No se habilitó emisión en producción ni se desplegó la migración en Render.
-- No se implementaron CAEA, notas de crédito/débito, Factura E, WSMTXCA ni envío automático fiscal por email/WhatsApp.
+- No se implementaron CAEA, Factura E, WSMTXCA ni envío automático fiscal por email/WhatsApp.
+- Se añadió un flujo inicial de notas de crédito/débito A/B independiente del constructor de facturas. Está disponible únicamente en homologación, con una factura original, desglose explícito y revisión tributaria. No habilita NC/ND en producción ni notas C.
 - El flujo actual se limita a Facturas A/B/C por WSFEv1 y totales globales de impuesto; no transmite detalle comercial completo por línea como WSMTXCA.
 
 La integración deberá superar las pruebas de CI, compilación, migraciones y regresión antes de habilitarse. Después habrá que probarla con certificados de homologación y CUITs de prueba, revisar cada resultado/CAE/QR y recién entonces planificar producción.
@@ -149,3 +150,48 @@ Para homologar, se necesitan CUIT y certificados de prueba válidos, relación/d
 - ARCA — Homologación externa y manuales: https://www.arca.gob.ar/ws/documentacion/homologacion-externa.asp
 - ARCA — Especificación del QR: https://www.arca.gob.ar/fe/qr/documentos/QRespecificaciones.pdf
 - ARCA — Comprobantes según condición del emisor/receptor: https://www.arca.gob.ar/fe/ayuda/comprobantes.asp
+
+## Remediación de auditoría: estado de la rama
+
+Esta sección describe cambios en la rama de remediación; no implica que estén desplegados ni homologados. La emisión productiva debe permanecer deshabilitada. El WSDL público de homologación WSFEv1 se conserva como fixture en `tests/fiscal/wsfev1_homologacion.wsdl`; su esquema se contrasta en pruebas sin conectarse a ARCA. Manual oficial consultado: WSFEv1 versión 4.8, https://www.arca.gob.ar/ws/documentacion/manuales/manual-desarrollador-ARCA-COMPG.pdf. El WSDL no sustituye la homologación ni la revisión tributaria profesional.
+
+| Hallazgo | Estado | Alcance y validación pendiente |
+| --- | --- | --- |
+| A01 | Parcial | Consulta y clave de idempotencia separadas por ambiente y emisor; los PDF de homologación se identifican. Falta validar todos los recorridos y respuestas con homologación real. |
+| A02 | Parcial | Orden de WSFE y estructuras IVA/tributos contrastados contra el XSD oficial para A/B/C sintéticos. Falta probar respuestas reales y todas las estructuras opcionales. |
+| A03 | Parcial | Advisory locks por conexión e identidad CUIT/ambiente/punto/tipo y control del número persistido. No coordina sistemas emisores externos; requiere pruebas con ARCA. |
+| A04 | Parcial | PDF usa snapshots y rechaza identidad histórica incompleta. Requiere revisión fiscal de campos obligatorios y de documentos anteriores. |
+| A05 | Parcial, homologación A/B | Se incorpora interfaz administrativa y API de notas de crédito/débito A/B asociadas a una factura original autorizada, con PDF histórico, desglose tributario explícito y clave idempotente. El backend bloquea el ambiente de producción. No calcula impuestos ni aprueba la causa fiscal; los importes deben ser revisados profesionalmente. Las notas C siguen bloqueadas por discrepancia documental oficial. Falta homologación real, revisión tributaria y completar conciliación de ajustes externos. |
+| A06 | Parcial | La conexión se bloquea al crear o renovar el ticket y se prueban trabajadores PostgreSQL. Falta validar concurrencia real de la credencial delegada ante WSAA. |
+| A07 | Parcial | Se exige RSA y se rechazan certificados autofirmados; no se valida la cadena de confianza ni la revocación. Una validación local no acredita autorización de ARCA. |
+| A08 | Parcial | Se valida CUIT del receptor y no se descartan caracteres inválidos. CUIL/CDI y reglas de identificación requieren revisión oficial y tributaria. |
+| A09 | Parcial | Los resúmenes y eventos redactan campos sensibles anidados. Falta revisar ecos de secretos dentro de textos libres y logs de infraestructura. |
+| A10 | Parcial | El asistente diferencia ticket WSAA de WSFE y exige sucursal para puntos; no conserva evidencia fechada de WSFE ni acredita homologación. |
+| A11 | Parcial | Nueva revisión `20261204_01_fiscal_tenant_fk` comprueba inconsistencias y establece integridad multiempresa. Debe revisarse el esquema productivo y cualquier dato inconsistente antes del despliegue. |
+| A12 | Parcial | Se agregó acceso administrativo a conciliación. Los bloqueos sin intento persistido permanecen bloqueados y requieren revisión manual; no se liberan por antigüedad. |
+| A13 | Parcial | CI incluye explícitamente escenarios fiscales PostgreSQL. El resultado remoto y una demostración controlada de fallo del workflow todavía deben verificarse. |
+
+Comandos de validación local con datos sintéticos: `python -m pytest -q tests/fiscal tests/test_fiscal_center_ux.py tests/test_sales_services.py` y, contra una base PostgreSQL local descartable cuyo nombre incluya `test`, `python -m pytest -q tests/postgresql_fiscal_scenarios.py tests/postgresql_fiscal_history_guards.py tests/postgresql_fiscal_recovery.py`. Nunca usar una base ni certificados reales.
+
+La migración nueva aborta si detecta relaciones históricas entre empresas incompatibles; no corrige ni borra registros. Antes de desplegar se requiere copia restaurable verificada, diagnóstico de inconsistencias, revisión del esquema efectivo y plan de rollback. El downgrade elimina las nuevas restricciones, no revierte documentos fiscales ni autoriza reenvíos. Las claves Fernet y sus versiones históricas deben conservarse separadamente del backup. No activar producción ni emitir CAE hasta completar homologación, revisión independiente y aprobación tributaria.
+
+
+### A05 — Notas de crédito y débito: alcance inicial
+
+Se implementa una interfaz administrativa y un endpoint autenticado para emitir en homologación una nota asociada a una factura A/B autorizada generada en la misma empresa, conexión, CUIT y ambiente. El servicio rechaza explícitamente cualquier conexión de producción hasta que una revisión independiente autorice esa etapa. Las notas sobre facturas C se rechazan hasta resolver la diferencia documental oficial: la página de consideraciones indica los códigos 02, 03, 07 y 08; el manual WSFEv1 v4.8 también enumera 12 y 13 como notas C:
+`POST /facturacion/arca/api/comprobantes/<id_fiscal_original>/nota`.
+
+Contrato JSON:
+- `kind`: `credit` o `debit`.
+- `reason_code`: uno de `refund`, `price_adjustment`, `discount`, `billing_error` o `other`; se registra en AuditLog.
+- `idempotency_key`: identificador estable de 8 a 96 caracteres; debe reutilizarse ante respuestas indeterminadas.
+- `amounts`: desglose explícito `ImpTotal`, `ImpTotConc`, `ImpNeto`, `ImpOpEx`, `ImpIVA`, `ImpTrib`, y los grupos `Iva`/`Tributos` cuando correspondan.
+- Para `credit`, `confirm_no_external_adjustments=true` es obligatorio. El operador debe revisar en ARCA que no existan otras notas/ajustes externos sobre el original.
+- La interfaz de composición se ofrece solo cuando el comprobante original y la conexión activa pertenecen a homologación. El backend vuelve a validar el ambiente; no alcanza con ocultar el botón.
+- La API también exige un código de motivo administrativo permitido, registrado en AuditLog. El texto libre no se incorpora al historial fiscal.
+
+La implementación asocia exactamente una factura original de la misma clase y copia CUIT, punto de venta, número y fecha del original. La nota conserva la fotografía histórica del emisor/receptor y se identifica como comprobante de ajuste en el PDF. No infiere importes, IVA, descuentos, devoluciones ni causa legal. El control de saldo de notas de crédito cubre las notas registradas en StockArMobile; la confirmación del operador y la validación final de ARCA son necesarias para detectar ajustes emitidos fuera del sistema.
+
+Este alcance inicial incluye una pantalla gráfica administrativa para una factura original por nota, con importe y desglose tributario explícitos; no ofrece asociación de múltiples originales ni conciliación automática de notas externas. El control de saldo considera las notas locales y no puede descubrir por sí solo notas externas. La confirmación administrativa no reemplaza esa consulta. No se considera aprobado fiscalmente hasta validar manuales vigentes, XSD de NC/ND, respuestas de homologación y revisión profesional de las reglas aplicables.
+
+Fuentes oficiales consultadas: [ARCA — Consideraciones para la solicitud](https://www.arca.gob.ar/fe/emision-autorizacion/consideraciones.asp) y [Manual para el desarrollador WSFEv1 v4.8](https://www.arca.gob.ar/fe/ayuda/documentos/wsfev1-RG-4291.pdf). La discrepancia sobre notas C se mantiene abierta y requiere confirmación escrita antes de habilitarlas.

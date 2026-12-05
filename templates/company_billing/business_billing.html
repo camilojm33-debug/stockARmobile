@@ -108,6 +108,74 @@
                 {% if row.fiscal_status_key == 'authorized' and row.fiscal_document_id %}
                 <a class="btn btn-sm btn-outline-success" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=row.fiscal_document_id) }}">PDF ARCA</a>
                 {% endif %}
+                {% if row.fiscal_notes %}
+                <div class="d-inline-flex flex-wrap gap-1 align-items-center">
+                  {% for note in row.fiscal_notes %}
+                  <span class="badge {% if note.status == 'authorized' %}text-bg-success{% elif note.status in ['pending', 'unknown'] %}text-bg-warning{% else %}text-bg-secondary{% endif %}">
+                    {{ {2: 'ND A', 3: 'NC A', 7: 'ND B', 8: 'NC B'}.get(note.cbte_tipo, 'Nota') }} · {{ note.status }}
+                  </span>
+                  {% if note.status == 'authorized' %}
+                  <a class="btn btn-sm btn-outline-success" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=note.id) }}">PDF nota</a>
+                  {% endif %}
+                  {% endfor %}
+                </div>
+                {% endif %}
+                {% if is_admin and row.fiscal_status_key == 'authorized' and row.fiscal_document_id
+                      and row.fiscal_document_environment == 'homologacion'
+                      and row.fiscal_document_cbte_tipo in [1, 6]
+                      and not row.fiscal_note_unresolved %}
+                <details class="d-inline-block align-middle">
+                  <summary class="btn btn-sm btn-outline-warning">NC / ND</summary>
+                  <form class="card card-body mt-2 shadow-sm" style="min-width: 310px; max-width: 440px;"
+                        data-adjustment-note-form
+                        data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_adjustment_note', original_document_id=row.fiscal_document_id) }}"
+                        data-fiscal-csrf="{{ csrf_token() }}"
+                        data-original-document-id="{{ row.fiscal_document_id }}">
+                    <p class="small mb-2">
+                      Solo homologación. Cargá los importes y alícuotas aprobados por el profesional tributario.
+                      StockArMobile no calcula impuestos ni determina la causa fiscal del ajuste.
+                    </p>
+                    <label class="form-label small">Tipo de nota</label>
+                    <select class="form-select form-select-sm mb-2" name="kind" required>
+                      <option value="credit">Nota de crédito</option>
+                      <option value="debit">Nota de débito</option>
+                    </select>
+                    <label class="form-label small">Motivo administrativo</label>
+                    <select class="form-select form-select-sm mb-2" name="reason_code" required>
+                      <option value="">Seleccionar…</option>
+                      <option value="refund">Devolución</option>
+                      <option value="price_adjustment">Ajuste de precio</option>
+                      <option value="discount">Bonificación</option>
+                      <option value="billing_error">Error de facturación</option>
+                      <option value="other">Otro motivo</option>
+                    </select>
+                    <div class="row g-2">
+                      {% for field, label in [('ImpTotal','Total'),('ImpTotConc','No gravado'),('ImpNeto','Neto gravado'),('ImpOpEx','Exento'),('ImpIVA','IVA'),('ImpTrib','Tributos')] %}
+                      <div class="col-6">
+                        <label class="form-label small">{{ label }}</label>
+                        <input class="form-control form-control-sm" type="number" min="0" step="0.01"
+                               name="{{ field }}" required>
+                      </div>
+                      {% endfor %}
+                    </div>
+                    <label class="form-label small mt-2">Detalle de alícuotas IVA (JSON, cuando corresponda)</label>
+                    <textarea class="form-control form-control-sm mb-2" name="Iva" rows="2"
+                              placeholder='{"AlicIva":[{"Id":5,"BaseImp":"100.00","Importe":"21.00"}]}'></textarea>
+                    <label class="form-label small">Detalle de tributos (JSON, cuando corresponda)</label>
+                    <textarea class="form-control form-control-sm mb-2" name="Tributos" rows="2"
+                              placeholder='{"Tributo":[{"Id":99,"Desc":"Tributo","BaseImp":"100","Alic":"3","Importe":"3"}]}'></textarea>
+                    <label class="form-check small mb-2">
+                      <input class="form-check-input" type="checkbox" name="confirm_no_external_adjustments">
+                      <span class="form-check-label">Para NC: revisé ARCA y no hay otros ajustes externos sobre la factura.</span>
+                    </label>
+                    <button class="btn btn-sm btn-warning" type="submit">Emitir nota en homologación</button>
+                    <div class="small mt-2" data-adjustment-note-feedback role="status" aria-live="polite"></div>
+                  </form>
+                </details>
+                {% endif %}
+                {% if row.fiscal_previous_document and row.fiscal_previous_document.status == 'authorized' %}
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=row.fiscal_previous_document.id) }}">PDF {{ row.fiscal_previous_document.environment|capitalize }}</a>
+                {% endif %}
                 {% if row.can_emit_fiscal and is_admin %}
                 <form class="d-inline" data-fiscal-issue-form data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_sale', sale_id=row.id) }}" data-fiscal-csrf="{{ csrf_token() }}">
                   <button class="btn btn-sm btn-outline-primary" type="submit">
@@ -407,8 +475,8 @@
         <ol class="arca-setup-list" id="arca-setup-list">
           <li class="arca-setup-step" data-setup-step="profile"><span class="arca-step-index">1</span><div><strong>Datos fiscales</strong><small>Identidad tributaria del emisor</small></div><span class="arca-step-state">Pendiente</span></li>
           <li class="arca-setup-step" data-setup-step="connection"><span class="arca-step-index">2</span><div><strong>Conexión</strong><small>Modalidad y ambiente ARCA</small></div><span class="arca-step-state">Pendiente</span></li>
-          <li class="arca-setup-step" data-setup-step="certificate"><span class="arca-step-index">3</span><div><strong>Credenciales</strong><small>Certificado y clave validados</small></div><span class="arca-step-state">Pendiente</span></li>
-          <li class="arca-setup-step" data-setup-step="authentication"><span class="arca-step-index">4</span><div><strong>Autenticación</strong><small>Prueba real de WSAA y WSFEv1</small></div><span class="arca-step-state">Pendiente</span></li>
+          <li class="arca-setup-step" data-setup-step="certificate"><span class="arca-step-index">3</span><div><strong>Credenciales</strong><small>Validación local y vigencia</small></div><span class="arca-step-state">Pendiente</span></li>
+          <li class="arca-setup-step" data-setup-step="authentication"><span class="arca-step-index">4</span><div><strong>Ticket WSAA</strong><small>Ticket vigente; WSFE se verifica por separado</small></div><span class="arca-step-state">Pendiente</span></li>
           <li class="arca-setup-step" data-setup-step="points"><span class="arca-step-index">5</span><div><strong>Puntos de venta</strong><small>Sincronizar y vincular sucursales</small></div><span class="arca-step-state">Pendiente</span></li>
         </ol>
       </div></div></div>
@@ -430,7 +498,8 @@
         </div>
         <div class="arca-status-panel mb-4" aria-live="polite">
           <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start"><div><span class="arca-eyebrow">ESTADO ACTUAL</span><h4 class="h6 fw-bold mb-1">Diagnóstico de conexión</h4><div id="arca-status" class="text-muted">Consultando estado…</div></div><span class="arca-status-indicator" id="arca-status-indicator">Verificando</span></div>
-          <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-outline-primary" id="arca-test-connection" type="button"><i class="bi bi-activity me-1"></i>Probar conexión con ARCA</button><button class="btn btn-outline-secondary" id="arca-sync-pos" type="button"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar puntos de venta</button><button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button></div>
+          <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-outline-primary" id="arca-test-connection" type="button"><i class="bi bi-activity me-1"></i>Probar conexión con ARCA</button><button class="btn btn-outline-secondary" id="arca-sync-pos" type="button"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar puntos de venta</button><button class="btn btn-outline-secondary" id="arca-recover-lock" type="button"><i class="bi bi-shield-check me-1"></i>Conciliar bloqueo fiscal</button><button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button></div>
+          <label class="form-label small mt-2" for="arca-recovery-reason">Motivo de conciliación</label><select class="form-select form-select-sm" id="arca-recovery-reason"><option value="">Seleccionar motivo</option><option value="resultado_indeterminado">Resultado indeterminado</option><option value="proceso_interrumpido">Proceso interrumpido</option><option value="verificacion_manual">Verificación manual</option></select>
           <div class="form-text mt-2">La prueba consulta WSAA y WSFEv1 en el ambiente elegido. Si falla, el sistema mostrará el diagnóstico devuelto por ARCA.</div>
         </div>
         <div id="arca-own-credential-panel" class="arca-credential-panel mb-4">
@@ -489,7 +558,7 @@
       let data = {};
       try { data = await response.json(); } catch (_error) {}
       if (!response.ok || data.success === false) {
-        throw new Error(data.error || "No se pudo completar la operación.");
+        throw new Error(data.error || (data.status ? "Resultado de conciliación: " + data.status : "No se pudo completar la operación."));
       }
       return data;
     }
@@ -512,9 +581,9 @@
       const complete = {
         profile: fiscalProfileComplete,
         connection: Boolean(data.configured),
-        certificate: Boolean(credential),
+        certificate: Boolean(credential && credential.not_after && Date.parse(credential.not_after + 'Z') > Date.now()),
         authentication: Boolean(data.wsaa_authenticated),
-        points: points.some(point => point.active)
+        points: points.some(point => point.active && point.branch_id)
       };
       const ordered = ["profile", "connection", "certificate", "authentication", "points"];
       const completedCount = ordered.filter(key => complete[key]).length;
@@ -546,7 +615,7 @@
         nextLink.href = next.href;
       } else {
         nextTitle.textContent = "La configuración base está completa";
-        nextDetail.textContent = "Las cinco etapas están completadas. Mantené el certificado vigente y repetí el diagnóstico cuando renueves credenciales o cambies la configuración.";
+        nextDetail.textContent = "Los datos básicos están completos. Esto no acredita una consulta WSFE vigente ni la homologación fiscal.";
         nextLink.textContent = "Ver diagnóstico de conexión →";
         nextLink.href = "#arca-status";
       }
@@ -554,7 +623,7 @@
       document.getElementById("arca-metric-profile").textContent = fiscalProfileComplete ? "Datos básicos cargados" : "Pendiente de completar";
       document.getElementById("arca-metric-connection").textContent = data.configured ? (connection.status === "ready" ? "Configurada" : "Pendiente") : "Sin configurar";
       document.getElementById("arca-metric-mode").textContent = data.configured ? ((connection.mode === "delegated" ? "Operador delegado" : "Certificado propio") + " · " + (connection.environment || "")) : "Elegí una modalidad";
-      document.getElementById("arca-metric-certificate").textContent = credential ? "Validado" : "Pendiente";
+      document.getElementById("arca-metric-certificate").textContent = complete.certificate ? "Validación local" : "Pendiente o vencido";
       document.getElementById("arca-metric-expiry").textContent = credential ? ("Vence " + (credential.not_after || "fecha no disponible")) : "Sin certificado cargado";
       document.getElementById("arca-metric-points").textContent = points.length ? (points.length + " sincronizados") : "Sin sincronizar";
       document.getElementById("arca-pos-count").textContent = points.length + (points.length === 1 ? " punto sincronizado" : " puntos sincronizados");
@@ -814,6 +883,23 @@
       }
     });
 
+    document.getElementById("arca-recover-lock").addEventListener("click", async event => {
+      const reason = document.getElementById("arca-recovery-reason").value;
+      if (!reason) { setStatus("Seleccioná un motivo para la conciliación.", "error"); return; }
+      if (!window.confirm("Se consultará el estado del bloqueo fiscal. Los resultados indeterminados no se liberan automáticamente. ¿Continuar?")) return;
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const data = await api("/recuperar-bloqueo", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({reason})});
+        await refresh();
+        setStatus("Resultado de conciliación: " + data.status + (data.environment ? " · " + data.environment : ""), data.success ? "success" : "error");
+      } catch (error) {
+        setStatus(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+
     refresh();
   })();
   </script>
@@ -875,7 +961,7 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
       if (data.status === "unknown" || response.status === 202) {
         alert(data.error || "La respuesta de ARCA es indeterminada. No vuelvas a emitir otra vez; usá Consultar ARCA.");
       } else if (data.success) {
-        alert("Comprobante autorizado. CAE: " + data.cae + (data.cae_due_date ? "\nVencimiento CAE: " + data.cae_due_date : ""));
+        alert("Comprobante autorizado en " + (data.environment || "ambiente no informado") + ". CAE: " + data.cae + (data.cae_due_date ? "\nVencimiento CAE: " + data.cae_due_date : ""));
         window.location.reload();
       } else {
         alert(data.error || data.message || "ARCA rechazó la solicitud. Revisá la información fiscal de la venta.");
@@ -886,6 +972,101 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
     } finally {
       button.disabled = false;
       button.textContent = original;
+    }
+  });
+});
+
+document.querySelectorAll("[data-adjustment-note-form]").forEach(form => {
+  const id = form.dataset.originalDocumentId;
+  const storageKey = "stockarmobile:arca-note:" + id + ":" + form.querySelector('[name="kind"]').value;
+  const kindSelect = form.querySelector('[name="kind"]');
+  kindSelect.addEventListener("change", () => {
+    form.dataset.noteStorageKey = "stockarmobile:arca-note:" + id + ":" + kindSelect.value;
+  });
+  form.dataset.noteStorageKey = storageKey;
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const feedback = form.querySelector("[data-adjustment-note-feedback]");
+    const button = form.querySelector('button[type="submit"]');
+    const kind = kindSelect.value;
+    const keyName = "stockarmobile:arca-note:" + id + ":" + kind;
+    let idempotencyKey = localStorage.getItem(keyName);
+    if (!idempotencyKey) {
+      idempotencyKey = (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID().replace(/-/g, "")
+        : ("note" + Date.now() + Math.random().toString(36).slice(2, 14));
+      localStorage.setItem(keyName, idempotencyKey);
+    }
+    if (kind === "credit" && !form.querySelector('[name="confirm_no_external_adjustments"]').checked) {
+      feedback.textContent = "Antes de emitir una NC, verificá en ARCA si existen ajustes externos y confirmá la revisión.";
+      return;
+    }
+    const amounts = {};
+    ["ImpTotal", "ImpTotConc", "ImpNeto", "ImpOpEx", "ImpIVA", "ImpTrib"].forEach(field => {
+      amounts[field] = form.querySelector('[name="' + field + '"]').value;
+    });
+    for (const field of ["Iva", "Tributos"]) {
+      const raw = form.querySelector('[name="' + field + '"]').value.trim();
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("object");
+        amounts[field] = parsed;
+      } catch (_) {
+        feedback.textContent = "El detalle " + field + " no es un JSON válido.";
+        return;
+      }
+    }
+    if (!window.confirm("Se enviará una nota fiscal al ambiente de HOMOLOGACIÓN ARCA. Confirmá que el desglose fue revisado por el profesional tributario.")) return;
+    button.disabled = true;
+    button.textContent = "Procesando…";
+    feedback.textContent = "Procesando solicitud…";
+    try {
+      const response = await fetch(form.dataset.fiscalUrl, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": form.dataset.fiscalCsrf,
+          "X-CSRF-Token": form.dataset.fiscalCsrf,
+          "Accept": "application/json"
+        },
+        body: JSON.stringify({
+          kind,
+          reason_code: form.querySelector('[name="reason_code"]').value,
+          amounts,
+          idempotency_key: idempotencyKey,
+          confirm_no_external_adjustments: form.querySelector('[name="confirm_no_external_adjustments"]').checked
+        })
+      });
+      const data = await response.json();
+      if (data.status === "unknown" || data.status === "pending" || response.status === 202) {
+        feedback.textContent = data.error || "Resultado indeterminado. No cambies los importes ni uses otra clave. Conciliá este intento con ARCA.";
+      } else if (data.status === "authorized" && data.success) {
+        localStorage.removeItem(keyName);
+        feedback.textContent = "Nota autorizada. CAE: " + data.cae;
+        if (data.pdf_url) {
+          const link = document.createElement("a");
+          link.href = data.pdf_url;
+          link.textContent = " Descargar PDF";
+          link.className = "ms-2";
+          link.target = "_blank";
+          link.rel = "noopener";
+          feedback.appendChild(link);
+        }
+        window.setTimeout(() => window.location.reload(), 1800);
+      } else if (data.status === "rejected" || response.status === 422) {
+        localStorage.removeItem(keyName);
+        feedback.textContent = data.error || "ARCA rechazó la nota. Revisá las observaciones antes de preparar un intento nuevo.";
+      } else {
+        feedback.textContent = data.error || "No se pudo emitir la nota. Conservá la misma clave al consultar el estado.";
+      }
+    } catch (error) {
+      feedback.textContent = "No se pudo confirmar el resultado. Conservá la misma clave y el mismo desglose al consultar el estado; no generes otra nota.";
+    } finally {
+      button.disabled = false;
+      button.textContent = "Emitir nota en homologación";
     }
   });
 });
