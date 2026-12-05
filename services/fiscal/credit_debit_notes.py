@@ -261,7 +261,12 @@ class FiscalCreditDebitNoteService:
         note_total = Decimal(str(payload["FeDetReq"]["FECAEDetRequest"][0]["ImpTotal"]))
 
         related_notes = FiscalDocument.query.filter_by(
-            company_id=int(company_id), source_type=source_type, source_id=original.id,
+            company_id=int(company_id),
+            connection_id=connection.id,
+            issuer_cuit=connection.issuer_cuit,
+            environment=connection.environment,
+            source_type=source_type,
+            source_id=original.id,
         ).all()
         for prior in related_notes:
             if prior.idempotency_key != idempotency_key and prior.status in {"pending", "unknown"}:
