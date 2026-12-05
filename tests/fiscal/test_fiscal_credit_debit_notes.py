@@ -124,3 +124,65 @@ def test_wsfe_validator_rejects_association_with_different_invoice_class():
     detail["CbtesAsoc"]["CbteAsoc"][0]["Tipo"] = 1
     with pytest.raises(FiscalAuthorizationError, match="misma clase"):
         validate_invoice_request(payload)
+
+
+
+@pytest.mark.parametrize(
+    ("kind", "original_type", "note_type"),
+    [
+        ("debit", 1, 2), ("credit", 1, 3),
+        ("debit", 6, 7), ("credit", 6, 8),
+        ("debit", 11, 12), ("credit", 11, 13),
+    ],
+)
+def test_credit_debit_note_soap_xml_validates_against_official_wsfe_xsd(kind, original_type, note_type):
+    from pathlib import Path
+    import xml.etree.ElementTree as ET
+    import xmlschema
+
+    from services.fiscal.wsfev1_client import WSFEv1Client
+
+    amounts = _amounts()
+    if original_type == 11:
+        amounts = {
+            "ImpTotal": "121.00", "ImpTotConc": "0.00", "ImpNeto": "121.00",
+            "ImpOpEx": "0.00", "ImpIVA": "0.00", "ImpTrib": "0.00",
+        }
+    payload = FiscalCreditDebitNoteService.build_payload(
+        original_document=_original(original_type),
+        kind=kind,
+        amounts=amounts,
+        issued_on=date(2026, 12, 4),
+    )
+    assert payload["FeCabReq"]["CbteTipo"] == note_type
+
+    class FakeResponse:
+        content = b"<Envelope><FECAESolicitarResult /></Envelope>"
+
+        def raise_for_status(self):
+            return None
+
+    class FakeSession:
+        def post(self, url, *, data, headers, timeout):
+            self.body = data
+            return FakeResponse()
+
+    session = FakeSession()
+    client = WSFEv1Client(environment="homologacion", session=session)
+    client.request_cae(
+        auth={"Token": "synthetic", "Sign": "synthetic", "Cuit": "20123456786"},
+        payload=payload,
+    )
+    envelope = ET.fromstring(session.body)
+    operation = envelope.find(".//{http://ar.gov.afip.dif.FEV1/}FECAESolicitar")
+    assert operation is not None
+
+    wsdl = ET.parse(Path(__file__).with_name("wsfev1_homologacion.wsdl"))
+    schema_node = next(
+        node for node in wsdl.iter()
+        if node.tag == "{http://www.w3.org/2001/XMLSchema}schema"
+    )
+    schema_node.set("xmlns:s", "http://www.w3.org/2001/XMLSchema")
+    schema_node.set("xmlns:tns", "http://ar.gov.afip.dif.FEV1/")
+    schema = xmlschema.XMLSchema(ET.tostring(schema_node, encoding="unicode"))
+    schema.validate(operation)

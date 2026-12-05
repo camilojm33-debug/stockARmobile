@@ -123,9 +123,8 @@ def validate_invoice_request(payload: dict) -> dict:
         raise FiscalAuthorizationError("CUIT, CUIL y CDI deben tener 11 dígitos.")
     if document_type == 96 and not 7 <= len(str(document_number)) <= 8:
         raise FiscalAuthorizationError("El DNI debe tener 7 u 8 dígitos.")
-    cbte_type = int(header.get("CbteTipo") or 0)
-    if cbte_type not in {1, 2, 3, 6, 7, 8, 11, 12, 13}:
-        raise FiscalAuthorizationError("Esta integración admite Facturas y Notas de Crédito/Débito A, B o C.")
+    if int(header.get("CbteTipo") or 0) not in {1, 6, 11}:
+        raise FiscalAuthorizationError("Esta integración solo admite Factura A, B o C.")
     if concept in {2, 3}:
         for field in ("FchServDesde", "FchServHasta", "FchVtoPago"):
             try:
@@ -144,38 +143,12 @@ def validate_invoice_request(payload: dict) -> dict:
         return value if isinstance(value, list) else []
 
     document_type = int(header.get("CbteTipo"))
-    note_association_types = {2: 1, 3: 1, 7: 6, 8: 6, 12: 11, 13: 11}
-    if document_type in note_association_types:
-        associated_rows = rows_from(row.get("CbtesAsoc"), "CbteAsoc")
-        if len(associated_rows) != 1:
-            raise FiscalAuthorizationError("Cada nota debe identificar exactamente un comprobante original autorizado.")
-        associated = associated_rows[0]
-        required_association = ("Tipo", "PtoVta", "Nro", "Cuit", "CbteFch")
-        if any(associated.get(field) in (None, "") for field in required_association):
-            raise FiscalAuthorizationError("El comprobante asociado requiere tipo, punto de venta, número, CUIT y fecha.")
-        try:
-            if int(associated["Tipo"]) != note_association_types[document_type]:
-                raise FiscalAuthorizationError("La nota debe estar asociada a una factura de la misma clase A, B o C.")
-            if int(associated["PtoVta"]) < 1 or int(associated["Nro"]) < 1:
-                raise FiscalAuthorizationError("El punto de venta y número del comprobante asociado deben ser positivos.")
-            associated_cuit = str(associated["Cuit"])
-            if len(associated_cuit) != 11 or not associated_cuit.isascii() or not associated_cuit.isdigit():
-                raise FiscalAuthorizationError("La CUIT del comprobante asociado no es válida.")
-            datetime.strptime(str(associated["CbteFch"]), "%Y%m%d")
-        except (TypeError, ValueError) as exc:
-            if isinstance(exc, FiscalAuthorizationError):
-                raise
-            raise FiscalAuthorizationError("Los datos del comprobante asociado no son válidos.") from exc
-        if amounts["ImpTotal"] <= 0:
-            raise FiscalAuthorizationError("Una nota de crédito o débito debe tener un importe total positivo.")
-    elif row.get("CbtesAsoc"):
-        raise FiscalAuthorizationError("Las facturas de este flujo no admiten asociaciones de comprobantes.")
     iva_rows = rows_from(row.get("Iva"), "AlicIva")
-    if document_type in {11, 12, 13}:
+    if document_type == 11:
         if iva_rows or amounts["ImpIVA"] != 0 or amounts["ImpOpEx"] != 0 or amounts["ImpTotConc"] != 0:
-            raise FiscalAuthorizationError("Los comprobantes clase C exigen ImpIVA, ImpOpEx e ImpTotConc en cero y no admiten detalle Iva.")
+            raise FiscalAuthorizationError("Factura C exige ImpIVA, ImpOpEx e ImpTotConc en cero y no admite detalle Iva.")
         if abs(amounts["ImpTotal"] - (amounts["ImpNeto"] + amounts["ImpTrib"])) > Decimal("0.02"):
-            raise FiscalAuthorizationError("Para comprobantes clase C, ImpTotal debe coincidir con ImpNeto más tributos.")
+            raise FiscalAuthorizationError("Para Factura C, ImpTotal debe coincidir con ImpNeto más tributos.")
     else:
         if amounts["ImpIVA"] > 0 and not iva_rows:
             raise FiscalAuthorizationError("ImpIVA es mayor que cero y falta el detalle Iva.AlicIva.")
@@ -234,7 +207,6 @@ def validate_invoice_request(payload: dict) -> dict:
     for container, row_name, fields in (
         ("Iva", "AlicIva", ("Id", "BaseImp", "Importe")),
         ("Tributos", "Tributo", ("Id", "Desc", "BaseImp", "Alic", "Importe")),
-        ("CbtesAsoc", "CbteAsoc", ("Tipo", "PtoVta", "Nro", "Cuit", "CbteFch")),
     ):
         group = ordered_detail.get(container)
         if isinstance(group, dict) and row_name in group:

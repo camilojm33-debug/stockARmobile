@@ -7155,7 +7155,7 @@ def arca_fiscal_issue_sale(sale_id):
 @bp.post("/facturacion/arca/api/comprobantes/<int:original_document_id>/nota")
 @business_billing_admin_required
 def arca_fiscal_issue_adjustment_note(original_document_id):
-    from app import db
+    from app import AuditLog, db
     from services.fiscal.credit_debit_notes import FiscalCreditDebitNoteService
     from services.fiscal.exceptions import FiscalAuthorizationUnknown, FiscalError
 
@@ -7170,6 +7170,18 @@ def arca_fiscal_issue_adjustment_note(original_document_id):
             "error": "Verificá en ARCA los ajustes emitidos fuera de StockArMobile y confirmá esa revisión antes de emitir.",
         }), 400
     try:
+        db.session.add(AuditLog(
+            action="fiscal_adjustment_note_requested",
+            entity="fiscal_document",
+            company_id=company_id,
+            user_id=current_user.id,
+            detail=(
+                f"tipo={kind}; comprobante_original_id={int(original_document_id)}; "
+                f"revision_ajustes_externos_confirmada={payload.get('confirm_no_external_adjustments') is True}"
+            ),
+            ip_address=request.remote_addr,
+        ))
+        db.session.commit()
         document = FiscalCreditDebitNoteService.issue(
             db.session,
             company_id=int(company_id),
