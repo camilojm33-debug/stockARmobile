@@ -31,7 +31,7 @@ def _original(cbte_type=6):
         id=91, company_id=8, connection_id=4, branch_id=2, source_type="sale",
         status="authorized", cae="12345678901234", environment="homologacion",
         issuer_cuit="20123456786", cbte_tipo=cbte_type, pos_number=7,
-        cbte_number=4, total_amount=Decimal("121.00"), currency_code="PES",
+        cbte_number=4, receiver_doc_type=99, receiver_doc_number="0", total_amount=Decimal("121.00"), currency_code="PES",
         exchange_rate=Decimal("1"), request_payload_json=json.dumps(payload, default=str),
     )
 
