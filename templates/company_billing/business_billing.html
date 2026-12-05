@@ -513,6 +513,9 @@
             <div class="col-sm-auto">
               <button class="btn btn-outline-primary" id="arca-verify-homologation-pos" type="button">Verificar punto en homologación</button>
             </div>
+            <div class="col-sm-auto">
+              <button class="btn btn-success d-none" id="arca-register-homologation-pos" type="button">Registrar punto verificado en StockArMobile</button>
+            </div>
           </div>
         </div>
         <div id="arca-own-credential-panel" class="arca-credential-panel mb-4">
@@ -553,6 +556,8 @@
     const progressFeedbackNode = document.getElementById("arca-progress-feedback");
     const environmentSelect = document.getElementById("arca-environment");
     const homologationPosCheckPanel = document.getElementById("arca-homologation-pos-preflight");
+    const registerHomologationPosButton = document.getElementById("arca-register-homologation-pos");
+    let verifiedHomologationPosNumber = null;
     const fiscalProfileComplete = {{ (arca_profile_complete and true)|tojson }};
     const stepDefinitions = [
       {key:"profile", title:"Completá los datos fiscales", detail:"Ingresá CUIT, razón social y condición frente al IVA según la constancia de inscripción.", href:"{{ url_for('company_billing.business_billing_hub', tab='fiscal') }}", action:"Completar datos fiscales"},
@@ -643,6 +648,10 @@
     function updateHomologationPosCheckView() {
       const isHomologation = environmentSelect && environmentSelect.value === "homologacion";
       if (homologationPosCheckPanel) homologationPosCheckPanel.classList.toggle("d-none", !isHomologation);
+      if (!isHomologation && registerHomologationPosButton) {
+        verifiedHomologationPosNumber = null;
+        registerHomologationPosButton.classList.add("d-none");
+      }
     }
 
     function updateSetupWizard(data) {
@@ -963,6 +972,8 @@
       const button = event.currentTarget;
       const input = document.getElementById("arca-homologation-pos-number");
       const posNumber = Number(input.value);
+      verifiedHomologationPosNumber = null;
+      registerHomologationPosButton.classList.add("d-none");
       if (!Number.isInteger(posNumber) || posNumber < 1 || posNumber > 99998) {
         setStatus("Ingresá un punto de venta entre 1 y 99998.", "error");
         return;
@@ -979,7 +990,42 @@
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({pos_number: posNumber})
         });
-        await finishSetupOperation(data.message, "success");
+        verifiedHomologationPosNumber = posNumber;
+        registerHomologationPosButton.classList.remove("d-none");
+        await finishSetupOperation(data.message + " Ya podés registrarlo en StockArMobile para asignarlo a una sucursal.", "success");
+      } catch (error) {
+        failSetupOperation(error);
+      } finally {
+        restoreButton(button);
+      }
+    });
+
+    document.getElementById("arca-homologation-pos-number").addEventListener("input", () => {
+      verifiedHomologationPosNumber = null;
+      registerHomologationPosButton.classList.add("d-none");
+    });
+
+    registerHomologationPosButton.addEventListener("click", async event => {
+      const button = event.currentTarget;
+      const input = document.getElementById("arca-homologation-pos-number");
+      const posNumber = Number(input.value);
+      if (verifiedHomologationPosNumber !== posNumber || environmentSelect.value !== "homologacion") {
+        setStatus("Volvé a verificar el punto en homologación antes de registrarlo.", "error");
+        registerHomologationPosButton.classList.add("d-none");
+        return;
+      }
+      if (!window.confirm("Se registrará el punto " + String(posNumber).padStart(5, "0") + " únicamente en StockArMobile, después de verificarlo otra vez con ARCA homologación. No se modificará el padrón de ARCA ni se emitirá ningún comprobante. ¿Continuar?")) return;
+      beginSetupOperation("points", "Registrando punto local…", "Verificando nuevamente con ARCA y creando la asociación local en StockArMobile…");
+      setButtonBusy(button, "Registrando…");
+      try {
+        const data = await api("/puntos-de-venta/registrar-verificado-homologacion", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({pos_number: posNumber})
+        });
+        verifiedHomologationPosNumber = null;
+        registerHomologationPosButton.classList.add("d-none");
+        await finishSetupOperation(data.message + " Seleccioná ahora la sucursal correspondiente en la tabla de puntos de venta.");
       } catch (error) {
         failSetupOperation(error);
       } finally {
