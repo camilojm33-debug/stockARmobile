@@ -467,7 +467,7 @@
         <article class="arca-summary-card"><span class="arca-summary-label">Certificado</span><strong id="arca-metric-certificate">Pendiente</strong><small id="arca-metric-expiry">Sin certificado cargado</small></article>
         <article class="arca-summary-card"><span class="arca-summary-label">Puntos de venta</span><strong id="arca-metric-points">Sin sincronizar</strong><small>Consulta directa a WSFEv1</small></article>
       </div>
-      <div class="arca-progress-wrap"><div class="d-flex justify-content-between gap-2 align-items-center mb-2"><span class="fw-semibold">Avance de configuración</span><strong id="arca-progress-label">0 de 5 etapas</strong></div><div class="progress arca-progress" role="progressbar" aria-label="Progreso de configuración fiscal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="arca-progress-track"><div class="progress-bar" id="arca-progress-bar" style="width:0%"></div></div></div>
+      <div class="arca-progress-wrap"><div class="d-flex justify-content-between gap-2 align-items-center mb-2"><span class="fw-semibold">Avance de configuración</span><strong id="arca-progress-label">0 de 5 etapas</strong></div><div class="progress arca-progress" role="progressbar" aria-label="Progreso de configuración fiscal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0 de 5 etapas completadas" id="arca-progress-track"><div class="progress-bar" id="arca-progress-bar" style="width:0%"></div></div><div id="arca-progress-feedback" class="arca-progress-feedback small mt-2" role="status" aria-live="polite">El avance y el estado se actualizan automáticamente al completar cada acción.</div></div>
     </div>
     <div class="row g-3 mt-1 mb-4">
       <div class="col-xl-5"><div class="card app-card arca-step-card h-100"><div class="card-body p-4">
@@ -536,6 +536,8 @@
       {% endfor %}
     ];
     let currentState = null;
+    let activeSetupOperation = null;
+    const progressFeedbackNode = document.getElementById("arca-progress-feedback");
     const fiscalProfileComplete = {{ (arca_profile_complete and true)|tojson }};
     const stepDefinitions = [
       {key:"profile", title:"Completá los datos fiscales", detail:"Ingresá CUIT, razón social y condición frente al IVA según la constancia de inscripción.", href:"{{ url_for('company_billing.business_billing_hub', tab='fiscal') }}", action:"Completar datos fiscales"},
@@ -548,6 +550,7 @@
     async function api(path, options = {}) {
       const response = await fetch(base + path, {
         credentials: "same-origin",
+        cache: "no-store",
         ...options,
         headers: {
           "X-CSRFToken": csrf,
@@ -566,6 +569,54 @@
     function setStatus(message, kind = "info") {
       statusNode.className = kind === "error" ? "text-danger" : kind === "success" ? "text-success" : "text-muted";
       statusNode.textContent = message;
+    }
+
+    function setProgressFeedback(message, kind = "info") {
+      if (!progressFeedbackNode) return;
+      progressFeedbackNode.className = "arca-progress-feedback small mt-2" +
+        (kind === "error" ? " is-error" : kind === "success" ? " is-success" : kind === "warning" ? " is-warning" : " is-info");
+      progressFeedbackNode.textContent = message;
+    }
+
+    function beginSetupOperation(stepKey, label, message) {
+      activeSetupOperation = {stepKey, label};
+      setProgressFeedback(message, "info");
+      if (currentState) updateSetupWizard(currentState);
+    }
+
+    async function finishSetupOperation(message) {
+      const refreshed = await refresh();
+      activeSetupOperation = null;
+      if (currentState) updateSetupWizard(currentState);
+      const finalMessage = refreshed
+        ? message
+        : message + " La operación fue aceptada, pero no se pudo actualizar el estado; pulsá «Actualizar» para volver a consultar.";
+      setProgressFeedback(finalMessage, refreshed ? "success" : "warning");
+      setStatus(finalMessage, refreshed ? "success" : "info");
+    }
+
+    function failSetupOperation(error) {
+      activeSetupOperation = null;
+      if (currentState) updateSetupWizard(currentState);
+      const message = error && error.message ? error.message : "No se pudo completar la operación.";
+      setProgressFeedback(message, "error");
+      setStatus(message, "error");
+    }
+
+    function setButtonBusy(button, label) {
+      if (!button.dataset.originalHtml) button.dataset.originalHtml = button.innerHTML;
+      button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+      button.textContent = label;
+    }
+
+    function restoreButton(button) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+      if (button.dataset.originalHtml) {
+        button.innerHTML = button.dataset.originalHtml;
+        delete button.dataset.originalHtml;
+      }
     }
 
     function updateCredentialModeView() {
@@ -588,9 +639,17 @@
       const ordered = ["profile", "connection", "certificate", "authentication", "points"];
       const completedCount = ordered.filter(key => complete[key]).length;
       const percent = Math.round((completedCount / ordered.length) * 100);
-      document.getElementById("arca-progress-bar").style.width = percent + "%";
-      document.getElementById("arca-progress-label").textContent = completedCount + " de 5 etapas";
-      document.getElementById("arca-progress-track").setAttribute("aria-valuenow", String(percent));
+      const activeIndex = activeSetupOperation ? ordered.indexOf(activeSetupOperation.stepKey) : -1;
+      const displayPercent = activeIndex >= 0
+        ? Math.max(percent, Math.min(Math.round(((activeIndex + 0.72) / ordered.length) * 100), 98))
+        : percent;
+      document.getElementById("arca-progress-bar").style.width = displayPercent + "%";
+      document.getElementById("arca-progress-label").textContent = completedCount + " de 5 etapas" +
+        (activeSetupOperation ? " · " + activeSetupOperation.label : "");
+      const progressTrack = document.getElementById("arca-progress-track");
+      progressTrack.setAttribute("aria-valuenow", String(displayPercent));
+      progressTrack.setAttribute("aria-valuetext", completedCount + " de 5 etapas completadas" +
+        (activeSetupOperation ? "; " + activeSetupOperation.label : ""));
       document.getElementById("arca-step-counter").textContent = completedCount + "/5";
 
       const firstPending = ordered.find(key => !complete[key]);
@@ -598,10 +657,12 @@
         const item = document.querySelector('[data-setup-step="' + key + '"]');
         if (!item) return;
         const done = complete[key];
+        const running = Boolean(activeSetupOperation && activeSetupOperation.stepKey === key && !done);
         item.classList.toggle("is-complete", done);
-        item.classList.toggle("is-current", !done && key === firstPending);
+        item.classList.toggle("is-current", !done && (key === firstPending || running));
+        item.classList.toggle("is-running", running);
         const state = item.querySelector(".arca-step-state");
-        state.textContent = done ? "Completado" : key === firstPending ? "Siguiente" : "Pendiente";
+        state.textContent = done ? "Completado" : running ? "En curso…" : key === firstPending ? "Siguiente" : "Pendiente";
       });
 
       const next = stepDefinitions.find(item => item.key === firstPending);
@@ -721,15 +782,16 @@
         select.disabled = !point.active;
         select.addEventListener("change", async () => {
           select.disabled = true;
+          beginSetupOperation("points", "Guardando sucursal…", "Guardando la sucursal asociada al punto de venta…");
           try {
             await api("/puntos-de-venta/" + point.id + "/sucursal", {
               method: "PATCH",
               headers: {"Content-Type": "application/json"},
               body: JSON.stringify({branch_id: select.value || null})
             });
-            setStatus("Asignación de punto de venta actualizada.", "success");
+            await finishSetupOperation("Asignación del punto de venta guardada. Se actualizó el avance de configuración.");
           } catch (error) {
-            setStatus(error.message, "error");
+            failSetupOperation(error);
             select.value = point.branch_id ? String(point.branch_id) : "";
           } finally {
             select.disabled = !point.active;
@@ -776,22 +838,29 @@
     async function refresh() {
       try {
         const data = await api("/estado");
+        currentState = data;
         renderStatus(data);
         renderActivity(data.recent_activity || []);
+        return true;
       } catch (error) {
         setStatus(error.message, "error");
         const activity = document.getElementById("arca-activity-list");
         if (activity) activity.textContent = "No se pudo consultar la actividad fiscal.";
+        return false;
       }
     }
 
     modeSelect.addEventListener("change", updateCredentialModeView);
     updateCredentialModeView();
-    document.getElementById("arca-refresh-activity").addEventListener("click", refresh);
+    document.getElementById("arca-refresh-activity").addEventListener("click", async () => {
+      const refreshed = await refresh();
+      if (refreshed) setProgressFeedback("Estado y actividad fiscal actualizados desde el servidor.", "success");
+    });
 
     document.getElementById("arca-save-connection").addEventListener("click", async event => {
       const button = event.currentTarget;
-      button.disabled = true;
+      beginSetupOperation("connection", "Guardando conexión…", "Guardando la modalidad y el ambiente seleccionados…");
+      setButtonBusy(button, "Guardando…");
       try {
         const data = await api("/conexion", {
           method: "POST",
@@ -801,12 +870,12 @@
             environment: document.getElementById("arca-environment").value
           })
         });
-        setStatus("Conexión guardada. " + (data.status === "pending_credentials" ? "Cargá ahora el certificado correspondiente." : ""), "success");
-        await refresh();
+        await finishSetupOperation("Conexión guardada. " +
+          (data.status === "pending_credentials" ? "El siguiente paso es validar el certificado y la clave privada." : "La conexión quedó actualizada."));
       } catch (error) {
-        setStatus(error.message, "error");
+        failSetupOperation(error);
       } finally {
-        button.disabled = false;
+        restoreButton(button);
       }
     });
 
@@ -818,7 +887,8 @@
         setStatus("Seleccioná el certificado y la clave privada.", "error");
         return;
       }
-      button.disabled = true;
+      beginSetupOperation("certificate", "Validando certificado…", "Validando el certificado, el CUIT y la correspondencia de la clave privada…");
+      setButtonBusy(button, "Validando y guardando…");
       try {
         const [certificatePem, privateKeyPem] = await Promise.all([certificate.text(), privateKey.text()]);
         const data = await api("/credenciales", {
@@ -828,58 +898,57 @@
         });
         document.getElementById("arca-certificate-file").value = "";
         document.getElementById("arca-private-key-file").value = "";
-        setStatus("Credenciales validadas y guardadas cifradas. Huella: " + data.certificate_fingerprint, "success");
-        await refresh();
+        await finishSetupOperation("Credenciales validadas y guardadas cifradas. Los archivos se limpiaron del formulario por seguridad. Huella: " + data.certificate_fingerprint);
       } catch (error) {
-        setStatus(error.message, "error");
+        failSetupOperation(error);
       } finally {
-        button.disabled = false;
+        restoreButton(button);
       }
     });
 
     confirmButton.addEventListener("click", async () => {
       if (!window.confirm("Confirmá solo si ya realizaste la delegación formal del servicio WSFE en ARCA para esta CUIT emisora.")) return;
-      confirmButton.disabled = true;
+      beginSetupOperation("connection", "Confirmando delegación…", "Registrando la confirmación de la delegación en StockArMobile…");
+      setButtonBusy(confirmButton, "Confirmando…");
       try {
         await api("/delegacion/confirmar", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({confirm: true})
         });
-        setStatus("Delegación marcada como confirmada. La autorización real debe estar vigente en ARCA.", "success");
-        await refresh();
+        await finishSetupOperation("Delegación marcada como confirmada en StockArMobile. La autorización formal debe seguir vigente en ARCA.");
       } catch (error) {
-        setStatus(error.message, "error");
+        failSetupOperation(error);
       } finally {
-        confirmButton.disabled = false;
+        restoreButton(confirmButton);
       }
     });
 
     document.getElementById("arca-test-connection").addEventListener("click", async event => {
       const button = event.currentTarget;
-      button.disabled = true;
+      beginSetupOperation("authentication", "Probando WSAA y WSFEv1…", "Conectando con el ambiente de homologación: autenticación WSAA y consulta de WSFEv1…");
+      setButtonBusy(button, "Consultando ARCA…");
       try {
         const data = await api("/probar", {method: "POST"});
-        setStatus(data.message + " Ambiente: " + data.environment + " · Puntos detectados: " + data.available_points_count, "success");
-        await refresh();
+        await finishSetupOperation(data.message + " Ambiente: " + data.environment + " · Puntos detectados: " + data.available_points_count + ".");
       } catch (error) {
-        setStatus(error.message, "error");
+        failSetupOperation(error);
       } finally {
-        button.disabled = false;
+        restoreButton(button);
       }
     });
 
     document.getElementById("arca-sync-pos").addEventListener("click", async event => {
       const button = event.currentTarget;
-      button.disabled = true;
+      beginSetupOperation("points", "Sincronizando puntos…", "Consultando en ARCA los puntos de venta habilitados…");
+      setButtonBusy(button, "Sincronizando…");
       try {
         const data = await api("/puntos-de-venta/sincronizar", {method: "POST"});
-        setStatus("Puntos de venta sincronizados: " + data.synced_count + ".", "success");
-        await refresh();
+        await finishSetupOperation("Puntos de venta sincronizados: " + data.synced_count + ". Vinculá cada punto activo a una sucursal para completar esta etapa.");
       } catch (error) {
-        setStatus(error.message, "error");
+        failSetupOperation(error);
       } finally {
-        button.disabled = false;
+        restoreButton(button);
       }
     });
 
