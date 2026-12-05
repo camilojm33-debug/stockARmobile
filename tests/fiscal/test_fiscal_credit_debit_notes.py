@@ -24,11 +24,11 @@ def _original(cbte_type=6):
             **({"Iva": {"AlicIva": [{"Id": 5, "BaseImp": Decimal("100.00"), "Importe": Decimal("21.00")}]}}
                if cbte_type != 11 else {}),
         }]},
-        "issuer": {"legal_name": "Emisor de prueba", "address": "Domicilio de prueba", "iva_condition_id": 1},
+        "issuer": {"cuit": "20123456786", "legal_name": "Emisor de prueba", "address": "Domicilio de prueba", "iva_condition_id": 1},
         "receiver": {"legal_name": "Consumidor final", "doc_type": 99, "doc_number": "0", "iva_condition_id": 5},
     }
     return SimpleNamespace(
-        id=91, company_id=8, connection_id=4, branch_id=2,
+        id=91, company_id=8, connection_id=4, branch_id=2, source_type="sale",
         status="authorized", cae="12345678901234", environment="homologacion",
         issuer_cuit="20123456786", cbte_tipo=cbte_type, pos_number=7,
         cbte_number=4, total_amount=Decimal("121.00"), currency_code="PES",

@@ -59,8 +59,11 @@ class FiscalCreditDebitNoteService:
         kind = str(kind or "").strip().lower()
         if kind not in NOTE_TYPES:
             raise FiscalAuthorizationError("El tipo de ajuste debe ser credit o debit.")
-        if getattr(original_document, "status", None) != "authorized" or not getattr(original_document, "cae", None):
-            raise FiscalAuthorizationError("Solo se puede ajustar un comprobante original autorizado y con CAE.")
+        if getattr(original_document, "source_type", None) != "sale":
+            raise FiscalAuthorizationError("Solo se pueden ajustar facturas originales emitidas por StockArMobile.")
+        cae = str(getattr(original_document, "cae", "") or "")
+        if getattr(original_document, "status", None) != "authorized" or not re.fullmatch(r"[0-9]{14}", cae):
+            raise FiscalAuthorizationError("Solo se puede ajustar un comprobante original autorizado y con CAE válido.")
         original_type = int(getattr(original_document, "cbte_tipo", 0) or 0)
         note_type = NOTE_TYPES[kind].get(original_type)
         if note_type is None:
@@ -83,7 +86,29 @@ class FiscalCreditDebitNoteService:
             raise FiscalAuthorizationError("El comprobante original no conserva la solicitud fiscal necesaria para asociarlo.") from exc
         if not isinstance(original_payload, dict):
             raise FiscalAuthorizationError("La solicitud fiscal original no tiene un formato válido.")
+        header = original_payload.get("FeCabReq")
         original_detail = _first_detail(original_payload)
+        issuer_snapshot = original_payload.get("issuer")
+        receiver_snapshot = original_payload.get("receiver")
+        try:
+            if not isinstance(header, dict) or int(header["CbteTipo"]) != original_type:
+                raise ValueError("CbteTipo")
+            if int(header["PtoVta"]) != int(original_document.pos_number):
+                raise ValueError("PtoVta")
+            if int(original_detail["CbteDesde"]) != int(original_document.cbte_number):
+                raise ValueError("CbteDesde")
+            if int(original_detail["CbteHasta"]) != int(original_document.cbte_number):
+                raise ValueError("CbteHasta")
+            if int(original_detail["DocTipo"]) != int(original_document.receiver_doc_type):
+                raise ValueError("DocTipo")
+            if str(original_detail["DocNro"]) != str(original_document.receiver_doc_number):
+                raise ValueError("DocNro")
+            if not isinstance(issuer_snapshot, dict) or str(issuer_snapshot.get("cuit")) != str(original_document.issuer_cuit):
+                raise ValueError("issuer CUIT")
+            if not isinstance(receiver_snapshot, dict):
+                raise ValueError("receiver snapshot")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise FiscalAuthorizationError("La fotografía fiscal del comprobante original no coincide con su identidad autorizada.") from exc
         original_date = str(original_detail.get("CbteFch") or "")
         try:
             datetime.strptime(original_date, "%Y%m%d")
