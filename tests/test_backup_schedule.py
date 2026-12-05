@@ -4,10 +4,11 @@ from services.backup_service import BackupService
 
 
 def test_backup_schedule_is_monthly_and_plan_based():
-    assert BackupService.monthly_backup_slots("trial") == (1,)
-    assert BackupService.monthly_backup_slots("entrepreneur") == (1,)
-    assert BackupService.monthly_backup_slots("business") == (1, 15)
-    assert BackupService.monthly_backup_slots("premium") == (1, 10, 20)
+    assert BackupService.monthly_backup_slots("trial") == (5,)
+    assert BackupService.monthly_backup_slots("entrepreneur") == (5,)
+    assert BackupService.monthly_backup_slots("business") == (5, 15)
+    assert BackupService.monthly_backup_slots("premium") == (5, 10, 20)
+    assert BackupService.monthly_backup_slots("unknown-plan") == (5,)
 
 
 def test_render_backup_cron_runs_daily_while_plan_slots_limit_creation():
