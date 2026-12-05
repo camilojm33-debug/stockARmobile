@@ -245,23 +245,22 @@ def _sanitize_event_details(value):
             value,
         )
         sanitized = re.sub(
-            r"(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]{8,}",
+            r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}",
             "Bearer [REDACTED]",
             sanitized,
         )
         sanitized = re.sub(
-            r"(?i)([\\"']?(?:access[_ -]?token|refresh[_ -]?token|token|sign|authorization|password|secret|private[_ -]?key)[\\"']?\\s*[:=]\\s*[\\"']?)([^,;\\s\\"'}]+)",
-            r"\\1[REDACTED]",
+            r"(?i)([\"']?(?:access[_ -]?token|refresh[_ -]?token|token|sign|authorization|password|secret|private[_ -]?key)[\"']?\s*[:=]\s*[\"']?)([^,;\s\"'}]+)",
+            r"\1[REDACTED]",
             sanitized,
         )
         sanitized = re.sub(
-            r"\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b",
+            r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
             "[REDACTED JWT]",
             sanitized,
         )
         return sanitized
     return value
-
 
 def _safe_response_json(value):
     return json.dumps(_sanitize_event_details(value), ensure_ascii=False, default=_json_default)
