@@ -78,3 +78,21 @@ def test_fiscal_center_shows_live_progress_feedback_for_each_setup_action():
     assert "Los archivos se limpiaron del formulario por seguridad." in template
     assert "Consultando ARCA…" in template
     assert "Vinculá cada punto activo a una sucursal" in template
+
+
+def test_homologation_pos_preflight_is_read_only_and_environment_locked():
+    source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
+    start = source.index("def arca_fiscal_verify_homologation_point():")
+    end = source.index('@bp.post("/facturacion/arca/api/recuperar-bloqueo")', start)
+    route = source[start:end]
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+
+    assert 'connection.environment != "homologacion"' in route
+    assert 'last_authorized(auth=auth, pos_number=pos_number, cbte_tipo=11)' in route
+    assert "FECAESolicitar" not in route
+    assert "FiscalPointOfSale" not in route
+    assert "db.session.add" not in route
+    assert 'id="arca-homologation-pos-preflight"' in template
+    assert 'id="arca-homologation-pos-number"' in template
+    assert 'api("/puntos-de-venta/verificar-homologacion"' in template
+    assert "No emite comprobantes, no consume numeración y no genera CAE." in template
