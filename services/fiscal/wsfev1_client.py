@@ -329,6 +329,27 @@ class WSFEv1Client:
                 details.append(detail[:240])
         return "; ".join(details[:3])
 
+    def available_invoice_types(self, *, auth: dict) -> dict:
+        """Validate WSFEv1 authorization with a catalogue query not tied to local POS data."""
+        response = self.call("FEParamGetTiposCbte", arguments={"Auth": auth})
+        if (
+            not isinstance(response, dict)
+            or response.get("Errors")
+            or not isinstance(response.get("ResultGet"), dict)
+        ):
+            diagnostic = self._format_remote_errors(response.get("Errors")) if isinstance(response, dict) else ""
+            suffix = f" Diagnóstico de ARCA: {diagnostic}." if diagnostic else ""
+            raise FiscalAuthorizationError(
+                "WSFEv1 no confirmó la consulta autenticada de tipos de comprobante." + suffix
+            )
+        return response
+
+    @classmethod
+    def is_empty_points_result_error(cls, error) -> bool:
+        """602 is an empty FEParamGetPtosVenta result, not an authentication failure."""
+        message = str(error or "")
+        return "Código 602" in message and "FEParamGetPtosVenta" in message
+
     def available_points(self, *, auth: dict) -> dict:
         response = self.call("FEParamGetPtosVenta", arguments={"Auth": auth})
         if not isinstance(response, dict):
