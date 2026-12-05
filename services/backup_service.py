@@ -169,7 +169,7 @@ class BackupService:
     def monthly_backup_slots(plan_code: str):
         """Devuelve los días del mes reservados para backups automáticos."""
         normalized = str(plan_code or "trial").strip().lower()
-        return BackupService.PLAN_MONTHLY_SLOTS.get(normalized, (1,))
+        return BackupService.PLAN_MONTHLY_SLOTS.get(normalized, (5,))
 
     @staticmethod
     def automated_backup_due(company_id: int, *, day_of_month: int | None = None):
