@@ -502,6 +502,19 @@
           <label class="form-label small mt-2" for="arca-recovery-reason">Motivo de conciliación</label><select class="form-select form-select-sm" id="arca-recovery-reason"><option value="">Seleccionar motivo</option><option value="resultado_indeterminado">Resultado indeterminado</option><option value="proceso_interrumpido">Proceso interrumpido</option><option value="verificacion_manual">Verificación manual</option></select>
           <div class="form-text mt-2">La prueba consulta WSAA y WSFEv1 en el ambiente elegido. Si falla, el sistema mostrará el diagnóstico devuelto por ARCA.</div>
         </div>
+        <div id="arca-homologation-pos-preflight" class="alert alert-info mb-4">
+          <div class="fw-semibold mb-1">Comprobar un punto de venta en homologación</div>
+          <p class="small mb-2">Consulta de solo lectura a FECompUltimoAutorizado para Factura C (tipo 11). No emite comprobantes, no consume numeración y no genera CAE.</p>
+          <div class="row g-2 align-items-end">
+            <div class="col-sm-4 col-md-3">
+              <label class="form-label small fw-semibold" for="arca-homologation-pos-number">Punto de venta</label>
+              <input class="form-control" id="arca-homologation-pos-number" type="number" min="1" max="99998" step="1" value="3" inputmode="numeric">
+            </div>
+            <div class="col-sm-auto">
+              <button class="btn btn-outline-primary" id="arca-verify-homologation-pos" type="button">Verificar punto en homologación</button>
+            </div>
+          </div>
+        </div>
         <div id="arca-own-credential-panel" class="arca-credential-panel mb-4">
           <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start mb-2"><div><span class="arca-eyebrow">CERTIFICADO DEL COMERCIO</span><h4 class="h6 fw-bold mb-1">Cargar certificado y clave privada</h4><p class="small text-muted mb-0">Esta sección se utiliza solo con certificado propio.</p></div><span class="badge text-bg-light border"><i class="bi bi-lock-fill me-1"></i>Cifrado al guardar</span></div>
           <div class="arca-guidance mb-3"><i class="bi bi-shield-lock-fill" aria-hidden="true"></i><div><strong>Las credenciales se protegen en el servidor.</strong><span>Se envían por HTTPS, se validan y se cifran antes de almacenarse. La clave privada no vuelve a mostrarse y nunca debe compartirse por WhatsApp o correo.</span></div></div>
@@ -538,6 +551,8 @@
     let currentState = null;
     let activeSetupOperation = null;
     const progressFeedbackNode = document.getElementById("arca-progress-feedback");
+    const environmentSelect = document.getElementById("arca-environment");
+    const homologationPosCheckPanel = document.getElementById("arca-homologation-pos-preflight");
     const fiscalProfileComplete = {{ (arca_profile_complete and true)|tojson }};
     const stepDefinitions = [
       {key:"profile", title:"Completá los datos fiscales", detail:"Ingresá CUIT, razón social y condición frente al IVA según la constancia de inscripción.", href:"{{ url_for('company_billing.business_billing_hub', tab='fiscal') }}", action:"Completar datos fiscales"},
@@ -623,6 +638,11 @@
       const delegated = modeSelect.value === "delegated";
       credentialPanel.classList.toggle("d-none", delegated);
       delegatedCredentialNotice.classList.toggle("d-none", !delegated);
+    }
+
+    function updateHomologationPosCheckView() {
+      const isHomologation = environmentSelect && environmentSelect.value === "homologacion";
+      if (homologationPosCheckPanel) homologationPosCheckPanel.classList.toggle("d-none", !isHomologation);
     }
 
     function updateSetupWizard(data) {
@@ -939,6 +959,34 @@
       }
     });
 
+    document.getElementById("arca-verify-homologation-pos").addEventListener("click", async event => {
+      const button = event.currentTarget;
+      const input = document.getElementById("arca-homologation-pos-number");
+      const posNumber = Number(input.value);
+      if (!Number.isInteger(posNumber) || posNumber < 1 || posNumber > 99998) {
+        setStatus("Ingresá un punto de venta entre 1 y 99998.", "error");
+        return;
+      }
+      if (environmentSelect.value !== "homologacion") {
+        setStatus("La comprobación solo se puede ejecutar en homologación.", "error");
+        return;
+      }
+      beginSetupOperation("points", "Verificando punto " + String(posNumber).padStart(5, "0") + "…", "Consultando el último comprobante C autorizado en homologación. Es una consulta de solo lectura.");
+      setButtonBusy(button, "Consultando…");
+      try {
+        const data = await api("/puntos-de-venta/verificar-homologacion", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({pos_number: posNumber})
+        });
+        await finishSetupOperation(data.message, "success");
+      } catch (error) {
+        failSetupOperation(error);
+      } finally {
+        restoreButton(button);
+      }
+    });
+
     document.getElementById("arca-sync-pos").addEventListener("click", async event => {
       const button = event.currentTarget;
       beginSetupOperation("points", "Sincronizando puntos…", "Consultando en ARCA los puntos de venta habilitados…");
@@ -974,6 +1022,10 @@
       }
     });
 
+    modeSelect.addEventListener("change", updateCredentialModeView);
+    environmentSelect.addEventListener("change", updateHomologationPosCheckView);
+    updateCredentialModeView();
+    updateHomologationPosCheckView();
     refresh();
   })();
   </script>
