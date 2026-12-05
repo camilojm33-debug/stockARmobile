@@ -81,7 +81,8 @@ Las ventas históricas que no tienen fotografía fiscal no se completan retroact
 - No se validó la delegación consultando ARCA; la confirmación es administrativa y exige completar el trámite externo.
 - No se ejecutaron todavía pruebas de homologación con WSAA/WSFEv1 reales.
 - No se habilitó emisión en producción ni se desplegó la migración en Render.
-- No se implementaron CAEA, notas de crédito/débito, Factura E, WSMTXCA ni envío automático fiscal por email/WhatsApp.
+- No se implementaron CAEA, Factura E, WSMTXCA ni envío automático fiscal por email/WhatsApp.
+- Se añadió un flujo inicial de notas de crédito/débito A/B independiente del constructor de facturas. Está disponible únicamente en homologación, con una factura original, desglose explícito y revisión tributaria. No habilita NC/ND en producción ni notas C.
 - El flujo actual se limita a Facturas A/B/C por WSFEv1 y totales globales de impuesto; no transmite detalle comercial completo por línea como WSMTXCA.
 
 La integración deberá superar las pruebas de CI, compilación, migraciones y regresión antes de habilitarse. Después habrá que probarla con certificados de homologación y CUITs de prueba, revisar cada resultado/CAE/QR y recién entonces planificar producción.
@@ -182,6 +183,7 @@ Se implementa una interfaz administrativa y un endpoint autenticado para emitir 
 
 Contrato JSON:
 - `kind`: `credit` o `debit`.
+- `reason_code`: uno de `refund`, `price_adjustment`, `discount`, `billing_error` o `other`; se registra en AuditLog.
 - `idempotency_key`: identificador estable de 8 a 96 caracteres; debe reutilizarse ante respuestas indeterminadas.
 - `amounts`: desglose explícito `ImpTotal`, `ImpTotConc`, `ImpNeto`, `ImpOpEx`, `ImpIVA`, `ImpTrib`, y los grupos `Iva`/`Tributos` cuando correspondan.
 - Para `credit`, `confirm_no_external_adjustments=true` es obligatorio. El operador debe revisar en ARCA que no existan otras notas/ajustes externos sobre el original.
