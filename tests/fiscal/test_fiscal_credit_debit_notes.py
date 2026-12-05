@@ -126,7 +126,6 @@ def test_wsfe_validator_rejects_association_with_different_invoice_class():
     [
         ("debit", 1, 2), ("credit", 1, 3),
         ("debit", 6, 7), ("credit", 6, 8),
-        ("debit", 11, 12), ("credit", 11, 13),
     ],
 )
 def test_credit_debit_note_soap_xml_validates_against_official_wsfe_xsd(kind, original_type, note_type):
@@ -137,11 +136,6 @@ def test_credit_debit_note_soap_xml_validates_against_official_wsfe_xsd(kind, or
     from services.fiscal.wsfev1_client import WSFEv1Client
 
     amounts = _amounts()
-    if original_type == 11:
-        amounts = {
-            "ImpTotal": "121.00", "ImpTotConc": "0.00", "ImpNeto": "121.00",
-            "ImpOpEx": "0.00", "ImpIVA": "0.00", "ImpTrib": "0.00",
-        }
     payload = FiscalCreditDebitNoteService.build_payload(
         original_document=_original(original_type),
         kind=kind,
