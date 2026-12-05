@@ -512,3 +512,26 @@ def test_wsfe_consulta_uses_correct_request_element():
     request_node = operation.find("{http://ar.gov.afip.dif.FEV1/}FeCompConsReq")
     assert request_node is not None
     assert request_node.findtext("{http://ar.gov.afip.dif.FEV1/}CbteNro") == "42"
+
+
+def test_last_authorized_queries_requested_pos_and_receipt_type(monkeypatch):
+    client = WSFEv1Client(environment="homologacion")
+    expected = {"PtoVta": 3, "CbteTipo": 11, "CbteNro": 0}
+    calls = []
+
+    def fake_call(method, *, arguments=None):
+        calls.append((method, arguments))
+        return expected
+
+    monkeypatch.setattr(client, "call", fake_call)
+    result = client.last_authorized(
+        auth={"Token": "token-test", "Sign": "sign-test", "Cuit": 20365069043},
+        pos_number=3,
+        cbte_tipo=11,
+    )
+
+    assert result == expected
+    assert calls == [(
+        "FECompUltimoAutorizado",
+        {"Auth": {"Token": "token-test", "Sign": "sign-test", "Cuit": 20365069043}, "PtoVta": 3, "CbteTipo": 11},
+    )]
