@@ -160,7 +160,7 @@ Esta sección describe cambios en la rama de remediación; no implica que estén
 | A02 | Parcial | Orden de WSFE y estructuras IVA/tributos contrastados contra el XSD oficial para A/B/C sintéticos. Falta probar respuestas reales y todas las estructuras opcionales. |
 | A03 | Parcial | Advisory locks por conexión e identidad CUIT/ambiente/punto/tipo y control del número persistido. No coordina sistemas emisores externos; requiere pruebas con ARCA. |
 | A04 | Parcial | PDF usa snapshots y rechaza identidad histórica incompleta. Requiere revisión fiscal de campos obligatorios y de documentos anteriores. |
-| A05 | Pendiente | Notas de crédito y débito fiscales no implementadas. No se debe anular una venta autorizada ni inferir reglas tributarias; requiere diseño y aprobación profesional. |
+| A05 | Implementación inicial A/B | Se incorpora API de notas de crédito/débito A/B asociadas a una factura original autorizada, del mismo emisor, conexión y ambiente. Las notas sobre comprobantes C están bloqueadas: la página oficial de consideraciones limita los códigos de NC/ND a 02, 03, 07 y 08, mientras que el manual WSFEv1 v4.8 enumera también 12/13 como notas C. Se evita inferir la resolución de esa diferencia. El operador aporta el desglose fiscal explícito; no se calculan impuestos automáticamente. Requiere XSD/CI, homologación real y aprobación tributaria antes de uso productivo. |
 | A06 | Parcial | La conexión se bloquea al crear o renovar el ticket y se prueban trabajadores PostgreSQL. Falta validar concurrencia real de la credencial delegada ante WSAA. |
 | A07 | Parcial | Se exige RSA y se rechazan certificados autofirmados; no se valida la cadena de confianza ni la revocación. Una validación local no acredita autorización de ARCA. |
 | A08 | Parcial | Se valida CUIT del receptor y no se descartan caracteres inválidos. CUIL/CDI y reglas de identificación requieren revisión oficial y tributaria. |
@@ -173,3 +173,21 @@ Esta sección describe cambios en la rama de remediación; no implica que estén
 Comandos de validación local con datos sintéticos: `python -m pytest -q tests/fiscal tests/test_fiscal_center_ux.py tests/test_sales_services.py` y, contra una base PostgreSQL local descartable cuyo nombre incluya `test`, `python -m pytest -q tests/postgresql_fiscal_scenarios.py tests/postgresql_fiscal_history_guards.py tests/postgresql_fiscal_recovery.py`. Nunca usar una base ni certificados reales.
 
 La migración nueva aborta si detecta relaciones históricas entre empresas incompatibles; no corrige ni borra registros. Antes de desplegar se requiere copia restaurable verificada, diagnóstico de inconsistencias, revisión del esquema efectivo y plan de rollback. El downgrade elimina las nuevas restricciones, no revierte documentos fiscales ni autoriza reenvíos. Las claves Fernet y sus versiones históricas deben conservarse separadamente del backup. No activar producción ni emitir CAE hasta completar homologación, revisión independiente y aprobación tributaria.
+
+
+### A05 — Notas de crédito y débito: alcance inicial
+
+Se implementa un endpoint administrativo autenticado para emitir una nota asociada a una factura A/B autorizada generada en la misma empresa, conexión, CUIT y ambiente. Las notas sobre facturas C se rechazan hasta resolver la diferencia documental oficial: la página de consideraciones indica los códigos 02, 03, 07 y 08; el manual WSFEv1 v4.8 también enumera 12 y 13 como notas C:
+`POST /facturacion/arca/api/comprobantes/<id_fiscal_original>/nota`.
+
+Contrato JSON:
+- `kind`: `credit` o `debit`.
+- `idempotency_key`: identificador estable de 8 a 96 caracteres; debe reutilizarse ante respuestas indeterminadas.
+- `amounts`: desglose explícito `ImpTotal`, `ImpTotConc`, `ImpNeto`, `ImpOpEx`, `ImpIVA`, `ImpTrib`, y los grupos `Iva`/`Tributos` cuando correspondan.
+- Para `credit`, `confirm_no_external_adjustments=true` es obligatorio. El operador debe revisar en ARCA que no existan otras notas/ajustes externos sobre el original.
+
+La implementación asocia exactamente una factura original de la misma clase y copia CUIT, punto de venta, número y fecha del original. La nota conserva la fotografía histórica del emisor/receptor y se identifica como comprobante de ajuste en el PDF. No infiere importes, IVA, descuentos, devoluciones ni causa legal. El control de saldo de notas de crédito cubre las notas registradas en StockArMobile; la confirmación del operador y la validación final de ARCA son necesarias para detectar ajustes emitidos fuera del sistema.
+
+Este alcance es inicial: notas A/B solamente; no ofrece aún una pantalla gráfica de composición, asociación de múltiples originales ni conciliación automática de notas externas. El control de saldo considera las notas locales y no puede descubrir por sí solo notas externas. La confirmación administrativa no reemplaza esa consulta. No se considera aprobado fiscalmente hasta validar manuales vigentes, XSD de NC/ND, respuestas de homologación y revisión profesional de las reglas aplicables.
+
+Fuentes oficiales consultadas: [ARCA — Consideraciones para la solicitud](https://www.arca.gob.ar/fe/emision-autorizacion/consideraciones.asp) y [Manual para el desarrollador WSFEv1 v4.8](https://www.arca.gob.ar/fe/ayuda/documentos/wsfev1-RG-4291.pdf). La discrepancia sobre notas C se mantiene abierta y requiere confirmación escrita antes de habilitarlas.

@@ -49,16 +49,10 @@ def _amounts():
     [
         ("debit", 1, 2), ("credit", 1, 3),
         ("debit", 6, 7), ("credit", 6, 8),
-        ("debit", 11, 12), ("credit", 11, 13),
     ],
 )
 def test_note_payload_maps_original_invoice_type_and_associates_original(kind, original_type, expected_type):
     amounts = _amounts()
-    if original_type == 11:
-        amounts = {
-            "ImpTotal": "121.00", "ImpTotConc": "0.00", "ImpNeto": "121.00",
-            "ImpOpEx": "0.00", "ImpIVA": "0.00", "ImpTrib": "0.00",
-        }
     payload = FiscalCreditDebitNoteService.build_payload(
         original_document=_original(original_type),
         kind=kind,
@@ -186,3 +180,19 @@ def test_credit_debit_note_soap_xml_validates_against_official_wsfe_xsd(kind, or
     schema_node.set("xmlns:tns", "http://ar.gov.afip.dif.FEV1/")
     schema = xmlschema.XMLSchema(ET.tostring(schema_node, encoding="unicode"))
     schema.validate(operation)
+
+
+
+@pytest.mark.parametrize("kind", ["credit", "debit"])
+def test_notes_for_original_c_invoice_remain_blocked_pending_official_clarification(kind):
+    amounts = {
+        "ImpTotal": "121.00", "ImpTotConc": "0.00", "ImpNeto": "121.00",
+        "ImpOpEx": "0.00", "ImpIVA": "0.00", "ImpTrib": "0.00",
+    }
+    with pytest.raises(FiscalAuthorizationError, match="comprobantes C permanecen bloqueadas"):
+        FiscalCreditDebitNoteService.build_payload(
+            original_document=_original(11),
+            kind=kind,
+            amounts=amounts,
+            issued_on=date(2026, 12, 4),
+        )

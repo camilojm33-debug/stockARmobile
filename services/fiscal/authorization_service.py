@@ -74,7 +74,7 @@ def _last_authorized_number(response: dict) -> int:
 
 
 def _validate_consulted_document(document, result: dict):
-    """Do not attach another issuer-side system's invoice to this sale."""
+    """Compare ARCA's consultation with the immutable request, including associated documents."""
     try:
         payload = json.loads(document.request_payload_json or "")
         request = _first_item(payload["FeDetReq"]["FECAEDetRequest"])
@@ -101,6 +101,7 @@ def _validate_consulted_document(document, result: dict):
         for container, row_name, numeric_fields, text_fields in (
             ("Iva", "AlicIva", ("Id", "BaseImp", "Importe"), ()),
             ("Tributos", "Tributo", ("Id", "BaseImp", "Alic", "Importe"), ("Desc",)),
+            ("CbtesAsoc", "CbteAsoc", ("Tipo", "PtoVta", "Nro"), ("Cuit", "CbteFch")),
         ):
             def rows(source):
                 group = source.get(container) or {}
@@ -117,9 +118,8 @@ def _validate_consulted_document(document, result: dict):
                 return sorted(converted)
             if rows(request) != rows(result):
                 raise ValueError(container)
-        # Additional WSFE structures require their own semantic matching rules.
         if any(request.get(field) for field in (
-            "CanMisMonExt", "CbtesAsoc", "Opcionales", "Compradores", "PeriodoAsoc", "Actividades",
+            "CanMisMonExt", "Opcionales", "Compradores", "PeriodoAsoc", "Actividades",
         )):
             raise ValueError("unsupported reconciliation fields")
     except (AttributeError, KeyError, TypeError, ValueError, InvalidOperation) as exc:
@@ -127,7 +127,6 @@ def _validate_consulted_document(document, result: dict):
             "Los datos consultados en ARCA no coinciden con la solicitud original o están incompletos. "
             "El intento requiere revisión y no se reenviará automáticamente."
         ) from exc
-
 
 def _validate_direct_response(document, response, detail):
     try:
@@ -773,18 +772,20 @@ class FiscalAuthorizationService:
         condition_method = getattr(client, "receiver_iva_conditions", None)
         if not callable(condition_method):
             raise FiscalConfigurationError("El cliente WSFEv1 no permite validar condiciones IVA del receptor.")
-        conditions_response = condition_method(
-            auth=auth, document_class={1: "A", 6: "B", 11: "C"}.get(int(cbte_tipo), "")
-        )
-        allowed_conditions = _receiver_condition_ids(
-            conditions_response, {1: "A", 6: "B", 11: "C"}.get(int(cbte_tipo), "")
-        )
+        document_class_by_type = {
+            1: "A", 2: "A", 3: "A",
+            6: "B", 7: "B", 8: "B",
+            11: "C", 12: "C", 13: "C",
+        }
+        document_class = document_class_by_type.get(int(cbte_tipo), "")
+        conditions_response = condition_method(auth=auth, document_class=document_class)
+        allowed_conditions = _receiver_condition_ids(conditions_response, document_class)
         receiver_condition = int(detail["CondicionIVAReceptorId"])
         if receiver_condition not in allowed_conditions:
             raise FiscalAuthorizationError(
                 "La condición frente al IVA seleccionada no está habilitada por ARCA para este tipo de comprobante."
             )
-        if int(cbte_tipo) != 11:
+        if int(cbte_tipo) not in {11, 12, 13}:
             vat_rows = detail.get("Iva") or {}
             vat_items = vat_rows.get("AlicIva") if isinstance(vat_rows, dict) else None
             if isinstance(vat_items, dict):
