@@ -7559,6 +7559,106 @@ def arca_fiscal_verify_homologation_point():
         return jsonify({"success": False, "error": "No se pudo verificar el punto de venta en homologación."}), 502
 
 
+@bp.post("/facturacion/arca/api/puntos-de-venta/registrar-verificado-homologacion")
+@business_billing_admin_required
+def arca_fiscal_register_verified_homologation_point():
+    """Register locally a POS that was just verified against ARCA homologation."""
+    from app import FiscalPointOfSale, db
+    from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
+    from services.fiscal.exceptions import FiscalAuthorizationError, FiscalError
+    from services.fiscal.wsaa_client import WSAAClient
+    from services.fiscal.wsfev1_client import WSFEv1Client
+
+    company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    try:
+        pos_number = int(payload.get("pos_number"))
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "Ingresá un número de punto de venta válido."}), 400
+    if not 1 <= pos_number <= 99998:
+        return jsonify({"success": False, "error": "El punto de venta debe estar entre 1 y 99998."}), 400
+
+    try:
+        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        if connection.environment != "homologacion":
+            return jsonify({
+                "success": False,
+                "error": "El registro manual asistido está permitido exclusivamente en homologación.",
+            }), 409
+
+        # Do not trust a prior browser-side verification: verify again immediately
+        # before writing the tenant-local assignment.
+        credentials = load_credentials(company_id=company_id, connection_id=connection.id)
+        ticket = get_or_refresh_ticket(
+            db.session, company_id=company_id, connection=connection,
+            credentials=credentials, wsaa_client=WSAAClient(),
+        )
+        auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
+        client = WSFEv1Client(environment="homologacion")
+        response = client.last_authorized(auth=auth, pos_number=pos_number, cbte_tipo=11)
+        if not isinstance(response, dict) or response.get("Errors"):
+            diagnostic = client._format_remote_errors(response.get("Errors")) if isinstance(response, dict) else ""
+            suffix = f" Diagnóstico de ARCA: {diagnostic}." if diagnostic else ""
+            raise FiscalAuthorizationError(
+                "ARCA no confirmó el punto de venta para Factura C en homologación." + suffix
+            )
+        try:
+            returned_pos = int(response.get("PtoVta"))
+            returned_type = int(response.get("CbteTipo"))
+            last_number = int(response.get("CbteNro"))
+        except (TypeError, ValueError):
+            raise FiscalAuthorizationError("ARCA devolvió una respuesta incompleta al verificar el punto de venta.")
+        if returned_pos != pos_number or returned_type != 11 or last_number < 0:
+            raise FiscalAuthorizationError("La respuesta de ARCA no coincide con el punto y tipo de comprobante solicitados.")
+
+        point = FiscalPointOfSale.query.filter_by(
+            company_id=company_id,
+            connection_id=connection.id,
+            pos_number=pos_number,
+        ).with_for_update().first()
+        created = point is None
+        if point is None:
+            point = FiscalPointOfSale(
+                company_id=company_id,
+                connection_id=connection.id,
+                pos_number=pos_number,
+                description=f"Punto {pos_number:05d} verificado en homologación",
+                active=True,
+            )
+            db.session.add(point)
+        else:
+            point.active = True
+            if not point.description:
+                point.description = f"Punto {pos_number:05d} verificado en homologación"
+
+        db.session.commit()
+        return jsonify({
+            "success": True,
+            "created": created,
+            "point_of_sale": {
+                "id": point.id,
+                "number": point.pos_number,
+                "active": bool(point.active),
+                "branch_id": point.branch_id,
+            },
+            "message": (
+                f"El punto {pos_number:05d} fue registrado en StockArMobile y verificado nuevamente en homologación. "
+                "Ahora asignalo a la sucursal correspondiente. Este registro es local: no modifica el padrón de ARCA "
+                "ni emite comprobantes."
+            ),
+        })
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "No se pudo registrar punto ARCA verificado en homologación para company_id=%s",
+            company_id,
+        )
+        return jsonify({"success": False, "error": "No se pudo registrar el punto verificado en StockArMobile."}), 502
+
+
 @bp.post("/facturacion/arca/api/recuperar-bloqueo")
 @business_billing_admin_required
 def arca_fiscal_recover_interrupted_issuance():
