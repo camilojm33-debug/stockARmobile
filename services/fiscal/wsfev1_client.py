@@ -16,6 +16,13 @@ WSFE_ENDPOINTS = {
 }
 SOAP_ENV = "http://schemas.xmlsoap.org/soap/envelope/"
 WSFE_NS = "http://ar.gov.afip.dif.FEV1/"
+WSFE_DETAIL_FIELDS = (
+    "Concepto", "DocTipo", "DocNro", "CbteDesde", "CbteHasta", "CbteFch",
+    "ImpTotal", "ImpTotConc", "ImpNeto", "ImpOpEx", "ImpTrib", "ImpIVA",
+    "FchServDesde", "FchServHasta", "FchVtoPago", "MonId", "MonCotiz",
+    "CanMisMonExt", "CondicionIVAReceptorId", "CbtesAsoc", "Tributos", "Iva",
+    "Opcionales", "Compradores", "PeriodoAsoc", "Actividades",
+)
 
 
 def _local_name(tag: str) -> str:
@@ -190,7 +197,27 @@ def validate_invoice_request(payload: dict) -> dict:
         raise FiscalAuthorizationError("El detalle de tributos contiene importes inválidos.") from exc
     if abs(tribute_total - amounts["ImpTrib"]) > Decimal("0.02"):
         raise FiscalAuthorizationError("La suma de los tributos no coincide con ImpTrib.")
-    return {"FeCabReq": dict(header), "FeDetReq": {"FECAEDetRequest": [dict(row)]}}
+    unexpected = set(row) - set(WSFE_DETAIL_FIELDS)
+    if unexpected:
+        raise FiscalAuthorizationError("El pedido contiene campos WSFEv1 no admitidos: " + ", ".join(sorted(unexpected)))
+    if set(header) != {"CantReg", "PtoVta", "CbteTipo"}:
+        raise FiscalAuthorizationError("La cabecera WSFEv1 contiene campos faltantes o no admitidos.")
+    ordered_header = {field: header[field] for field in ("CantReg", "PtoVta", "CbteTipo") if field in header}
+    ordered_detail = {field: row[field] for field in WSFE_DETAIL_FIELDS if field in row}
+    for container, row_name, fields in (
+        ("Iva", "AlicIva", ("Id", "BaseImp", "Importe")),
+        ("Tributos", "Tributo", ("Id", "Desc", "BaseImp", "Alic", "Importe")),
+    ):
+        group = ordered_detail.get(container)
+        if isinstance(group, dict) and row_name in group:
+            if set(group) != {row_name}:
+                raise FiscalAuthorizationError(f"El detalle {container} contiene campos no admitidos.")
+            items = group[row_name]
+            items = items if isinstance(items, list) else [items]
+            if any(not isinstance(item, dict) or set(item) - set(fields) for item in items):
+                raise FiscalAuthorizationError(f"El detalle {container} contiene campos no admitidos.")
+            ordered_detail[container] = {row_name: [{field: item[field] for field in fields if field in item} for item in items]}
+    return {"FeCabReq": ordered_header, "FeDetReq": {"FECAEDetRequest": [ordered_detail]}}
 
 
 class WSFEv1Client:

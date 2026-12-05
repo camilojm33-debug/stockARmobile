@@ -241,8 +241,12 @@ def _sanitize_event_details(value):
     return value
 
 
+def _safe_response_json(value):
+    return json.dumps(_sanitize_event_details(value), ensure_ascii=False, default=_json_default)
+
+
 @contextmanager
-def _postgres_issuance_process_guard(db_session, connection_id: int):
+def _postgres_issuance_process_guard(db_session, connection_id: int, *, identity=None):
     """Hold a process-visible PostgreSQL lock until the external fiscal call ends."""
     bind = db_session.get_bind()
     if bind.dialect.name != "postgresql":
@@ -252,6 +256,8 @@ def _postgres_issuance_process_guard(db_session, connection_id: int):
     guard_connection = bind.connect()
     lock_namespace = 1095918401
     acquired = False
+    identity_acquired = False
+    identity_key = None
     try:
         acquired = bool(guard_connection.execute(
             text("SELECT pg_try_advisory_lock(:namespace, :connection_id)"),
@@ -262,14 +268,26 @@ def _postgres_issuance_process_guard(db_session, connection_id: int):
             yield False
             return
         try:
-            yield True
+            if identity is not None:
+                encoded = json.dumps(identity, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+                identity_key = int.from_bytes(hashlib.sha256(encoded).digest()[:8], "big", signed=True)
+                identity_acquired = bool(guard_connection.execute(
+                    text("SELECT pg_try_advisory_lock(:identity_key)"), {"identity_key": identity_key},
+                ).scalar())
+                guard_connection.commit()
+            yield identity is None or identity_acquired
         finally:
+            identity_unlocked = True
+            if identity_acquired:
+                identity_unlocked = bool(guard_connection.execute(
+                    text("SELECT pg_advisory_unlock(:identity_key)"), {"identity_key": identity_key},
+                ).scalar())
             unlocked = bool(guard_connection.execute(
                 text("SELECT pg_advisory_unlock(:namespace, :connection_id)"),
                 {"namespace": lock_namespace, "connection_id": int(connection_id)},
             ).scalar())
             guard_connection.commit()
-            if not unlocked:
+            if not unlocked or not identity_unlocked:
                 guard_connection.invalidate()
                 raise RuntimeError("No se pudo liberar el bloqueo de proceso PostgreSQL de la conexión fiscal.")
     except Exception:
@@ -384,7 +402,8 @@ class FiscalAuthorizationService:
         wsfe_client_factory=None,
     ):
         _, connection = resolve_connection(company_id=company_id, require_ready=False)
-        with _postgres_issuance_process_guard(db_session, connection.id) as acquired:
+        identity = (connection.issuer_cuit, connection.environment, int(pos_number), int(cbte_tipo))
+        with _postgres_issuance_process_guard(db_session, connection.id, identity=identity) as acquired:
             if not acquired:
                 raise FiscalAuthorizationUnknown(
                     "Ya hay un proceso emitiendo o conciliando comprobantes en esta conexión fiscal."
@@ -421,7 +440,11 @@ class FiscalAuthorizationService:
                 "La recuperación segura requiere PostgreSQL y no está disponible en SQLite."
             )
         _company, configured = resolve_connection(company_id=company_id, require_ready=False)
-        with _postgres_issuance_process_guard(db_session, configured.id) as acquired:
+        pending = FiscalDocument.query.filter_by(
+            company_id=company_id, connection_id=configured.id, idempotency_key=configured.issuance_lock_key,
+        ).first() if configured.issuance_lock_key else None
+        identity = (pending.issuer_cuit, pending.environment, pending.pos_number, pending.cbte_tipo) if pending else None
+        with _postgres_issuance_process_guard(db_session, configured.id, identity=identity) as acquired:
             if not acquired:
                 connection = FiscalConnection.query.filter_by(
                     id=configured.id, company_id=company_id,
@@ -569,9 +592,7 @@ class FiscalAuthorizationService:
                     _validate_consulted_document(document, result)
                     document.status = "rejected"
                     document.result_code = "R"
-                    document.response_summary_json = json.dumps(
-                        response, ensure_ascii=False, default=_json_default,
-                    )
+                    document.response_summary_json = _safe_response_json(response)
                     _record_event(
                         db_session, document=document, event_type="recovery_confirmed_rejected",
                         summary="ARCA confirmó el rechazo; se conservó la respuesta original de consulta.",
@@ -646,6 +667,10 @@ class FiscalAuthorizationService:
         existing = FiscalDocument.query.filter_by(company_id=company_id, idempotency_key=key).first()
         if existing is not None and (
             existing.connection_id != connection.id
+            or existing.environment != connection.environment
+            or existing.issuer_cuit != issuer_cuit
+            or existing.pos_number != int(pos_number)
+            or existing.cbte_tipo != int(cbte_tipo)
             or existing.source_type != (source_type or "sale")[:24]
             or existing.source_id != source_id
         ):
@@ -686,7 +711,7 @@ class FiscalAuthorizationService:
                 _validate_consulted_document(existing, result)
                 existing.status = "rejected"
                 existing.result_code = "R"
-                existing.response_summary_json = json.dumps(consult, ensure_ascii=False, default=_json_default)
+                existing.response_summary_json = _safe_response_json(consult)
                 _record_event(
                     db_session, document=existing, event_type="reconciled_rejected",
                     summary="ARCA informó rechazo al consultar el comprobante.",
@@ -791,6 +816,9 @@ class FiscalAuthorizationService:
         if concurrent is None and source_id is not None:
             concurrent = FiscalDocument.query.filter(
                 FiscalDocument.company_id == company_id,
+                FiscalDocument.connection_id == connection.id,
+                FiscalDocument.environment == connection.environment,
+                FiscalDocument.issuer_cuit == issuer_cuit,
                 FiscalDocument.source_type == (source_type or "sale")[:24],
                 FiscalDocument.source_id == source_id,
                 FiscalDocument.status.in_({"authorized", "pending", "unknown"}),
@@ -833,11 +861,16 @@ class FiscalAuthorizationService:
         prior_number_document = FiscalDocument.query.filter(
             FiscalDocument.status != "rejected",
         ).filter_by(
-            company_id=company_id, connection_id=connection.id, environment=connection.environment, cbte_tipo=int(cbte_tipo),
+            issuer_cuit=issuer_cuit, environment=connection.environment, cbte_tipo=int(cbte_tipo),
             pos_number=int(pos_number), cbte_number=next_number,
         ).first()
         if prior_number_document is not None:
-            locked.issuance_lock_key = prior_number_document.idempotency_key
+            if prior_number_document.company_id == company_id and prior_number_document.connection_id == connection.id:
+                locked.issuance_lock_key = prior_number_document.idempotency_key
+            else:
+                FiscalAuthorizationService._release_issuance_lock_by_key(
+                    db_session, company_id=company_id, connection_id=connection.id, idempotency_key=key
+                )
             db_session.commit()
             raise FiscalAuthorizationUnknown(
                 "El próximo número ya tiene un intento previo sin rechazo confirmado. Reconciliá ese comprobante antes de continuar."
@@ -901,7 +934,7 @@ class FiscalAuthorizationService:
                     _validate_consulted_document(document, result)
                     document.status = "rejected"
                     document.result_code = "R"
-                    document.response_summary_json = json.dumps(consult, ensure_ascii=False, default=_json_default)
+                    document.response_summary_json = _safe_response_json(consult)
                     _record_event(
                         db_session, document=document, event_type="reconciled_rejected",
                         summary="ARCA confirmó el rechazo al consultar el comprobante.",
@@ -929,7 +962,7 @@ class FiscalAuthorizationService:
             _validate_direct_response(document, response, details)
         except FiscalAuthorizationUnknown:
             document.status = "unknown"
-            document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
+            document.response_summary_json = _safe_response_json(response)
             _record_event(
                 db_session, document=document, event_type="authorization_unclassified",
                 summary="La respuesta de ARCA está incompleta o no coincide con la solicitud.",
@@ -943,7 +976,7 @@ class FiscalAuthorizationService:
         if result_code == "R":
             document.status = "rejected"
             document.result_code = "R"
-            document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
+            document.response_summary_json = _safe_response_json(response)
             _record_event(
                 db_session, document=document, event_type="authorization_rejected",
                 summary="ARCA rechazó el comprobante.",
@@ -954,7 +987,7 @@ class FiscalAuthorizationService:
             return document
 
         document.status = "unknown"
-        document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
+        document.response_summary_json = _safe_response_json(response)
         _record_event(
             db_session, document=document, event_type="authorization_unclassified",
             summary="La respuesta de ARCA no permitió clasificar el resultado.",
@@ -970,12 +1003,11 @@ class FiscalAuthorizationService:
         if len(cae) != 14 or not cae.isdigit() or due_date is None:
             document.status = "unknown"
             document.result_code = str(result.get("Resultado") or "A")[:8]
-            document.response_summary_json = json.dumps(
+            document.response_summary_json = _safe_response_json(
                 response if response is not None else {
                     "result": document.result_code,
                     "error": "ARCA respondió sin un CAE válido o una fecha de vencimiento válida.",
-                },
-                ensure_ascii=False, default=_json_default,
+                }
             )
             _record_event(
                 db_session, document=document, event_type="authorization_response_invalid",
@@ -990,11 +1022,11 @@ class FiscalAuthorizationService:
         document.cae = cae
         document.cae_due_date = due_date
         document.authorized_at = _utcnow_naive()
-        document.response_summary_json = json.dumps(response if response is not None else {
+        document.response_summary_json = _safe_response_json(response if response is not None else {
             "result": document.result_code,
             "cae_due_date": result.get("CAEFchVto") or result.get("FchVto"),
             "observations": _extract_observations(result),
-        }, ensure_ascii=False, default=_json_default)
+        })
         _record_event(
             db_session, document=document, event_type="authorization_approved",
             summary="ARCA autorizó el comprobante y asignó CAE.",

@@ -7004,26 +7004,31 @@ def arca_fiscal_issue_sale(sale_id):
         .first_or_404()
     )
 
-    previous_authorized = FiscalDocument.query.filter_by(
-        company_id=company.id, source_type="sale", source_id=sale.id, status="authorized"
-    ).first()
-    if previous_authorized is not None:
-        return jsonify({
-            "success": True,
-            "already_authorized": True,
-            "fiscal_document_id": previous_authorized.id,
-            "cbte_tipo": previous_authorized.cbte_tipo,
-            "pos_number": previous_authorized.pos_number,
-            "cbte_number": previous_authorized.cbte_number,
-            "cae": previous_authorized.cae,
-            "cae_due_date": previous_authorized.cae_due_date.isoformat() if previous_authorized.cae_due_date else None,
-        })
-
     try:
         _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
+        previous_authorized = FiscalDocument.query.filter_by(
+            company_id=company.id, connection_id=connection.id, issuer_cuit=connection.issuer_cuit,
+            environment=connection.environment, source_type="sale", source_id=sale.id, status="authorized",
+        ).first()
+        if previous_authorized is not None:
+            return jsonify({
+                "success": True,
+                "already_authorized": True,
+                "fiscal_document_id": previous_authorized.id,
+                "environment": previous_authorized.environment,
+                "issuer_cuit": previous_authorized.issuer_cuit,
+                "cbte_tipo": previous_authorized.cbte_tipo,
+                "pos_number": previous_authorized.pos_number,
+                "cbte_number": previous_authorized.cbte_number,
+                "cae": previous_authorized.cae,
+                "cae_due_date": previous_authorized.cae_due_date.isoformat() if previous_authorized.cae_due_date else None,
+            })
         pending_document = (
             FiscalDocument.query.filter(
                 FiscalDocument.company_id == company.id,
+                FiscalDocument.connection_id == connection.id,
+                FiscalDocument.issuer_cuit == connection.issuer_cuit,
+                FiscalDocument.environment == connection.environment,
                 FiscalDocument.source_type == "sale",
                 FiscalDocument.source_id == sale.id,
                 FiscalDocument.status.in_({"pending", "unknown"}),
@@ -7097,7 +7102,7 @@ def arca_fiscal_issue_sale(sale_id):
             default=lambda value: format(value, "f") if isinstance(value, Decimal) else str(value),
         ).encode("utf-8")
         fingerprint = hashlib.sha256(canonical).hexdigest()
-        idempotency_key = f"sale:{sale.id}:{fingerprint[:64]}"
+        idempotency_key = f"sale:{connection.environment}:{sale.id}:{fingerprint[:64]}"
         document = FiscalAuthorizationService.authorize(
             db.session,
             company_id=company.id,
@@ -7356,12 +7361,21 @@ def arca_fiscal_test_connection():
 @bp.post("/facturacion/arca/api/recuperar-bloqueo")
 @business_billing_admin_required
 def arca_fiscal_recover_interrupted_issuance():
-    from app import db
+    from app import AuditLog, db
     from services.fiscal.authorization_service import FiscalAuthorizationService
     from services.fiscal.exceptions import FiscalError
 
     company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    reason = str(payload.get("reason") or "").strip()
+    if reason not in {"resultado_indeterminado", "proceso_interrumpido", "verificacion_manual"}:
+        return jsonify({"success": False, "error": "Seleccioná un motivo válido para la conciliación."}), 400
     try:
+        db.session.add(AuditLog(
+            action="fiscal_recovery_requested", entity="fiscal_connection", company_id=company_id,
+            user_id=current_user.id, detail=f"Motivo: {reason}", ip_address=request.remote_addr,
+        ))
+        db.session.commit()
         result = FiscalAuthorizationService.recover_interrupted_issuance(
             db.session,
             company_id=company_id,
@@ -7392,6 +7406,7 @@ def arca_fiscal_recover_interrupted_issuance():
     if document is not None:
         response.update({
             "document_status": document.status,
+            "environment": document.environment,
             "cbte_tipo": document.cbte_tipo,
             "pos_number": document.pos_number,
             "cbte_number": document.cbte_number,

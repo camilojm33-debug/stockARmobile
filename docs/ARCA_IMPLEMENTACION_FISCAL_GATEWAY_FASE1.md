@@ -149,3 +149,27 @@ Para homologar, se necesitan CUIT y certificados de prueba válidos, relación/d
 - ARCA — Homologación externa y manuales: https://www.arca.gob.ar/ws/documentacion/homologacion-externa.asp
 - ARCA — Especificación del QR: https://www.arca.gob.ar/fe/qr/documentos/QRespecificaciones.pdf
 - ARCA — Comprobantes según condición del emisor/receptor: https://www.arca.gob.ar/fe/ayuda/comprobantes.asp
+
+## Remediación de auditoría: estado de la rama
+
+Esta sección describe cambios en la rama de remediación; no implica que estén desplegados ni homologados. La emisión productiva debe permanecer deshabilitada. El WSDL público de homologación WSFEv1 se conserva como fixture en `tests/fiscal/wsfev1_homologacion.wsdl`; su esquema se contrasta en pruebas sin conectarse a ARCA. Manual oficial consultado: WSFEv1 versión 4.8, https://www.arca.gob.ar/ws/documentacion/manuales/manual-desarrollador-ARCA-COMPG.pdf. El WSDL no sustituye la homologación ni la revisión tributaria profesional.
+
+| Hallazgo | Estado | Alcance y validación pendiente |
+| --- | --- | --- |
+| A01 | Parcial | Consulta y clave de idempotencia separadas por ambiente y emisor; los PDF de homologación se identifican. Falta validar todos los recorridos y respuestas con homologación real. |
+| A02 | Parcial | Orden de WSFE y estructuras IVA/tributos contrastados contra el XSD oficial para A/B/C sintéticos. Falta probar respuestas reales y todas las estructuras opcionales. |
+| A03 | Parcial | Advisory locks por conexión e identidad CUIT/ambiente/punto/tipo y control del número persistido. No coordina sistemas emisores externos; requiere pruebas con ARCA. |
+| A04 | Parcial | PDF usa snapshots y rechaza identidad histórica incompleta. Requiere revisión fiscal de campos obligatorios y de documentos anteriores. |
+| A05 | Pendiente | Notas de crédito y débito fiscales no implementadas. No se debe anular una venta autorizada ni inferir reglas tributarias; requiere diseño y aprobación profesional. |
+| A06 | Parcial | La conexión se bloquea al crear o renovar el ticket y se prueban trabajadores PostgreSQL. Falta validar concurrencia real de la credencial delegada ante WSAA. |
+| A07 | Parcial | Se exige RSA y se rechazan certificados autofirmados; no se valida la cadena de confianza ni la revocación. Una validación local no acredita autorización de ARCA. |
+| A08 | Parcial | Se valida CUIT del receptor y no se descartan caracteres inválidos. CUIL/CDI y reglas de identificación requieren revisión oficial y tributaria. |
+| A09 | Parcial | Los resúmenes y eventos redactan campos sensibles anidados. Falta revisar ecos de secretos dentro de textos libres y logs de infraestructura. |
+| A10 | Parcial | El asistente diferencia ticket WSAA de WSFE y exige sucursal para puntos; no conserva evidencia fechada de WSFE ni acredita homologación. |
+| A11 | Parcial | Nueva revisión `20261204_01_fiscal_tenant_fk` comprueba inconsistencias y establece integridad multiempresa. Debe revisarse el esquema productivo y cualquier dato inconsistente antes del despliegue. |
+| A12 | Parcial | Se agregó acceso administrativo a conciliación. Los bloqueos sin intento persistido permanecen bloqueados y requieren revisión manual; no se liberan por antigüedad. |
+| A13 | Parcial | CI incluye explícitamente escenarios fiscales PostgreSQL. El resultado remoto y una demostración controlada de fallo del workflow todavía deben verificarse. |
+
+Comandos de validación local con datos sintéticos: `python -m pytest -q tests/fiscal tests/test_fiscal_center_ux.py tests/test_sales_services.py` y, contra una base PostgreSQL local descartable cuyo nombre incluya `test`, `python -m pytest -q tests/postgresql_fiscal_scenarios.py tests/postgresql_fiscal_history_guards.py tests/postgresql_fiscal_recovery.py`. Nunca usar una base ni certificados reales.
+
+La migración nueva aborta si detecta relaciones históricas entre empresas incompatibles; no corrige ni borra registros. Antes de desplegar se requiere copia restaurable verificada, diagnóstico de inconsistencias, revisión del esquema efectivo y plan de rollback. El downgrade elimina las nuevas restricciones, no revierte documentos fiscales ni autoriza reenvíos. Las claves Fernet y sus versiones históricas deben conservarse separadamente del backup. No activar producción ni emitir CAE hasta completar homologación, revisión independiente y aprobación tributaria.

@@ -51,13 +51,19 @@ def build_fiscal_pdf(*, company, document, sale, billing_config: dict) -> BytesI
     detail = details[0]
     receiver = payload.get("receiver") if isinstance(payload.get("receiver"), dict) else {}
     issuer = payload.get("issuer") if isinstance(payload.get("issuer"), dict) else {}
+    environment = str(getattr(document, "environment", "") or "").strip().lower()
+    if environment not in {"homologacion", "produccion"}:
+        raise FiscalAuthorizationError("El comprobante no conserva un ambiente fiscal válido.")
     presentation = payload.get("presentation") if isinstance(payload.get("presentation"), dict) else {}
     presentation_lines = presentation.get("lines")
     if not isinstance(presentation_lines, list) or not presentation_lines:
         raise FiscalAuthorizationError(
             "El comprobante no conserva la fotografía inmutable de sus renglones y datos fiscales. No se generará un PDF potencialmente distinto de lo autorizado."
         )
-    fiscal = (billing_config or {}).get("fiscal") or {}
+    if not issuer.get("legal_name") or not issuer.get("address") or not issuer.get("iva_condition_id"):
+        raise FiscalAuthorizationError("El comprobante no conserva los datos fiscales obligatorios del emisor.")
+    if not receiver.get("legal_name") or any(receiver.get(field) is None for field in ("doc_type", "doc_number", "iva_condition_id")):
+        raise FiscalAuthorizationError("El comprobante no conserva los datos fiscales obligatorios del receptor.")
     output = BytesIO()
 
     doc = SimpleDocTemplate(
@@ -78,13 +84,16 @@ def build_fiscal_pdf(*, company, document, sale, billing_config: dict) -> BytesI
     styles.add(ParagraphStyle(name="FiscalTitle", parent=styles["Heading1"], alignment=TA_CENTER, fontSize=17, leading=20))
 
     story = []
-    issuer_name = escape((issuer.get("legal_name") or fiscal.get("legal_name") or getattr(company, "legal_name", None) or company.name or "").strip())
-    issuer_address = escape((issuer.get("address") or fiscal.get("fiscal_address") or getattr(company, "address", None) or "").strip())
+    if environment == "homologacion":
+        story.append(Paragraph("<b>DOCUMENTO DE PRUEBA - HOMOLOGACIÓN</b>", styles["FiscalCenter"]))
+        story.append(Spacer(1, 3 * mm))
+    issuer_name = escape(str(issuer["legal_name"]).strip())
+    issuer_address = escape(str(issuer["address"]).strip())
     issuer_city = escape(" · ".join(
         str(item) for item in (
-            issuer.get("city") or getattr(company, "city", None),
-            issuer.get("province") or getattr(company, "province", None),
-            issuer.get("postal_code") or getattr(company, "postal_code", None),
+            issuer.get("city"),
+            issuer.get("province"),
+            issuer.get("postal_code"),
         ) if item
     ))
     doc_type = DOC_LABELS.get(document.cbte_tipo, f"COMPROBANTE {document.cbte_tipo}")
@@ -107,9 +116,9 @@ def build_fiscal_pdf(*, company, document, sale, billing_config: dict) -> BytesI
     ]))
     story.extend([top_table, Spacer(1, 5 * mm)])
 
-    receiver_name = escape((receiver.get("legal_name") or "Consumidor final").strip())
-    receiver_doc = f"{receiver.get('doc_type') or document.receiver_doc_type or ''} · {receiver.get('doc_number') or document.receiver_doc_number or ''}"
-    receiver_condition = receiver.get("iva_condition_id") or detail.get("CondicionIVAReceptorId") or ""
+    receiver_name = escape(str(receiver["legal_name"]).strip())
+    receiver_doc = f"{receiver['doc_type']} · {receiver['doc_number']}"
+    receiver_condition = receiver["iva_condition_id"]
     receiver_address = escape((receiver.get("address") or "").strip())
     story.append(Table([
         [Paragraph(f"<b>Receptor:</b> {receiver_name}", styles["Normal"]),
