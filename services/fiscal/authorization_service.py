@@ -6,6 +6,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import re
 
 from sqlalchemy import text
 
@@ -237,6 +238,28 @@ def _sanitize_event_details(value):
         return sanitized
     if isinstance(value, (list, tuple)):
         return [_sanitize_event_details(item) for item in value]
+    if isinstance(value, str):
+        sanitized = re.sub(
+            r"(?is)-----BEGIN (?:RSA |EC |ENCRYPTED )?PRIVATE KEY-----.*?-----END (?:RSA |EC |ENCRYPTED )?PRIVATE KEY-----",
+            "[REDACTED PRIVATE KEY]",
+            value,
+        )
+        sanitized = re.sub(
+            r"(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]{8,}",
+            "Bearer [REDACTED]",
+            sanitized,
+        )
+        sanitized = re.sub(
+            r"(?i)([\\"']?(?:access[_ -]?token|refresh[_ -]?token|token|sign|authorization|password|secret|private[_ -]?key)[\\"']?\\s*[:=]\\s*[\\"']?)([^,;\\s\\"'}]+)",
+            r"\\1[REDACTED]",
+            sanitized,
+        )
+        sanitized = re.sub(
+            r"\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b",
+            "[REDACTED JWT]",
+            sanitized,
+        )
+        return sanitized
     return value
 
 

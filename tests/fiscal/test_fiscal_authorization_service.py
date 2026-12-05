@@ -104,6 +104,7 @@ def test_fiscal_event_details_redact_nested_credentials(app):
                 "response": {"Resultado": "A", "Token": "token-secret"},
                 "Sign": "signature-secret",
                 "private-key": "private-key-secret",
+                "message": "WSAA Token=inline-token-secret; Sign: inline-sign-secret; Authorization: Bearer inline-bearer-secret",
                 "cae": "12345678901234",
             },
         )
@@ -122,6 +123,10 @@ def test_fiscal_event_details_redact_nested_credentials(app):
         assert "token-secret" not in event.details_json
         assert "signature-secret" not in event.details_json
         assert "private-key-secret" not in event.details_json
+        assert "inline-token-secret" not in event.details_json
+        assert "inline-sign-secret" not in event.details_json
+        assert "inline-bearer-secret" not in event.details_json
+        assert details["message"].count("[REDACTED]") >= 3
 
 
 def test_authorization_summary_redacts_nested_secrets(app):
