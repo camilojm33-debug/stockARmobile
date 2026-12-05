@@ -31,6 +31,25 @@ def test_points_query_does_not_report_success_for_incomplete_or_error_response(m
         client.available_points(auth={})
 
 
+def test_points_query_exposes_sanitized_arca_error_code_and_message(monkeypatch):
+    client = WSFEv1Client(environment="homologacion")
+    response = {
+        "Errors": {
+            "Err": {
+                "Code": "600",
+                "Msg": "El CUIT no se encuentra autorizado para utilizar este servicio."
+            }
+        }
+    }
+    monkeypatch.setattr(client, "call", lambda *args, **kwargs: response)
+
+    with pytest.raises(FiscalAuthorizationError) as error:
+        client.available_points(auth={})
+
+    assert "Código 600" in str(error.value)
+    assert "no se encuentra autorizado" in str(error.value)
+
+
 def _certificate_pair(cuit="20-12345678-6", *, valid_days=30):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     issuer_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)

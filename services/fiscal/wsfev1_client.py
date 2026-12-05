@@ -298,10 +298,55 @@ class WSFEv1Client:
     def dummy(self) -> dict:
         return self.call("FEDummy")
 
+    @staticmethod
+    def _format_remote_errors(errors) -> str:
+        """Return a short, user-safe diagnostic from ARCA's structured Errors block."""
+        if isinstance(errors, dict):
+            rows = errors.get("Err", errors)
+            rows = rows if isinstance(rows, list) else [rows]
+        elif isinstance(errors, list):
+            rows = errors
+        else:
+            rows = [errors]
+
+        details = []
+        for row in rows:
+            if isinstance(row, dict):
+                code = str(row.get("Code") or "").strip()
+                message = str(row.get("Msg") or "").strip()
+                if code and message:
+                    detail = f"Código {code}: {message}"
+                elif message:
+                    detail = message
+                elif code:
+                    detail = f"Código {code}"
+                else:
+                    continue
+            else:
+                detail = str(row or "").strip()
+            detail = " ".join(detail.split())
+            if detail:
+                details.append(detail[:240])
+        return "; ".join(details[:3])
+
     def available_points(self, *, auth: dict) -> dict:
         response = self.call("FEParamGetPtosVenta", arguments={"Auth": auth})
-        if not isinstance(response, dict) or response.get("Errors") or not isinstance(response.get("ResultGet"), dict):
-            raise FiscalAuthorizationError("ARCA no confirmó la consulta de puntos de venta.")
+        if not isinstance(response, dict):
+            raise FiscalAuthorizationError(
+                "ARCA no confirmó la consulta de puntos de venta: WSFEv1 devolvió una respuesta incompleta."
+            )
+
+        errors = response.get("Errors")
+        if errors:
+            diagnostic = self._format_remote_errors(errors)
+            suffix = f" Diagnóstico de ARCA: {diagnostic}." if diagnostic else " ARCA devolvió un bloque de errores sin detalle legible."
+            raise FiscalAuthorizationError("ARCA no confirmó la consulta de puntos de venta." + suffix)
+
+        if not isinstance(response.get("ResultGet"), dict):
+            raise FiscalAuthorizationError(
+                "ARCA no confirmó la consulta de puntos de venta: WSFEv1 no devolvió ResultGet. "
+                "Revisá la autorización del servicio WSFE para el CUIT emisor y el ambiente de homologación."
+            )
         return response
 
     def available_vat_rates(self, *, auth: dict) -> dict:
