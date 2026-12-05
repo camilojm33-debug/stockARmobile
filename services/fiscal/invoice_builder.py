@@ -7,7 +7,7 @@ import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .certificates import normalize_cuit
-from .exceptions import FiscalAuthorizationError, FiscalConfigurationError
+from .exceptions import FiscalAuthorizationError, FiscalConfigurationError, FiscalCredentialError
 
 
 CENT = Decimal("0.01")
@@ -99,12 +99,21 @@ class FiscalInvoiceBuilder:
         receiver = _snapshot(sale)
         try:
             receiver_doc_type = int(receiver["doc_type"])
-            receiver_doc_number = "".join(ch for ch in str(receiver["doc_number"]) if ch.isdigit())
+            receiver_doc_number = str(receiver["doc_number"] or "").strip()
             receiver_condition = int(receiver["iva_condition_id"])
         except (KeyError, TypeError, ValueError) as exc:
             raise FiscalAuthorizationError("Completá tipo/número de documento y condición IVA del receptor en la ficha del cliente.") from exc
         if not receiver.get("legal_name"):
             raise FiscalAuthorizationError("El receptor no tiene razón social o nombre fiscal.")
+        if receiver_doc_type == 80:
+            try:
+                receiver_doc_number = normalize_cuit(receiver_doc_number)
+            except FiscalCredentialError as exc:
+                raise FiscalAuthorizationError("La CUIT del receptor no es válida.") from exc
+        elif not all(character.isascii() and (character.isdigit() or character in " -") for character in receiver_doc_number):
+            raise FiscalAuthorizationError("El documento del receptor contiene caracteres no válidos.")
+        else:
+            receiver_doc_number = "".join(character for character in receiver_doc_number if character.isdigit())
         if receiver_doc_type == 99:
             if receiver_doc_number not in {"", "0"} or receiver_condition != 5:
                 raise FiscalAuthorizationError("Consumidor final debe usar documento 0 y condición IVA Consumidor Final.")

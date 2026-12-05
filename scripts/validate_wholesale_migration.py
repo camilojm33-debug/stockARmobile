@@ -23,7 +23,7 @@ from flask_migrate import stamp, upgrade
 
 BASE_REVISION = "20261024_01_release_readiness"
 LEGACY_MULTIBRANCH_REVISION = "20261101_01_multibranch"
-HEAD_REVISION = "20261203_01_fiscal_guards"
+HEAD_REVISION = "20261204_01_fiscal_tenant_fk"
 
 
 _VALIDATION_STARTED_AT = time.monotonic()

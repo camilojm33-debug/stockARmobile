@@ -291,9 +291,20 @@ def load_credentials(*, company_id: int, connection_id: int):
 
 
 def get_or_refresh_ticket(db_session, *, company_id: int, connection, credentials: dict, wsaa_client):
-    from app import FiscalAuthTicket
+    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential
 
-    now = datetime.utcnow()
+    identity = (connection.mode, connection.environment, connection.issuer_cuit, connection.operator_cuit, connection.service_name)
+    connection = FiscalConnection.query.filter_by(id=connection.id, company_id=company_id).populate_existing().with_for_update().first()
+    if connection is None:
+        raise FiscalTenantError("La conexión fiscal no pertenece a esta empresa.")
+    if identity != (connection.mode, connection.environment, connection.issuer_cuit, connection.operator_cuit, connection.service_name):
+        raise FiscalConfigurationError("La conexión fiscal cambió antes de renovar el ticket WSAA.")
+    if connection.mode == "own" and credentials.get("fingerprint"):
+        stored = FiscalCredential.query.filter_by(company_id=company_id, connection_id=connection.id).first()
+        if stored is None or stored.certificate_fingerprint != credentials["fingerprint"]:
+            raise FiscalCredentialError("Las credenciales cambiaron antes de renovar el ticket WSAA.")
+
+    now = _utcnow_naive()
     ticket = FiscalAuthTicket.query.filter_by(
         company_id=company_id,
         connection_id=connection.id,

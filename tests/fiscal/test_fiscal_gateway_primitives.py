@@ -33,6 +33,7 @@ def test_points_query_does_not_report_success_for_incomplete_or_error_response(m
 
 def _certificate_pair(cuit="20-12345678-6", *, valid_days=30):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    issuer_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.now(timezone.utc)
     subject = x509.Name([
         x509.NameAttribute(NameOID.COMMON_NAME, "StockArMobile test certificate"),
@@ -41,12 +42,12 @@ def _certificate_pair(cuit="20-12345678-6", *, valid_days=30):
     certificate = (
         x509.CertificateBuilder()
         .subject_name(subject)
-        .issuer_name(subject)
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Synthetic test CA")]))
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - timedelta(minutes=1))
         .not_valid_after(now + timedelta(days=valid_days))
-        .sign(key, hashes.SHA256())
+        .sign(issuer_key, hashes.SHA256())
     )
     return (
         certificate.public_bytes(serialization.Encoding.PEM),
@@ -109,6 +110,18 @@ def test_certificate_inspection_rejects_mismatched_private_key():
     _other_cert, other_key = _certificate_pair()
     with pytest.raises(FiscalCredentialError, match="no corresponden"):
         inspect_certificate(cert_pem, other_key, expected_cuit="20123456786")
+
+
+def test_certificate_inspection_rejects_self_signed_and_non_rsa():
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    now = datetime.now(timezone.utc)
+    subject = x509.Name([x509.NameAttribute(NameOID.SERIAL_NUMBER, "CUIT 20-12345678-6")])
+    for key in (rsa.generate_private_key(public_exponent=65537, key_size=2048), ec.generate_private_key(ec.SECP256R1())):
+        certificate = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=1)).sign(key, hashes.SHA256()))
+        private_key = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        with pytest.raises(FiscalCredentialError):
+            inspect_certificate(certificate.public_bytes(serialization.Encoding.PEM), private_key, expected_cuit="20123456786")
 
 
 def test_wsaa_tra_has_expected_service_and_validity_window():
@@ -335,6 +348,13 @@ def test_wsfe_invoice_validation_rejects_multiple_documents_per_request():
         validate_invoice_request(payload)
 
 
+def test_wsfe_invoice_validation_does_not_discard_unknown_fields():
+    payload = _valid_invoice_payload()
+    payload["FeDetReq"]["FECAEDetRequest"][0]["Iva"]["unexpected"] = "synthetic"
+    with pytest.raises(FiscalAuthorizationError, match="campos no admitidos"):
+        validate_invoice_request(payload)
+
+
 class _FakeResponse:
     def __init__(self, content):
         self.content = content
@@ -351,6 +371,49 @@ class _FakeSession:
     def post(self, url, **kwargs):
         self.calls.append((url, kwargs))
         return self.response
+
+
+@pytest.mark.parametrize("document_type", [1, 6, 11])
+def test_wsfe_authorization_xml_obeys_official_amount_order(document_type):
+    from copy import deepcopy
+    from pathlib import Path
+    import xmlschema
+
+    payload = _valid_invoice_payload()
+    payload["FeCabReq"]["CbteTipo"] = document_type
+    if document_type == 11:
+        row = payload["FeDetReq"]["FECAEDetRequest"][0]
+        row["ImpNeto"] = row["ImpTotal"]
+        row["ImpIVA"] = "0"
+        row.pop("Iva")
+    elif document_type == 6:
+        row = payload["FeDetReq"]["FECAEDetRequest"][0]
+        row.update({"ImpNeto": "200", "ImpIVA": "31.50", "ImpTrib": "3", "ImpTotal": "234.50"})
+        row["Iva"] = {"AlicIva": [{"Importe": "21", "BaseImp": "100", "Id": 5}, {"Importe": "10.50", "BaseImp": "100", "Id": 4}]}
+        row["Tributos"] = {"Tributo": [{"Importe": "3", "Alic": "3", "BaseImp": "100", "Desc": "Tributo sintetico", "Id": 99}]}
+    session = _FakeSession(_FakeResponse(b"<Envelope><FECAESolicitarResult /></Envelope>"))
+    client = WSFEv1Client(environment="homologacion", session=session)
+    client.request_cae(auth={"Token": "synthetic", "Sign": "synthetic", "Cuit": "20123456786"}, payload=payload)
+    root = ET.fromstring(session.calls[0][1]["data"])
+    detail = root.find(".//{http://ar.gov.afip.dif.FEV1/}FECAEDetRequest")
+    fields = [child.tag.rsplit("}", 1)[-1] for child in detail]
+    assert fields.index("ImpTrib") < fields.index("ImpIVA")
+    wsdl = ET.parse(Path(__file__).with_name("wsfev1_homologacion.wsdl"))
+    source = next(node for node in wsdl.iter() if node.tag == "{http://www.w3.org/2001/XMLSchema}schema")
+    source.set("xmlns:s", "http://www.w3.org/2001/XMLSchema")
+    source.set("xmlns:tns", "http://ar.gov.afip.dif.FEV1/")
+    schema = xmlschema.XMLSchema(ET.tostring(source, encoding="unicode"))
+    envelope = ET.fromstring(session.calls[0][1]["data"])
+    operation = envelope.find(".//{http://ar.gov.afip.dif.FEV1/}FECAESolicitar")
+    schema.validate(operation)
+
+    invalid = deepcopy(operation)
+    invalid_detail = invalid.find(".//{http://ar.gov.afip.dif.FEV1/}FECAEDetRequest")
+    tribute = invalid_detail.find("{http://ar.gov.afip.dif.FEV1/}ImpTrib")
+    invalid_detail.remove(tribute)
+    invalid_detail.append(tribute)
+    with pytest.raises(xmlschema.XMLSchemaValidationError):
+        schema.validate(invalid)
 
 
 def test_wsfe_last_authorized_builds_auth_with_issuer_cuit_and_parses_response():

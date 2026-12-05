@@ -120,5 +120,11 @@ jobs:
           tests/test_followup_delivery_recovery.py
       - name: Run PostgreSQL transaction concurrency regressions
         run: pytest -q --tb=short tests/test_postgres_transaction_concurrency.py
+      - name: Run PostgreSQL fiscal concurrency and recovery regressions
+        run: >-
+          python -m pytest -q --tb=short
+          tests/postgresql_fiscal_scenarios.py
+          tests/postgresql_fiscal_history_guards.py
+          tests/postgresql_fiscal_recovery.py
       - name: Run 100-tenant dashboard concurrency benchmark
         run: pytest -q -s --tb=short tests/test_tenant_load_capacity.py

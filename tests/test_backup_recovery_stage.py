@@ -88,6 +88,7 @@ def test_backup_maintenance_endpoint_accepts_valid_token_and_processes_companies
         company_id = company.id
 
     calls = []
+    verification_calls = []
 
     def fake_backup(company_id, *, user_id, trigger_type):
         class FakeBackup:
@@ -97,24 +98,79 @@ def test_backup_maintenance_endpoint_accepts_valid_token_and_processes_companies
         calls.append((company_id, user_id, trigger_type))
         return FakeBackup(), {"code": "trial"}
 
+    def fake_verify(backup, *, expected_company_id):
+        verification_calls.append((backup.id, expected_company_id))
+        return {"valid": True, "rolled_back": True, "backup_id": backup.id}
+
+    monkeypatch.setenv("BACKUP_VERIFY_COMPANY_ID", str(company_id))
     monkeypatch.setattr(
         BackupService,
         "automated_backup_due",
         staticmethod(lambda company_id, *, day_of_month=None: True),
     )
     monkeypatch.setattr(BackupService, "create_manual_backup", staticmethod(fake_backup))
+    monkeypatch.setattr(BackupService, "verify_restore_round_trip", staticmethod(fake_verify))
+    monkeypatch.setattr(
+        BackupService,
+        "company_backups",
+        staticmethod(lambda company_id: (_ for _ in ()).throw(AssertionError("Historical backup must not be selected"))),
+    )
     client = app.test_client()
     response = client.post(
         "/internal/maintenance/backups/run",
         headers={"X-Backup-Automation-Token": "test-token"},
     )
 
+    payload = response.get_json()
     assert response.status_code == 200
-    assert response.get_json()["ok"] is True
-    assert calls
-    assert calls[0][0] == company_id
-    assert calls[0][1] is None
-    assert calls[0][2] == "automated_render"
+    assert payload["ok"] is True
+    assert calls == [(company_id, None, "automated_render")]
+    assert verification_calls == [(123, company_id)]
+    assert payload["restore_verification"]["valid"] is True
+    assert payload["restore_verification"]["rolled_back"] is True
+
+
+def test_backup_maintenance_skips_restore_verification_without_new_backup(app, monkeypatch):
+    monkeypatch.setenv("BACKUP_AUTOMATION_TOKEN", "test-token")
+    with app.app_context():
+        company = Company(name="Maintenance skipped verification QA", active=True)
+        db.session.add(company)
+        db.session.commit()
+        company_id = company.id
+
+    monkeypatch.setenv("BACKUP_VERIFY_COMPANY_ID", str(company_id))
+    monkeypatch.setattr(
+        BackupService,
+        "automated_backup_due",
+        staticmethod(lambda company_id, *, day_of_month=None: False),
+    )
+    monkeypatch.setattr(
+        BackupService,
+        "_plan_context",
+        staticmethod(lambda company_id: {"code": "trial", "name": "Prueba", "limit": 1}),
+    )
+    monkeypatch.setattr(
+        BackupService,
+        "company_backups",
+        staticmethod(lambda company_id: (_ for _ in ()).throw(AssertionError("Historical backup must not be selected"))),
+    )
+    monkeypatch.setattr(
+        BackupService,
+        "verify_restore_round_trip",
+        staticmethod(lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("No backup should be restored"))),
+    )
+
+    response = app.test_client().post(
+        "/internal/maintenance/backups/run",
+        headers={"X-Backup-Automation-Token": "test-token"},
+    )
+    payload = response.get_json()
+
+    assert response.status_code == 200
+    assert payload["ok"] is True
+    assert payload["results"][0]["status"] == "skipped"
+    assert payload["restore_verification"]["status"] == "skipped"
+    assert payload["restore_verification"]["reason"] == "no_new_backup_created_for_company_in_this_run"
 
 
 def test_gmail_watch_maintenance_requires_token(app, monkeypatch):
@@ -147,10 +203,10 @@ def test_gmail_watch_maintenance_renews_with_valid_token(app, monkeypatch):
 
     
 def test_backup_monthly_slots_match_subscription_tiers():
-    assert BackupService.monthly_backup_slots("trial") == (1,)
-    assert BackupService.monthly_backup_slots("entrepreneur") == (1,)
-    assert BackupService.monthly_backup_slots("business") == (1, 15)
-    assert BackupService.monthly_backup_slots("premium") == (1, 10, 20)
+    assert BackupService.monthly_backup_slots("trial") == (5,)
+    assert BackupService.monthly_backup_slots("entrepreneur") == (5,)
+    assert BackupService.monthly_backup_slots("business") == (5, 15)
+    assert BackupService.monthly_backup_slots("premium") == (5, 10, 20)
 
 
 def test_backup_due_only_on_plan_monthly_slots(app, monkeypatch):
@@ -165,8 +221,9 @@ def test_backup_due_only_on_plan_monthly_slots(app, monkeypatch):
             staticmethod(lambda company_id: {"code": "business", "name": "Negocio", "limit": 2}),
         )
 
-        assert BackupService.automated_backup_due(company.id, day_of_month=1) is True
+        assert BackupService.automated_backup_due(company.id, day_of_month=5) is True
         assert BackupService.automated_backup_due(company.id, day_of_month=15) is True
+        assert BackupService.automated_backup_due(company.id, day_of_month=1) is False
         assert BackupService.automated_backup_due(company.id, day_of_month=10) is False
 
 

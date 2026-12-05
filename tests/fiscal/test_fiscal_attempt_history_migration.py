@@ -98,3 +98,23 @@ def test_fiscal_attempt_migration_handles_supported_and_invalid_source_schemas(l
                 "VALUES (1, 'homologacion', 6, 1, 1, 'authorized')"
             )
     engine.dispose()
+
+
+def test_tenant_migration_stops_without_rewriting_inconsistent_rows():
+    path = Path(__file__).parents[2] / "migrations" / "versions" / "20261204_01_fiscal_tenant_fk.py"
+    spec = importlib.util.spec_from_file_location("fiscal_tenant_fk_migration", path)
+    tenant_migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tenant_migration)
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE fiscal_connections (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL)")
+        connection.exec_driver_sql("CREATE TABLE branches (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL)")
+        for table in ("fiscal_credentials", "fiscal_auth_tickets", "fiscal_points_of_sale", "fiscal_documents", "fiscal_document_events"):
+            connection.exec_driver_sql(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, connection_id INTEGER NOT NULL, company_id INTEGER NOT NULL, branch_id INTEGER, fiscal_document_id INTEGER)")
+        connection.exec_driver_sql("INSERT INTO fiscal_connections VALUES (1, 2)")
+        connection.exec_driver_sql("INSERT INTO fiscal_credentials (id, connection_id, company_id) VALUES (1, 1, 1)")
+        with pytest.raises(RuntimeError, match="relaciones de empresa inconsistentes"):
+            with Operations.context(MigrationContext.configure(connection)):
+                tenant_migration.upgrade()
+        assert connection.exec_driver_sql("SELECT company_id, connection_id FROM fiscal_credentials WHERE id=1").one() == (1, 1)
+    engine.dispose()

@@ -27,6 +27,7 @@ from services.fiscal.exceptions import (
 
 def _make_certificate(cuit):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    issuer_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.now(timezone.utc)
     subject = x509.Name([
         x509.NameAttribute(NameOID.COMMON_NAME, "StockArMobile test"),
@@ -35,12 +36,12 @@ def _make_certificate(cuit):
     certificate = (
         x509.CertificateBuilder()
         .subject_name(subject)
-        .issuer_name(subject)
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Synthetic test CA")]))
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - timedelta(minutes=1))
         .not_valid_after(now + timedelta(days=10))
-        .sign(key, hashes.SHA256())
+        .sign(issuer_key, hashes.SHA256())
     )
     return (
         certificate.public_bytes(serialization.Encoding.PEM).decode("ascii"),

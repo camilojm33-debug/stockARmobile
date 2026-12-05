@@ -173,6 +173,13 @@ def test_build_rejects_factura_a_without_receiver_cuit():
         )
 
 
+@pytest.mark.parametrize("invalid_cuit", ["20123456780", "20X123456786", "2012345678"])
+def test_build_rejects_invalid_receiver_cuit(invalid_cuit):
+    receiver = {"legal_name": "Cliente", "doc_type": 80, "doc_number": invalid_cuit, "iva_condition_id": 1}
+    with pytest.raises(FiscalAuthorizationError, match="CUIT del receptor"):
+        FiscalInvoiceBuilder.build(company=_company(), sale=_sale(receiver=receiver), config=_config(), pos_number=7)
+
+
 def test_build_rejects_factura_c_for_responsable_inscripto_emitter():
     sale = _sale(doc_type="factura_c", tax="0", total="100")
     with pytest.raises(FiscalAuthorizationError, match="Responsable Inscripto"):

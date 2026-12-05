@@ -104,6 +104,7 @@ def test_fiscal_event_details_redact_nested_credentials(app):
                 "response": {"Resultado": "A", "Token": "token-secret"},
                 "Sign": "signature-secret",
                 "private-key": "private-key-secret",
+                "message": "WSAA Token=inline-token-secret; Sign: inline-sign-secret; Authorization: Bearer inline-bearer-secret; XML: <token>xml-token-secret</token><sign>xml-sign-secret</sign>",
                 "cae": "12345678901234",
             },
         )
@@ -122,6 +123,48 @@ def test_fiscal_event_details_redact_nested_credentials(app):
         assert "token-secret" not in event.details_json
         assert "signature-secret" not in event.details_json
         assert "private-key-secret" not in event.details_json
+        assert "inline-token-secret" not in event.details_json
+        assert "inline-sign-secret" not in event.details_json
+        assert "inline-bearer-secret" not in event.details_json
+        assert "xml-token-secret" not in event.details_json
+        assert "xml-sign-secret" not in event.details_json
+        assert details["message"].count("[REDACTED]") >= 5
+
+
+def test_authorization_summary_redacts_nested_secrets(app):
+    company, connection = _tenant_connection("ARCA response sanitization")
+    document = _pending_document(company, connection)
+    FiscalAuthorizationService._mark_authorized(
+        db.session, document,
+        {"Resultado": "A", "CAE": "12345678901234", "CAEFchVto": "20271231"},
+        response={"nested": [{"Token": "synthetic-token", "Sign": "synthetic-sign", "private_key": "synthetic-key"}]},
+    )
+    db.session.refresh(document)
+    summary = json.loads(document.response_summary_json)
+    assert summary["nested"][0] == {"Token": "[REDACTED]", "Sign": "[REDACTED]", "private_key": "[REDACTED]"}
+    assert "synthetic-token" not in document.response_summary_json
+
+
+def test_recovery_route_requires_and_audits_reason(app, monkeypatch):
+    from app import AuditLog, User
+
+    company = Company(name="Recovery audit", active=True)
+    db.session.add(company)
+    db.session.flush()
+    user = User(username="recovery_admin", email="recovery-admin@example.test", password_hash="x", role="admin", active=True, company_id=company.id)
+    db.session.add(user)
+    db.session.commit()
+    monkeypatch.setattr(FiscalAuthorizationService, "recover_interrupted_issuance", staticmethod(lambda *args, **kwargs: {"status": "no_lock", "document": None}))
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = str(user.id)
+        session["_fresh"] = True
+    endpoint = "/admin/facturacion/arca/api/recuperar-bloqueo"
+    assert client.post(endpoint, json={}).status_code == 400
+    assert client.post(endpoint, json={"reason": "proceso_interrumpido"}).status_code == 200
+    audit = AuditLog.query.filter_by(action="fiscal_recovery_requested", company_id=company.id).one()
+    assert audit.user_id == user.id
+    assert "proceso_interrumpido" in audit.detail
 
 
 def test_invalid_cae_response_stays_unknown_and_keeps_lock_for_reconciliation(app):
@@ -410,3 +453,57 @@ def test_incomplete_or_mismatched_direct_response_stays_unknown(app, monkeypatch
         _authorize_for_test(company, _FakeWSFE(response=response), "incomplete")
     assert FiscalDocument.query.filter_by(company_id=company.id, idempotency_key="incomplete").one().status == "unknown"
     assert connection.issuance_lock_key == "incomplete"
+
+
+def test_homologation_authorization_is_not_returned_for_production_connection(app, monkeypatch):
+    from datetime import date
+    from app import Sale, User
+
+    monkeypatch.delenv("ARCA_PRODUCTION_ENABLED", raising=False)
+    company = Company(name="Ambientes fiscales", tax_id="20123456786", active=True)
+    db.session.add(company)
+    db.session.flush()
+    user = User(username="fiscal_environment_admin", email="fiscal-environment@example.test", password_hash="x", role="admin", active=True, company_id=company.id)
+    sale = Sale(company_id=company.id, status="confirmada", total_amount=100)
+    connection = FiscalConnection(company_id=company.id, mode="own", environment="produccion", issuer_cuit=company.tax_id, status="pending_credentials")
+    db.session.add_all([user, sale, connection])
+    db.session.flush()
+    document = FiscalDocument(company_id=company.id, connection_id=connection.id, source_type="sale", source_id=sale.id, idempotency_key="synthetic-homologation", issuer_cuit=company.tax_id, environment="homologacion", cbte_tipo=6, pos_number=1, cbte_number=1, status="authorized", total_amount=100, cae="12345678901234", cae_due_date=date(2027, 1, 1), request_fingerprint="a" * 64)
+    db.session.add(document)
+    db.session.commit()
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = str(user.id)
+        session["_fresh"] = True
+
+    response = client.post(f"/admin/facturacion/arca/api/ventas/{sale.id}/emitir")
+    assert response.status_code in {400, 409}
+    assert not response.get_json().get("success")
+    assert not response.get_json().get("cae")
+
+    monkeypatch.setattr("services.fiscal.connection_service.resolve_connection", lambda **kwargs: (company, connection))
+    response = client.post(f"/admin/facturacion/arca/api/ventas/{sale.id}/emitir")
+    assert response.status_code == 400
+    assert not response.get_json().get("cae")
+
+    from services.business_billing_service import BusinessBillingService
+    sale.requiere_comprobante = True
+    db.session.commit()
+    rows = BusinessBillingService.list_documents(company.id, BusinessBillingService.default_config(company), BusinessBillingService.parse_filter_values({}))
+    sale_row = next(row for row in rows if row["source"] == "sale" and row["id"] == sale.id)
+    assert sale_row["fiscal_status_key"] == ""
+    assert sale_row["fiscal_previous_document"].environment == "homologacion"
+
+
+def test_authorization_service_rejects_reuse_of_key_from_another_environment(app, monkeypatch):
+    company, connection = _setup_issuance(monkeypatch)
+    document = _pending_document(company, connection, source_id=123)
+    document.status = "authorized"
+    document.environment = "produccion"
+    document.idempotency_key = "cross-environment"
+    connection.issuance_lock_key = None
+    db.session.commit()
+    from services.fiscal.exceptions import FiscalTenantError
+
+    with pytest.raises(FiscalTenantError):
+        _authorize_for_test(company, _FakeWSFE(response=_direct_response("A")), "cross-environment")

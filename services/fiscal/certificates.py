@@ -7,6 +7,7 @@ import re
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from .exceptions import FiscalCredentialError
 
@@ -15,7 +16,10 @@ _CUIT_PATTERN = re.compile(r"(?<!\d)(\d{2})\D?(\d{8})\D?(\d)(?!\d)")
 
 
 def normalize_cuit(value: str | int | None) -> str:
-    digits = "".join(ch for ch in str(value or "") if ch.isdigit())
+    raw = str(value or "").strip()
+    if not re.fullmatch(r"[0-9 -]+", raw):
+        raise FiscalCredentialError("La CUIT contiene caracteres no válidos.")
+    digits = "".join(ch for ch in raw if ch.isascii() and ch.isdigit())
     if len(digits) != 11:
         raise FiscalCredentialError("La CUIT debe contener exactamente 11 dígitos.")
     weights = (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)
@@ -63,6 +67,11 @@ def inspect_certificate(
         private_key = serialization.load_pem_private_key(key_bytes, password=None)
     except (TypeError, ValueError) as exc:
         raise FiscalCredentialError("La clave privada no es PEM válida o está cifrada con contraseña. No se almacena ninguna contraseña.") from exc
+
+    if not isinstance(private_key, rsa.RSAPrivateKey) or not isinstance(cert.public_key(), rsa.RSAPublicKey):
+        raise FiscalCredentialError("WSAA requiere un certificado y una clave privada RSA.")
+    if cert.issuer == cert.subject:
+        raise FiscalCredentialError("No se admite un certificado autofirmado para WSAA.")
 
     cert_public = cert.public_key().public_bytes(
         serialization.Encoding.DER,

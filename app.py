@@ -20,7 +20,7 @@ from flask import abort, current_app, flash, g, jsonify, make_response, redirect
 from flask_login import UserMixin, current_user, login_required
 from flask_wtf import FlaskForm
 from flask_wtf.csrf import CSRFError
-from sqlalchemy import CheckConstraint, Index, UniqueConstraint, event, inspect as sa_inspect, select, text
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, UniqueConstraint, event, inspect as sa_inspect, select, text
 from sqlalchemy.exc import ProgrammingError
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -1424,6 +1424,7 @@ class FiscalConnection(db.Model):
     __tablename__ = "fiscal_connections"
     __table_args__ = (
         UniqueConstraint("company_id", name="uq_fiscal_connections_company"),
+        UniqueConstraint("id", "company_id", name="uq_fiscal_connection_tenant"),
         Index("ix_fiscal_connections_status", "status"),
     )
 
@@ -1446,7 +1447,10 @@ class FiscalConnection(db.Model):
 class FiscalCredential(db.Model):
     """Encrypted X.509 certificate and private key; plaintext is never persisted."""
     __tablename__ = "fiscal_credentials"
-    __table_args__ = (UniqueConstraint("connection_id", name="uq_fiscal_credentials_connection"),)
+    __table_args__ = (
+        UniqueConstraint("connection_id", name="uq_fiscal_credentials_connection"),
+        ForeignKeyConstraint(["connection_id", "company_id"], ["fiscal_connections.id", "fiscal_connections.company_id"], name="fk_fiscal_credential_tenant", ondelete="CASCADE"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -1469,6 +1473,7 @@ class FiscalAuthTicket(db.Model):
     __tablename__ = "fiscal_auth_tickets"
     __table_args__ = (
         UniqueConstraint("connection_id", "environment", "service_name", name="uq_fiscal_ticket_scope"),
+        ForeignKeyConstraint(["connection_id", "company_id"], ["fiscal_connections.id", "fiscal_connections.company_id"], name="fk_fiscal_ticket_tenant", ondelete="CASCADE"),
         Index("ix_fiscal_auth_tickets_expiry", "expires_at"),
     )
 
@@ -1490,6 +1495,8 @@ class FiscalPointOfSale(db.Model):
     __table_args__ = (
         UniqueConstraint("connection_id", "pos_number", name="uq_fiscal_pos_connection_number"),
         UniqueConstraint("connection_id", "branch_id", name="uq_fiscal_pos_connection_branch"),
+        ForeignKeyConstraint(["connection_id", "company_id"], ["fiscal_connections.id", "fiscal_connections.company_id"], name="fk_fiscal_pos_tenant", ondelete="CASCADE"),
+        ForeignKeyConstraint(["branch_id", "company_id"], ["branches.id", "branches.company_id"], name="fk_fiscal_pos_branch_tenant"),
         Index("ix_fiscal_pos_company_active", "company_id", "active"),
     )
 
@@ -1509,6 +1516,9 @@ class FiscalDocument(db.Model):
     __tablename__ = "fiscal_documents"
     __table_args__ = (
         UniqueConstraint("company_id", "idempotency_key", name="uq_fiscal_document_idempotency"),
+        UniqueConstraint("id", "connection_id", "company_id", name="uq_fiscal_document_tenant"),
+        ForeignKeyConstraint(["connection_id", "company_id"], ["fiscal_connections.id", "fiscal_connections.company_id"], name="fk_fiscal_document_tenant", ondelete="RESTRICT"),
+        ForeignKeyConstraint(["branch_id", "company_id"], ["branches.id", "branches.company_id"], name="fk_fiscal_document_branch_tenant"),
         Index(
             "uq_fiscal_document_active_number", "connection_id", "environment",
             "cbte_tipo", "pos_number", "cbte_number", unique=True,
@@ -1554,7 +1564,11 @@ class FiscalDocument(db.Model):
 class FiscalDocumentEvent(db.Model):
     """Append-only, tenant-scoped fiscal lifecycle event with secrets redacted."""
     __tablename__ = "fiscal_document_events"
-    __table_args__ = (Index("ix_fiscal_document_events_tenant_date", "company_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_fiscal_document_events_tenant_date", "company_id", "created_at"),
+        ForeignKeyConstraint(["connection_id", "company_id"], ["fiscal_connections.id", "fiscal_connections.company_id"], name="fk_fiscal_event_tenant", ondelete="CASCADE"),
+        ForeignKeyConstraint(["fiscal_document_id", "connection_id", "company_id"], ["fiscal_documents.id", "fiscal_documents.connection_id", "fiscal_documents.company_id"], name="fk_fiscal_event_document_tenant", ondelete="CASCADE"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -1616,7 +1630,7 @@ class Company(db.Model):
 
 class Branch(db.Model):
     __tablename__ = "branches"
-    __table_args__ = (UniqueConstraint("company_id", "code", name="uq_branches_company_code"), Index("ix_branches_company_active", "company_id", "active"))
+    __table_args__ = (UniqueConstraint("company_id", "code", name="uq_branches_company_code"), UniqueConstraint("id", "company_id", name="uq_branch_tenant"), Index("ix_branches_company_active", "company_id", "active"))
     id = db.Column(db.Integer, primary_key=True)
     company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
     name = db.Column(db.String(120), nullable=False)

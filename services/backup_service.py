@@ -25,11 +25,13 @@ class BackupService:
         "premium": 3,
         "trial": 1,
     }
+    # El primer backup mensual se programa el día 5 en todos los planes.
+    # Se conserva la cantidad mensual de copias de cada nivel.
     PLAN_MONTHLY_SLOTS = {
-        "trial": (1,),
-        "entrepreneur": (1,),
-        "business": (1, 15),
-        "premium": (1, 10, 20),
+        "trial": (5,),
+        "entrepreneur": (5,),
+        "business": (5, 15),
+        "premium": (5, 10, 20),
     }
 
     COMPANY_FIELDS = [
@@ -167,7 +169,7 @@ class BackupService:
     def monthly_backup_slots(plan_code: str):
         """Devuelve los días del mes reservados para backups automáticos."""
         normalized = str(plan_code or "trial").strip().lower()
-        return BackupService.PLAN_MONTHLY_SLOTS.get(normalized, (1,))
+        return BackupService.PLAN_MONTHLY_SLOTS.get(normalized, (5,))
 
     @staticmethod
     def automated_backup_due(company_id: int, *, day_of_month: int | None = None):

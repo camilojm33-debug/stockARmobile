@@ -48,6 +48,7 @@ def _report_response(response: requests.Response) -> int:
     verification = payload.get("restore_verification")
     verification_status = (
         "not_requested" if verification is None
+        else "skipped" if isinstance(verification, dict) and verification.get("status") == "skipped"
         else "valid" if isinstance(verification, dict) and verification.get("valid") is True
         else "invalid"
     )
