@@ -6957,9 +6957,13 @@ def arca_fiscal_document_pdf(fiscal_document_id):
     document = FiscalDocument.query.filter_by(
         id=fiscal_document_id, company_id=company.id, status="authorized"
     ).first_or_404()
-    if document.source_type != "sale":
+    if document.source_type == "sale":
+        sale = Sale.query.filter_by(id=document.source_id, company_id=company.id).first_or_404()
+    elif document.source_type in {"credit_note", "debit_note"}:
+        # Fiscal adjustment PDFs are rendered only from the immutable note snapshot.
+        sale = None
+    else:
         abort(404)
-    sale = Sale.query.filter_by(id=document.source_id, company_id=company.id).first_or_404()
     config = _billing_business_config(company)
     try:
         pdf = build_fiscal_pdf(

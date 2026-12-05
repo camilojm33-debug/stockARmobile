@@ -196,3 +196,107 @@ def test_fiscal_pdf_refuses_missing_line_snapshot(monkeypatch):
             sale=SimpleNamespace(customer="Consumidor final", items=[]),
             billing_config={},
         )
+
+
+
+def test_fiscal_credit_note_pdf_displays_associated_original_snapshot(monkeypatch):
+    captured = {}
+
+    class CaptureDoc(_FakeDocument):
+        def __init__(self, output, **kwargs):
+            super().__init__(output, **kwargs)
+            captured["doc"] = self
+
+    monkeypatch.setattr("services.fiscal.pdf_service.SimpleDocTemplate", CaptureDoc)
+    monkeypatch.setattr("services.fiscal.pdf_service.Image", lambda *args, **kwargs: "qr-placeholder")
+    monkeypatch.setattr("services.fiscal.pdf_service.create_qr_png", lambda *args, **kwargs: BytesIO(b"synthetic"))
+
+    snapshot = {
+        "issuer": {
+            "legal_name": "Emisor original",
+            "address": "Domicilio fiscal original",
+            "iva_condition_id": 1,
+        },
+        "receiver": {
+            "legal_name": "Cliente original",
+            "doc_type": 80,
+            "doc_number": "20123456786",
+            "iva_condition_id": 1,
+        },
+        "presentation": {
+            "lines": [{
+                "description": "Ajuste por nota de crédito sobre Factura B 00007-00000004",
+                "quantity": "1",
+                "unit_price": "50.00",
+                "discount": "0.00",
+                "line_total": "50.00",
+            }]
+        },
+        "FeDetReq": {
+            "FECAEDetRequest": [{
+                "CbteFch": "20261204",
+                "ImpTotConc": "0.00",
+                "ImpNeto": "50.00",
+                "ImpOpEx": "0.00",
+                "ImpIVA": "10.50",
+                "ImpTrib": "0.00",
+                "ImpTotal": "60.50",
+                "CbtesAsoc": {"CbteAsoc": [{
+                    "Tipo": 6,
+                    "PtoVta": 7,
+                    "Nro": 4,
+                    "Cuit": "20123456786",
+                    "CbteFch": "20261201",
+                }]},
+            }]
+        },
+    }
+    document = SimpleNamespace(
+        status="authorized",
+        environment="homologacion",
+        cae="70417054367476",
+        cae_due_date=date(2026, 12, 15),
+        request_payload_json=json.dumps(snapshot),
+        issuer_cuit="30123456781",
+        pos_number=3,
+        cbte_tipo=8,
+        cbte_number=51,
+    )
+
+    output = build_fiscal_pdf(
+        company=SimpleNamespace(name="Empresa"),
+        document=document,
+        sale=None,
+        billing_config={},
+    )
+
+    assert output.read().startswith(b"%PDF-fake")
+    story_text = "\n".join(_flowable_text(captured["doc"].story))
+    assert "NOTA DE CRÉDITO B" in story_text
+    assert "Comprobante asociado: FACTURA B 00007-00000004" in story_text
+    assert "CUIT 20123456786" in story_text
+    assert "01/12/2026" in story_text
+
+
+def test_fiscal_credit_note_pdf_refuses_missing_original_association(monkeypatch):
+    snapshot = {
+        "issuer": {"legal_name": "Emisor", "address": "Domicilio", "iva_condition_id": 1},
+        "receiver": {"legal_name": "Cliente", "doc_type": 99, "doc_number": "0", "iva_condition_id": 5},
+        "presentation": {"lines": [{"description": "Nota", "quantity": "1", "unit_price": "50", "line_total": "50"}]},
+        "FeDetReq": {"FECAEDetRequest": [{
+            "CbteFch": "20261204", "ImpTotConc": "0", "ImpNeto": "50",
+            "ImpOpEx": "0", "ImpIVA": "0", "ImpTrib": "0", "ImpTotal": "50",
+        }]},
+    }
+    document = SimpleNamespace(
+        status="authorized", environment="homologacion", cae="70417054367476",
+        cae_due_date=date(2026, 12, 15), request_payload_json=json.dumps(snapshot),
+        issuer_cuit="30123456781", pos_number=3, cbte_tipo=8, cbte_number=51,
+    )
+    with pytest.raises(FiscalAuthorizationError, match="asociación fiscal única"):
+        build_fiscal_pdf(
+            company=SimpleNamespace(name="Empresa"),
+            document=document,
+            sale=None,
+            billing_config={},
+        )

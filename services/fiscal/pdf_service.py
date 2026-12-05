@@ -120,6 +120,33 @@ def build_fiscal_pdf(*, company, document, sale, billing_config: dict) -> BytesI
     ]))
     story.extend([top_table, Spacer(1, 5 * mm)])
 
+    note_original_type = {2: 1, 3: 1, 7: 6, 8: 6}.get(int(document.cbte_tipo))
+    if note_original_type is not None:
+        association_group = detail.get("CbtesAsoc") or {}
+        associations = association_group.get("CbteAsoc", []) if isinstance(association_group, dict) else []
+        if isinstance(associations, dict):
+            associations = [associations]
+        if not isinstance(associations, list) or len(associations) != 1:
+            raise FiscalAuthorizationError("La nota no conserva la asociación fiscal única de su factura original.")
+        associated = associations[0]
+        if not isinstance(associated, dict) or int(associated.get("Tipo") or 0) != note_original_type:
+            raise FiscalAuthorizationError("La nota no conserva el tipo de comprobante original asociado.")
+        if any(associated.get(field) in (None, "") for field in ("PtoVta", "Nro", "Cuit", "CbteFch")):
+            raise FiscalAuthorizationError("La nota no conserva todos los datos de su factura original asociada.")
+        associated_date = str(associated["CbteFch"])
+        if len(associated_date) != 8 or not associated_date.isdigit():
+            raise FiscalAuthorizationError("La nota conserva una fecha inválida del comprobante original asociado.")
+        associated_label = DOC_LABELS.get(note_original_type, f"COMPROBANTE {note_original_type}")
+        associated_number = f"{int(associated['PtoVta']):05d}-{int(associated['Nro']):08d}"
+        associated_date_label = f"{associated_date[6:8]}/{associated_date[4:6]}/{associated_date[:4]}"
+        story.append(Paragraph(
+            f"<b>Comprobante asociado:</b> {escape(associated_label)} "
+            f"{associated_number} · CUIT {escape(str(associated['Cuit']))} "
+            f"· Fecha {associated_date_label}",
+            styles["FiscalSmall"],
+        ))
+        story.append(Spacer(1, 4 * mm))
+
     receiver_name = escape(str(receiver["legal_name"]).strip())
     receiver_doc = f"{receiver['doc_type']} · {receiver['doc_number']}"
     receiver_condition = receiver["iva_condition_id"]
