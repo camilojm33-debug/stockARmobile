@@ -359,6 +359,22 @@ class FiscalExportAuthorizationService:
                     "No existe un punto de venta de exportación WSFEX activo y asignado a la sucursal de la operación."
                 )
 
+        # New WSFEX authorizations are disabled for the monotributista
+        # profile. Previously persisted pending/unknown requests bypass this
+        # check and remain eligible for FEXGetCMP reconciliation.
+        if not (existing and existing.status in {"pending", "unknown"}):
+            from services.business_billing_service import BusinessBillingService
+            fiscal_profile = (BusinessBillingService.load_config(company).get("fiscal") or {})
+            try:
+                issuer_iva_condition = int(fiscal_profile.get("iva_condition_id")) if fiscal_profile.get("iva_condition_id") not in (None, "") else None
+            except (TypeError, ValueError) as exc:
+                raise FiscalConfigurationError("La condición frente al IVA del emisor no es válida para WSFEXv1.") from exc
+            if issuer_iva_condition == 6:
+                raise FiscalAuthorizationError(
+                    "Esta CUIT figura como monotributista. ARCA indica emitir su Factura E por Comprobantes en línea "
+                    "con el punto de venta correspondiente; el flujo WSFEXv1/FEEWS de StockArMobile no se utilizará."
+                )
+
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         ticket = get_or_refresh_ticket(
             db_session,
@@ -391,21 +407,6 @@ class FiscalExportAuthorizationService:
 
         if existing is not None:
             return existing
-
-        # New WSFEX authorizations are disabled for the monotributista
-        # profile. A previously persisted pending/unknown request is allowed
-        # to reach the FEXGetCMP reconciliation branch above; never strand it.
-        from services.business_billing_service import BusinessBillingService
-        fiscal_profile = (BusinessBillingService.load_config(company).get("fiscal") or {})
-        try:
-            issuer_iva_condition = int(fiscal_profile.get("iva_condition_id")) if fiscal_profile.get("iva_condition_id") not in (None, "") else None
-        except (TypeError, ValueError) as exc:
-            raise FiscalConfigurationError("La condición frente al IVA del emisor no es válida para WSFEXv1.") from exc
-        if issuer_iva_condition == 6:
-            raise FiscalAuthorizationError(
-                "Esta CUIT figura como monotributista. ARCA indica emitir su Factura E por Comprobantes en línea "
-                "con el punto de venta correspondiente; el flujo WSFEXv1/FEEWS de StockArMobile no se utilizará."
-            )
 
         cmp_input = payload.get("Cmp") if isinstance(payload, dict) else None
         if not isinstance(cmp_input, dict):
