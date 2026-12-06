@@ -91,6 +91,8 @@ def test_arca_authorized_sale_is_not_shown_or_counted_as_pending(app):
         assert any(item["source"] == "sale" and item["id"] == sale.id for item in authorized_rows)
 
         dashboard = BusinessBillingService.build_dashboard(company.id, config, now=now)
+        # The sale is complete in the active homologation workflow, but test
+        # invoices must not inflate real billed-revenue metrics.
         assert dashboard["pending_documents"] == 0
-        assert dashboard["issued_count"] == 1
-        assert dashboard["total_billed_month"] == 5200.0
+        assert dashboard["issued_count"] == 0
+        assert dashboard["total_billed_month"] == 0.0
