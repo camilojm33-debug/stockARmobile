@@ -7331,6 +7331,9 @@ def arca_fiscal_issue_adjustment_note(original_document_id):
             idempotency_token=payload.get("idempotency_key"),
             confirm_no_external_adjustments=payload.get("confirm_no_external_adjustments") is True,
         )
+        if document.status == "authorized" and not sale.comprobante_emitido:
+            sale.comprobante_emitido = True
+            db.session.commit()
         return jsonify({
             "success": document.status == "authorized",
             "status": document.status,
