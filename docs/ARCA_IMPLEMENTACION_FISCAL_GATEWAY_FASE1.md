@@ -11,7 +11,7 @@ Esta sección prevalece sobre las notas históricas de implementación que sigue
 
 - Render: el servicio stockARmobile desplegó el commit e0327cba71d3ca46bd3337a4b849a6462067db09; build y deploy finalizaron correctamente y el servicio figura activo. El arranque ejecuta flask db upgrade antes de Gunicorn. Los logs posteriores registraron respuestas /readyz HTTP 200.
 - GitHub Actions: StockArMobile tests run 47658976410 terminó success, incluyendo pytest -q, compilación y pip-audit.
-- CI run 47658976435: el job PostgreSQL backup/restore terminó success, incluyendo migración, recuperación, concurrencia e invariantes fiscales. En la última consulta, el job general test seguía ejecutando Run tests; por eso no se declara CI completamente aprobado todavía.
+- CI run 47658976435 terminó success: el job general test completó Run tests sin fallos y el job PostgreSQL backup/restore también terminó success, incluyendo migración, recuperación, concurrencia e invariantes fiscales.
 - Los tests PostgreSQL de CI son regresiones con infraestructura de prueba; no verifican los registros fiscales reales de la base de producción ni sustituyen homologación con ARCA.
 
 ### Evidencia de Render sobre el circuito ARCA
@@ -42,7 +42,7 @@ La secuencia constituye evidencia fuerte de que StockArMobile llegó a registrar
 
 ### Criterio de salida
 
-ARCA queda implementado y desplegado, pero pendiente de cierre de homologación y no aprobado para producción. Para cerrar la etapa faltan: verificar en PostgreSQL el comprobante 1 y la venta 819 (estado, ambiente, CAE, vencimiento, POS y eventos); completar el job CI general; comprobar el valor efectivo de ARCA_PRODUCTION_ENABLED; confirmar certificados/autorizaciones oficiales y respaldos programados; y obtener revisión fiscal independiente. Mantener deshabilitada la producción hasta cumplir esos puntos.
+ARCA queda implementado y desplegado, pero pendiente de cierre de homologación y no aprobado para producción. Para cerrar la etapa faltan: verificar en PostgreSQL el comprobante 1 y la venta 819 (estado, ambiente, CAE, vencimiento, POS y eventos); conservar evidencia del CI ya aprobado; comprobar el valor efectivo de ARCA_PRODUCTION_ENABLED; confirmar certificados/autorizaciones oficiales y respaldos programados; y obtener revisión fiscal independiente. Mantener deshabilitada la producción hasta cumplir esos puntos.
 
 ## Identidad fiscal y modalidades
 
