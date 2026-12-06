@@ -49,6 +49,9 @@ def _setup_export_connection():
         tax_id=ISSUER_CUIT,
         address="Domicilio fiscal QA 123",
         timezone="America/Argentina/Buenos_Aires",
+        preferences_json=json.dumps({
+            "billing_business": {"fiscal": {"iva_condition_id": 1}}
+        }),
     )
     db.session.add(company)
     db.session.flush()
