@@ -275,7 +275,7 @@ def test_export_invoice_builder_converts_pesos_using_explicit_quote_and_preserve
     payload = FiscalExportInvoiceBuilder.build_service_invoice(
         company=_company(),
         sale=_service_sale(),
-        config={"fiscal": {"legal_name": "Proveedor QA S.A.", "fiscal_address": "Domicilio fiscal emisor 123", "iva_condition_id": 6}},
+        config={"fiscal": {"legal_name": "Proveedor QA S.A.", "fiscal_address": "Domicilio fiscal emisor 123", "iva_condition_id": 1}},
         pos_number=9,
         export_data=_export_data(),
     )
@@ -301,6 +301,21 @@ def test_export_invoice_builder_converts_pesos_using_explicit_quote_and_preserve
         ({}, {"payment_date": ""}, "fecha de pago"),
     ],
 )
+def test_export_invoice_builder_blocks_monotributista_wsfex_flow():
+    with pytest.raises(FiscalAuthorizationError, match="monotributistas.*Comprobantes en línea"):
+        FiscalExportInvoiceBuilder.build_service_invoice(
+            company=_company(),
+            sale=_service_sale(),
+            config={"fiscal": {
+                "legal_name": "Proveedor Monotributista QA",
+                "fiscal_address": "Domicilio fiscal emisor 123",
+                "iva_condition_id": 6,
+            }},
+            pos_number=9,
+            export_data=_export_data(),
+        )
+
+
 def test_export_invoice_builder_fails_closed_for_incomplete_export_data(sale_changes, data_changes, message):
     sale = _service_sale()
     for key, value in sale_changes.items():
