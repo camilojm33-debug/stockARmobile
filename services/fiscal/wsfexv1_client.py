@@ -82,11 +82,11 @@ def _fex_error_message(response: dict) -> str:
         code = int(error.get("ErrCode") or 0)
     except (TypeError, ValueError):
         code = -1
-    message = " ".join(str(error.get("ErrMsg") or "").split())
+    message = " ".join(str(error.get("ErrMsg") or error.get("Errmsg") or "").split())
     return "" if code == 0 else f"Código {code}: {message or 'error informado por ARCA'}"
 
 
-def validate_export_invoice_request(payload: dict) -> dict:
+def validate_export_invoice_request(payload: dict, *, require_sequence: bool = False) -> dict:
     """Validate a WSFEX Cmp payload for a service-export Factura E.
 
     Numbering (Id and Cbte_nro) is assigned by the authorization service after
@@ -111,6 +111,8 @@ def validate_export_invoice_request(payload: dict) -> dict:
         raise FiscalAuthorizationError("Esta etapa de WSFEXv1 admite Factura E (tipo 19), no notas de débito o crédito.")
     if export_type != 2:
         raise FiscalAuthorizationError("Esta etapa admite exportación de servicios (Tipo_expo=2). Bienes y otros conceptos requieren reglas adicionales.")
+    if require_sequence and ("Id" not in cmp or "Cbte_nro" not in cmp):
+        raise FiscalAuthorizationError("La solicitud WSFEXv1 debe incluir Id y Cbte_nro reservados antes de autorizar.")
     if "Id" in cmp:
         _int(cmp.get("Id"), "Id", minimum=1, maximum=999999999999999)
     if "Cbte_nro" in cmp:
@@ -172,14 +174,22 @@ def validate_export_invoice_request(payload: dict) -> dict:
             raise FiscalAuthorizationError("Para moneda extranjera informá Moneda_ctz o indicá CanMisMonExt=S cuando corresponda.")
 
     date_value = str(cmp.get("Fecha_cbte") or "").strip()
-    if date_value and (len(date_value) != 8 or not date_value.isdigit()):
-        raise FiscalAuthorizationError("Fecha_cbte debe tener formato AAAAMMDD.")
+    if len(date_value) != 8 or not date_value.isdigit():
+        raise FiscalAuthorizationError("Fecha_cbte es obligatoria y debe tener formato AAAAMMDD.")
+    from datetime import datetime
+    try:
+        datetime.strptime(date_value, "%Y%m%d")
+    except ValueError as exc:
+        raise FiscalAuthorizationError("Fecha_cbte no es una fecha válida.") from exc
+    normalized["Fecha_cbte"] = date_value
     payment_date = str(cmp.get("Fecha_pago") or "").strip()
     if len(payment_date) != 8 or not payment_date.isdigit():
         raise FiscalAuthorizationError("Fecha_pago es obligatoria para exportación de servicios y debe tener formato AAAAMMDD.")
     normalized["Fecha_pago"] = payment_date
 
-    total = _decimal(cmp.get("Imp_total"), "Imp_total", minimum=Decimal("0.00"))
+    total = _decimal(cmp.get("Imp_total"), "Imp_total", minimum=Decimal("0.01"))
+    if total >= Decimal("10000000000000.00"):
+        raise FiscalAuthorizationError("Imp_total supera el máximo permitido por ARCA.")
     normalized["Imp_total"] = total
 
     items_value = cmp.get("Items")
@@ -202,12 +212,20 @@ def validate_export_invoice_request(payload: dict) -> dict:
         row["Pro_ds"] = description
         row["Pro_umed"] = unit
         row["Pro_total_item"] = line_total
+        if line_total >= Decimal("10000000000000.00"):
+            raise FiscalAuthorizationError(f"El total del ítem {index} supera el máximo permitido por ARCA.")
         if item.get("Pro_qty") not in (None, ""):
             row["Pro_qty"] = _decimal(item["Pro_qty"], f"Pro_qty del ítem {index}", places=SIX_PLACES, minimum=Decimal("0.000001"))
         if item.get("Pro_precio_uni") not in (None, ""):
             row["Pro_precio_uni"] = _decimal(item["Pro_precio_uni"], f"Pro_precio_uni del ítem {index}", places=SIX_PLACES, minimum=Decimal("0.000000"))
         if item.get("Pro_bonificacion") not in (None, ""):
             row["Pro_bonificacion"] = _decimal(item["Pro_bonificacion"], f"Pro_bonificacion del ítem {index}", places=SIX_PLACES, minimum=Decimal("0.000000"))
+        for numeric_field in ("Pro_qty", "Pro_precio_uni", "Pro_bonificacion"):
+            numeric_value = row.get(numeric_field)
+            if numeric_value is not None and numeric_value >= Decimal("1000000000000"):
+                raise FiscalAuthorizationError(f"{numeric_field} del ítem {index} supera los 12 enteros admitidos por ARCA.")
+        if unit in {0, 97, 99} and any(row.get(field) not in (None, Decimal("0.000000")) for field in ("Pro_qty", "Pro_precio_uni", "Pro_bonificacion")):
+            raise FiscalAuthorizationError(f"Para la unidad ARCA {unit}, la cantidad, el precio unitario y la bonificación deben ser cero u omitirse.")
         if row.get("Pro_qty") is not None and row.get("Pro_precio_uni") is not None:
             expected = (
                 row["Pro_qty"] * row["Pro_precio_uni"] - row.get("Pro_bonificacion", Decimal("0"))
@@ -304,7 +322,7 @@ class WSFEXv1Client:
         return _int(result.get("Cbte_nro"), "último comprobante exportación", minimum=0, maximum=99999998)
 
     def request_cae(self, *, auth: dict, cmp: dict) -> dict:
-        normalized = validate_export_invoice_request(cmp)
+        normalized = validate_export_invoice_request(cmp, require_sequence=True)
         return self.call("FEXAuthorize", arguments={"Auth": auth, "Cmp": normalized})
 
     def consult_document(self, *, auth: dict, pos_number: int, cbte_type: int, cbte_number: int) -> dict:
@@ -334,3 +352,14 @@ class WSFEXv1Client:
 
     def available_languages(self, *, auth: dict) -> dict:
         return self._checked_call("FEXGetPARAM_Idiomas", arguments={"Auth": auth})
+
+    def available_foreign_tax_ids(self, *, auth: dict) -> dict:
+        return self._checked_call("FEXGetPARAM_DST_CUIT", arguments={"Auth": auth})
+
+    def available_currencies_with_quote(self, *, auth: dict, quote_date: str) -> dict:
+        raw_date = str(quote_date or "").strip()
+        if len(raw_date) != 8 or not raw_date.isdigit():
+            raise FiscalAuthorizationError("La fecha de cotización ARCA debe tener formato AAAAMMDD.")
+        return self._checked_call("FEXGetPARAM_MON_CON_COTIZACION", arguments={
+            "Auth": auth, "Fecha_CTZ": raw_date,
+        })
