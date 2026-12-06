@@ -148,8 +148,11 @@ class FiscalExportInvoiceBuilder:
                 raise FiscalAuthorizationError("El tipo de cambio debe ser mayor que cero.")
             exchange_rate = exchange_rate.quantize(SIX, rounding=ROUND_HALF_UP)
         quote_date = None
+        invoice_date = _local_sale_date(company, sale)
         if currency != "PES":
             quote_date = _date_yyyymmdd(export_data.get("quote_date"), "la fecha de cotización ARCA")
+            if quote_date >= invoice_date:
+                raise FiscalAuthorizationError("La cotización de referencia debe corresponder a un día anterior a la fecha del comprobante.")
 
         payment_method = str(export_data.get("payment_method") or "").strip()
         if not payment_method:
@@ -219,7 +222,7 @@ class FiscalExportInvoiceBuilder:
         total = total.quantize(CENT, rounding=ROUND_HALF_UP)
 
         cmp = {
-            "Fecha_cbte": _local_sale_date(company, sale),
+            "Fecha_cbte": invoice_date,
             "Cbte_Tipo": 19,
             "Punto_vta": int(pos_number),
             "Tipo_expo": 2,
