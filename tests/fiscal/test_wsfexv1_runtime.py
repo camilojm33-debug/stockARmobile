@@ -98,6 +98,8 @@ def test_wsfex_validator_accepts_service_export_and_requires_sequences_at_author
         ({"Cbte_Tipo": 6}, "Factura E"),
         ({"Tipo_expo": 1}, "exportación de servicios"),
         ({"Fecha_pago": ""}, "Fecha_pago"),
+        ({"Permiso_existente": "N"}, "Permiso_existente y Permisos"),
+        ({"Permisos": [{"Permiso": "TEST"}]}, "no se admiten permisos aduaneros"),
         ({"Dst_cmp": 0}, "Dst_cmp"),
         ({"Moneda_Id": "DOLLAR"}, "tres caracteres"),
         ({"Moneda_ctz": 0}, "Moneda_ctz"),
@@ -116,6 +118,25 @@ def test_wsfex_validator_normalizes_nested_items_and_allows_zero_price_when_unit
     row = _cmp()["Items"]["Item"][0]
     normalized = validate_export_invoice_request(_cmp(Items={"Item": row}))
     assert normalized["Items"]["Item"][0]["Pro_ds"] == "Servicio QA"
+
+
+def test_last_authorized_nests_pos_and_type_inside_auth():
+    client = WSFEXv1Client(environment="homologacion", session=_Session("<x/>"))
+    captured = {}
+    client._checked_call = lambda method, arguments=None: captured.update({
+        "method": method, "arguments": arguments
+    }) or {"FEXResult_LastCMP": {"Cbte_nro": 3}}
+
+    assert client.last_authorized(
+        auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
+        pos_number=9,
+        cbte_type=19,
+    ) == 3
+    assert captured["method"] == "FEXGetLast_CMP"
+    assert captured["arguments"]["Auth"]["Pto_venta"] == 9
+    assert captured["arguments"]["Auth"]["Cbte_Tipo"] == 19
+    assert "Pto_venta" not in captured["arguments"]
+    assert "Cbte_Tipo" not in captured["arguments"]
 
 
 def test_wsfex_soap_client_uses_separate_endpoint_namespace_and_unwraps_response():
