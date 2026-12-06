@@ -288,8 +288,8 @@ def test_export_parameter_preflight_requires_arca_country_units_language_currenc
         FakeWSFEX(), auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
         cmp=_cmp(), payload={"quote_date": "20261204"},
     )
-    with pytest.raises(FiscalAuthorizationError, match="cotización oficial"):
-        bad = _cmp(Moneda_ctz=Decimal("999.000000"))
+    with pytest.raises(FiscalAuthorizationError, match="rango admitido"):
+        bad = _cmp(Moneda_ctz=Decimal("9000.000000"))
         _validate_export_parameter_catalogs(
             FakeWSFEX(), auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
             cmp=bad, payload={"quote_date": "20261204"},
