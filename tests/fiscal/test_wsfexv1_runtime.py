@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -28,15 +29,19 @@ from services.fiscal.wsfexv1_client import (
 SYNTHETIC_CAE = "12345678901234"
 SYNTHETIC_CAE_DUE = "20261215"
 
+def _today_invoice_date():
+    return datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).strftime("%Y%m%d")
+
+
 def _previous_business_day():
-    current = datetime.now(timezone.utc).date()
     from datetime import timedelta
-    current -= timedelta(days=1)
+    current = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date() - timedelta(days=1)
     while current.weekday() >= 5:
         current -= timedelta(days=1)
     return current.strftime("%Y%m%d")
 
 
+INVOICE_DATE = _today_invoice_date()
 QUOTE_DATE = _previous_business_day()
 
 
@@ -258,7 +263,7 @@ def _export_data(**overrides):
         "exchange_rate": "1000.000000",
         "quote_date": QUOTE_DATE,
         "payment_method": "Transferencia bancaria",
-        "payment_date": "20261206",
+        "payment_date": INVOICE_DATE,
         "language_code": 2,
         "unit_code": 7,
     }
