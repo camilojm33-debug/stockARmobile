@@ -49,6 +49,22 @@
         </div>
       </div>
 
+      {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.client_id and current_user.role in ['admin', 'superadmin'] %}
+      <div class="alert alert-info mt-3 mb-4">
+        <div class="fw-semibold mb-1">Datos fiscales del receptor</div>
+        <p class="small mb-2">
+          Las ventas conservan una copia de los datos fiscales del cliente al momento de crearse.
+          Si corregiste DNI/CUIT o condición frente al IVA en la ficha del cliente después de registrar esta venta,
+          actualizá esa copia antes de volver a solicitar el CAE.
+        </p>
+        <form method="post" action="{{ url_for('company_billing.arca_fiscal_refresh_sale_receiver_snapshot', sale_id=sale.id) }}"
+              onsubmit="return confirm('Se copiarán a esta venta los datos fiscales actuales de su cliente. No se modificarán productos, cantidades, importes, caja ni stock. ¿Continuar?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-outline-primary" type="submit">Actualizar datos fiscales desde el cliente</button>
+        </form>
+      </div>
+      {% endif %}
+
       <div class="table-responsive">
         <table class="table align-middle mobile-card-table">
           <thead class="table-light"><tr><th>Producto</th><th>Cantidad</th><th>Precio</th><th class="text-end">Subtotal</th></tr></thead>
