@@ -65,6 +65,7 @@ class BusinessBillingService:
         ("factura_a", "Factura A"),
         ("factura_b", "Factura B"),
         ("factura_c", "Factura C"),
+        ("factura_e", "Factura E · Exportación"),
         ("nota_credito", "Nota de Credito"),
         ("nota_debito", "Nota de Debito"),
         ("remito", "Remito"),
