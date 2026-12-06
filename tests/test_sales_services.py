@@ -20,6 +20,7 @@ class _FakeProduct:
 
 def test_validation_service_checkout_token_and_comprobante_payload():
     assert ValidationService.clean_comprobante_type("FACTURA_A") == "factura_a"
+    assert ValidationService.clean_comprobante_type("FACTURA_E") == "factura_e"
     assert ValidationService.clean_comprobante_type("invalid") is None
 
     payload = {
@@ -32,6 +33,13 @@ def test_validation_service_checkout_token_and_comprobante_payload():
     assert obs == "observacion larga"
 
     assert ValidationService.requires_identified_client(payload, requiere, tipo) is True
+
+    export_payload = {"document_type": "factura_e"}
+    export_required, export_type, _ = ValidationService.resolve_comprobante_payload(export_payload)
+    assert export_required is True
+    assert export_type == "factura_e"
+    assert ValidationService.requires_identified_client(export_payload, export_required, export_type) is False
+
     assert ValidationService.sanitize_checkout_token("abc_123") == "abc_123"
 
 
