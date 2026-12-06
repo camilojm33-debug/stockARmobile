@@ -24,6 +24,16 @@ SYNTHETIC_CAE = "12345678901234"
 SYNTHETIC_CAE_DUE = "20261215"
 ISSUER_CUIT = "20123456786"
 
+def _quote_date():
+    from datetime import timedelta
+    value = datetime.now(timezone.utc).date() - timedelta(days=1)
+    while value.weekday() >= 5:
+        value -= timedelta(days=1)
+    return value.strftime("%Y%m%d")
+
+
+QUOTE_DATE = _quote_date()
+
 
 def _setup_export_connection():
     company = Company(
@@ -70,7 +80,7 @@ def _sale_payload(company):
         status="confirmada",
         requiere_comprobante=True,
         tipo_comprobante="factura_e",
-        date=datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc),
+        date=datetime.now(timezone.utc),
         total_amount=Decimal("100000.00"),
         items=[item],
     )
@@ -92,7 +102,7 @@ def _sale_payload(company):
             "destination_country_code": 840,
             "currency_code": "USD",
             "exchange_rate": "1000.000000",
-            "quote_date": "20261204",
+            "quote_date": QUOTE_DATE,
             "payment_method": "Transferencia bancaria",
             "payment_date": "20261206",
             "language_code": 2,
@@ -139,15 +149,15 @@ class _SyntheticWSFEXv1:
         ]}}
 
     def available_currencies_with_quote(self, *, auth, quote_date):
-        assert quote_date == "20261204"
+        assert quote_date == QUOTE_DATE
         return {"FEXResultGet": {"ClsFEXResponse_Mon_CON_Cotizacion": [
-            {"Mon_Id": "USD", "Mon_ctz": "1000.000000", "Fecha_ctz": "20261204"}
+            {"Mon_Id": "USD", "Mon_ctz": "1000.000000", "Fecha_ctz": QUOTE_DATE}
         ]}}
 
     def available_currency_quote(self, *, auth, currency_code, quote_date):
         assert currency_code == "USD"
-        assert quote_date == "2026-12-04"
-        return {"FEXResultGet": {"Mon_ctz": "1000.000000", "Mon_fecha": "20261204"}}
+        assert quote_date == f"{QUOTE_DATE[:4]}-{QUOTE_DATE[4:6]}-{QUOTE_DATE[6:]}"
+        return {"FEXResultGet": {"Mon_ctz": "1000.000000", "Mon_fecha": QUOTE_DATE}}
 
     def _make_result(self, cmp, auth):
         return {
