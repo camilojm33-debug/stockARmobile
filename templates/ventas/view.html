@@ -77,7 +77,22 @@
 
 
       {% if sale.requiere_comprobante and sale.tipo_comprobante == 'factura_e' and current_user.role == 'admin' %}
-      {% if authorized_export_fiscal_document %}
+      {% if issuer_iva_condition_id == 6 and not authorized_export_fiscal_document %}
+      <div class="alert alert-info mt-3 mb-4">
+        <h3 class="h6 fw-bold">Factura E para monotributistas: emisión en ARCA</h3>
+        <p class="small mb-2">ARCA indica emitir esta factura desde <strong>Comprobantes en línea</strong> y habilitar un punto de venta de tipo <strong>Comprobantes de exportación - Comprobante en línea</strong>. Ese punto no es el punto FEEWS que usa la integración WSFEX de StockArMobile, por eso no se enviará esta factura por WSFEX.</p>
+        <p class="small mb-2">Para una factura en moneda extranjera, ARCA informa el tipo de cambio <strong>comprador</strong> del Banco Nación del día anterior a la emisión. Verificá los datos directamente en ARCA antes de emitir.</p>
+        <a class="btn btn-outline-primary btn-sm" href="https://www.arca.gob.ar/monotributo/exportacion-servicios/" target="_blank" rel="noopener">Ver instrucciones oficiales de ARCA</a>
+        {% if not sale.comprobante_emitido %}
+        <form method="post" action="{{ url_for('sales.mark_comprobante_issued', sale_id=sale.id) }}" class="d-inline ms-2" onsubmit="return confirm('¿Ya emitiste y autorizaste esta Factura E en ARCA Comprobantes en línea?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-success btn-sm" type="submit">Ya la emití en ARCA · Marcar como emitida</button>
+        </form>
+        {% else %}
+        <span class="badge text-bg-success ms-2">Marcada como emitida</span>
+        {% endif %}
+      </div>
+      {% elif authorized_export_fiscal_document %}
       <div class="alert alert-success mt-3 mb-4">
         Ya existe un comprobante fiscal autorizado para esta venta (tipo {{ authorized_export_fiscal_document.cbte_tipo }}). No se puede emitir otro comprobante asociado a la misma operación.
         <a class="alert-link ms-1" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=authorized_export_fiscal_document.id) }}">Descargar PDF fiscal</a>
