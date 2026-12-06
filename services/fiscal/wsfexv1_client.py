@@ -138,13 +138,13 @@ def validate_export_invoice_request(payload: dict, *, require_sequence: bool = F
     for field, max_length in (
         ("Cliente", 200),
         ("Domicilio_cliente", 300),
-        ("Id_impositivo", 50),
+        ("Id_impositivo", 20),
         ("Forma_pago", 50),
         ("Obs", 1000),
         ("Obs_comerciales", 4000),
     ):
         value = str(cmp.get(field) or "").strip()
-        if field in {"Cliente", "Domicilio_cliente", "Forma_pago"} and not value:
+        if field in {"Cliente", "Domicilio_cliente"} and not value:
             raise FiscalAuthorizationError(f"El campo {field} es obligatorio para Factura E de servicios.")
         if len(value) > max_length:
             raise FiscalAuthorizationError(f"El campo {field} supera el máximo de {max_length} caracteres.")
@@ -159,8 +159,8 @@ def validate_export_invoice_request(payload: dict, *, require_sequence: bool = F
         normalized["Cuit_pais_cliente"] = _int(country_tax_id, "Cuit_pais_cliente", minimum=1, maximum=99999999999)
 
     currency = str(cmp.get("Moneda_Id") or "").strip().upper()
-    if len(currency) != 3 or not currency.isalnum():
-        raise FiscalAuthorizationError("Moneda_Id debe ser un código de moneda de tres caracteres consultado a ARCA.")
+    if not 3 <= len(currency) <= 4 or not currency.isalnum():
+        raise FiscalAuthorizationError("Moneda_Id debe ser un código de moneda ARCA de hasta cuatro caracteres.")
     normalized["Moneda_Id"] = currency
     if currency == "PES":
         if "CanMisMonExt" in cmp:
@@ -179,6 +179,8 @@ def validate_export_invoice_request(payload: dict, *, require_sequence: bool = F
             normalized["Moneda_ctz"] = _decimal(cmp["Moneda_ctz"], "Moneda_ctz", places=SIX_PLACES, minimum=Decimal("0.000001"))
         elif same_currency_payment != "S":
             raise FiscalAuthorizationError("Para moneda extranjera informá Moneda_ctz o indicá CanMisMonExt=S cuando corresponda.")
+        if normalized.get("Moneda_ctz") is not None and normalized["Moneda_ctz"] >= Decimal("10000"):
+            raise FiscalAuthorizationError("Moneda_ctz supera el máximo de 4 enteros y 6 decimales permitido por ARCA.")
 
     date_value = str(cmp.get("Fecha_cbte") or "").strip()
     if len(date_value) != 8 or not date_value.isdigit():
@@ -201,8 +203,8 @@ def validate_export_invoice_request(payload: dict, *, require_sequence: bool = F
     normalized["Fecha_pago"] = payment_date
 
     total = _decimal(cmp.get("Imp_total"), "Imp_total", minimum=Decimal("0.01"))
-    if total >= Decimal("10000000000000.00"):
-        raise FiscalAuthorizationError("Imp_total supera el máximo permitido por ARCA.")
+    if total >= Decimal("100000000000.00"):
+        raise FiscalAuthorizationError("Imp_total supera el máximo N13,2 permitido por ARCA.")
     normalized["Imp_total"] = total
 
     items_value = cmp.get("Items")
@@ -225,8 +227,8 @@ def validate_export_invoice_request(payload: dict, *, require_sequence: bool = F
         row["Pro_ds"] = description
         row["Pro_umed"] = unit
         row["Pro_total_item"] = line_total
-        if line_total >= Decimal("10000000000000.00"):
-            raise FiscalAuthorizationError(f"El total del ítem {index} supera el máximo permitido por ARCA.")
+        if line_total >= Decimal("100000000000.00"):
+            raise FiscalAuthorizationError(f"El total del ítem {index} supera el máximo N13,2 permitido por ARCA.")
         if item.get("Pro_qty") not in (None, ""):
             row["Pro_qty"] = _decimal(item["Pro_qty"], f"Pro_qty del ítem {index}", places=SIX_PLACES, minimum=Decimal("0.000001"))
         if item.get("Pro_precio_uni") not in (None, ""):
@@ -235,8 +237,8 @@ def validate_export_invoice_request(payload: dict, *, require_sequence: bool = F
             row["Pro_bonificacion"] = _decimal(item["Pro_bonificacion"], f"Pro_bonificacion del ítem {index}", places=SIX_PLACES, minimum=Decimal("0.000000"))
         for numeric_field in ("Pro_qty", "Pro_precio_uni", "Pro_bonificacion"):
             numeric_value = row.get(numeric_field)
-            if numeric_value is not None and numeric_value >= Decimal("1000000000000"):
-                raise FiscalAuthorizationError(f"{numeric_field} del ítem {index} supera los 12 enteros admitidos por ARCA.")
+            if numeric_value is not None and numeric_value >= Decimal("1000000"):
+                raise FiscalAuthorizationError(f"{numeric_field} del ítem {index} supera el máximo N12,6 permitido por ARCA.")
         if unit in {0, 97, 99} and any(row.get(field) not in (None, Decimal("0.000000")) for field in ("Pro_qty", "Pro_precio_uni", "Pro_bonificacion")):
             raise FiscalAuthorizationError(f"Para la unidad ARCA {unit}, la cantidad, el precio unitario y la bonificación deben ser cero u omitirse.")
         if row.get("Pro_qty") is not None and row.get("Pro_precio_uni") is not None:
