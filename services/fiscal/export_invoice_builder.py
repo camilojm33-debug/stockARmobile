@@ -110,6 +110,17 @@ class FiscalExportInvoiceBuilder:
             raise FiscalAuthorizationError("Solo se puede emitir Factura E desde una venta confirmada.")
 
         fiscal = (config or {}).get("fiscal") or {}
+        raw_iva_condition = fiscal.get("iva_condition_id")
+        try:
+            issuer_iva_condition = int(raw_iva_condition) if raw_iva_condition not in (None, "") else None
+        except (TypeError, ValueError) as exc:
+            raise FiscalConfigurationError("La condición frente al IVA del emisor no es válida.") from exc
+        if issuer_iva_condition == 6:
+            raise FiscalAuthorizationError(
+                "ARCA indica que los monotributistas emitan Factura E mediante Comprobantes en línea "
+                "con un punto de venta específico para esa modalidad. Este módulo utiliza WSFEXv1/FEEWS; "
+                "no lo uses para esta CUIT monotributista."
+            )
         try:
             issuer_cuit = normalize_cuit(getattr(company, "tax_id", None))
         except Exception as exc:
@@ -284,7 +295,7 @@ class FiscalExportInvoiceBuilder:
                 "city": getattr(company, "city", None),
                 "province": getattr(company, "province", None),
                 "postal_code": getattr(company, "postal_code", None),
-                "iva_condition_id": (fiscal.get("iva_condition_id")),
+                "iva_condition_id": issuer_iva_condition,
             },
             "receiver": {
                 "legal_name": buyer_name,
