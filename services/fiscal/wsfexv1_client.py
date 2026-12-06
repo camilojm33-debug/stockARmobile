@@ -57,8 +57,25 @@ def _single_row(value, label: str) -> dict:
     raise FiscalAuthorizationError(f"WSFEXv1 no devolvió {label} en un formato válido.")
 
 
+def extract_fex_block(response, key: str):
+    """Find a named WSFEX result/error block despite SOAP wrapper nesting."""
+    if isinstance(response, dict):
+        if key in response:
+            return response[key]
+        for value in response.values():
+            found = extract_fex_block(value, key)
+            if found is not None:
+                return found
+    elif isinstance(response, list):
+        for value in response:
+            found = extract_fex_block(value, key)
+            if found is not None:
+                return found
+    return None
+
+
 def _fex_error_message(response: dict) -> str:
-    error = response.get("FEXErr") if isinstance(response, dict) else None
+    error = extract_fex_block(response, "FEXErr")
     if not isinstance(error, dict):
         return ""
     try:
@@ -105,6 +122,9 @@ def validate_export_invoice_request(payload: dict) -> dict:
     normalized["Punto_vta"] = pos_number
     normalized["Dst_cmp"] = destination
     normalized["Idioma_cbte"] = language
+    normalized["Permiso_existente"] = str(cmp.get("Permiso_existente") or "").strip().upper()
+    if normalized["Permiso_existente"] not in {"", "S", "N"}:
+        raise FiscalAuthorizationError("Permiso_existente solo admite S, N o vacío.")
 
     for field, max_length in (
         ("Cliente", 200),
@@ -150,9 +170,6 @@ def validate_export_invoice_request(payload: dict) -> dict:
             normalized["Moneda_ctz"] = _decimal(cmp["Moneda_ctz"], "Moneda_ctz", places=SIX_PLACES, minimum=Decimal("0.000001"))
         elif same_currency_payment != "S":
             raise FiscalAuthorizationError("Para moneda extranjera informá Moneda_ctz o indicá CanMisMonExt=S cuando corresponda.")
-
-    if str(cmp.get("Permiso_existente") or "").strip().upper() not in {"", "S", "N"}:
-        raise FiscalAuthorizationError("Permiso_existente solo admite S, N o vacío.")
 
     date_value = str(cmp.get("Fecha_cbte") or "").strip()
     if date_value and (len(date_value) != 8 or not date_value.isdigit()):
@@ -272,7 +289,7 @@ class WSFEXv1Client:
 
     def last_request_id(self, *, auth: dict) -> int:
         response = self._checked_call("FEXGetLast_ID", arguments={"Auth": auth})
-        result = response.get("FEXResultGet") or {}
+        result = extract_fex_block(response, "FEXResultGet") or {}
         if not isinstance(result, dict):
             raise FiscalAuthorizationError("WSFEXv1 no devolvió FEXResultGet para recuperar el último Id.")
         return _int(result.get("Id"), "Id último de WSFEX", minimum=0, maximum=999999999999998)
@@ -281,7 +298,7 @@ class WSFEXv1Client:
         response = self._checked_call("FEXGetLast_CMP", arguments={
             "Auth": auth, "Pto_venta": int(pos_number), "Cbte_Tipo": int(cbte_type),
         })
-        result = response.get("FEXResult_LastCMP") or {}
+        result = extract_fex_block(response, "FEXResult_LastCMP") or {}
         if not isinstance(result, dict):
             raise FiscalAuthorizationError("WSFEXv1 no devolvió FEXResult_LastCMP.")
         return _int(result.get("Cbte_nro"), "último comprobante exportación", minimum=0, maximum=99999998)
