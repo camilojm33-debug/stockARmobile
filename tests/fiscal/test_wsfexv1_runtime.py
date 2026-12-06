@@ -28,6 +28,17 @@ from services.fiscal.wsfexv1_client import (
 SYNTHETIC_CAE = "12345678901234"
 SYNTHETIC_CAE_DUE = "20261215"
 
+def _previous_business_day():
+    current = datetime.now(timezone.utc).date()
+    from datetime import timedelta
+    current -= timedelta(days=1)
+    while current.weekday() >= 5:
+        current -= timedelta(days=1)
+    return current.strftime("%Y%m%d")
+
+
+QUOTE_DATE = _previous_business_day()
+
 
 def _cmp(**overrides):
     today = datetime.now(timezone.utc).strftime("%Y%m%d")
@@ -185,7 +196,7 @@ def test_wsfex_currency_quote_uses_official_fexgetparam_ctz_contract():
     response = client.available_currency_quote(
         auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
         currency_code="USD",
-        quote_date="20261204",
+        quote_date=QUOTE_DATE,
     )
     assert captured["method"] == "FEXGetPARAM_Ctz"
     assert captured["arguments"]["Mon_id"] == "USD"
@@ -231,7 +242,7 @@ def _service_sale():
         status="confirmada",
         requiere_comprobante=True,
         tipo_comprobante="factura_e",
-        date=datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc),
+        date=datetime.now(timezone.utc),
         total_amount=Decimal("100000.00"),
         items=[item],
     )
@@ -245,7 +256,7 @@ def _export_data(**overrides):
         "destination_country_code": 840,
         "currency_code": "USD",
         "exchange_rate": "1000.000000",
-        "quote_date": "20261204",
+        "quote_date": QUOTE_DATE,
         "payment_method": "Transferencia bancaria",
         "payment_date": "20261206",
         "language_code": 2,
@@ -322,25 +333,25 @@ def test_export_parameter_preflight_requires_arca_country_units_language_currenc
             ]}}
 
         def available_currencies_with_quote(self, *, auth, quote_date):
-            assert quote_date == "20261204"
+            assert quote_date == QUOTE_DATE
             return {"FEXResultGet": {"ClsFEXResponse_Mon_CON_Cotizacion": [
-                {"Mon_Id": "USD", "Mon_ctz": "1000.000000", "Fecha_ctz": "20261204"}
+                {"Mon_Id": "USD", "Mon_ctz": "1000.000000", "Fecha_ctz": QUOTE_DATE}
             ]}}
 
         def available_currency_quote(self, *, auth, currency_code, quote_date):
             assert currency_code == "USD"
-            assert quote_date == "2026-12-04"
+            assert quote_date == f"{QUOTE_DATE[:4]}-{QUOTE_DATE[4:6]}-{QUOTE_DATE[6:]}"
             return {"FEXResultGet": {"Mon_ctz": "1000.000000", "Mon_fecha": "20261204"}}
 
     _validate_export_parameter_catalogs(
         FakeWSFEX(), auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
-        cmp=_cmp(), payload={"quote_date": "20261204"},
+        cmp=_cmp(), payload={"quote_date": QUOTE_DATE},
     )
     with pytest.raises(FiscalAuthorizationError, match="rango del 2% al 400%"):
         bad = _cmp(Moneda_ctz=Decimal("9000.000000"))
         _validate_export_parameter_catalogs(
             FakeWSFEX(), auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
-            cmp=bad, payload={"quote_date": "20261204"},
+            cmp=bad, payload={"quote_date": QUOTE_DATE},
         )
 
 
