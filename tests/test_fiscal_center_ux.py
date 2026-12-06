@@ -144,5 +144,31 @@ def test_pending_sale_can_refresh_receiver_snapshot_without_changing_commercial_
     assert "sale.items" not in route
     assert "sale.total_amount" not in route
     assert "InventoryService" not in route
-    assert "Actualizar datos fiscales desde el cliente" in template
+    assert "Actualizar cliente y datos fiscales" in template
+    assert "No se modificarán productos, cantidades, importes, caja ni stock" in template
+
+
+def test_pending_sale_receiver_refresh_can_relink_to_selected_active_client_and_sync_display_name():
+    source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
+    start = source.index("def arca_fiscal_refresh_sale_receiver_snapshot(sale_id):")
+    end = source.index('@bp.post("/facturacion/arca/api/ventas/<int:sale_id>/emitir")', start)
+    route = source[start:end]
+    sales_source = (ROOT / "sales.py").read_text(encoding="utf-8")
+    view_start = sales_source.index("def view_sale(sale_id):")
+    view_end = sales_source.index('@bp.route("/<int:sale_id>/edit"', view_start)
+    view_route = sales_source[view_start:view_end]
+    template = (ROOT / "templates/ventas/view.html").read_text(encoding="utf-8")
+
+    assert 'request.form.get("client_id")' in route
+    assert 'company_id=company_id' in route
+    assert 'active=True' in route
+    assert "sale.customer = client.name" in route
+    assert "sale.client_id = client.id" in route
+    assert "sale.fiscal_receiver_snapshot_json = json.dumps" in route
+    assert "sale.items" not in route
+    assert "sale.total_amount" not in route
+    assert "InventoryService" not in route
+    assert "clients=clients" in view_route
+    assert 'name="client_id"' in template
+    assert "Actualizar cliente y datos fiscales" in template
     assert "No se modificarán productos, cantidades, importes, caja ni stock" in template

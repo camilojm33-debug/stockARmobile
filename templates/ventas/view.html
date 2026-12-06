@@ -49,18 +49,25 @@
         </div>
       </div>
 
-      {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.client_id and current_user.role in ['admin', 'superadmin'] %}
+      {% if sale.requiere_comprobante and not sale.comprobante_emitido and current_user.role in ['admin', 'superadmin'] %}
       <div class="alert alert-info mt-3 mb-4">
-        <div class="fw-semibold mb-1">Datos fiscales del receptor</div>
+        <div class="fw-semibold mb-1">Cliente y datos fiscales del receptor</div>
         <p class="small mb-2">
-          Las ventas conservan una copia de los datos fiscales del cliente al momento de crearse.
-          Si corregiste DNI/CUIT o condición frente al IVA en la ficha del cliente después de registrar esta venta,
-          actualizá esa copia antes de volver a solicitar el CAE.
+          El nombre que se muestra en la venta es una copia guardada al momento de crearla.
+          Si eliminaste el cliente anterior o cambiaste su nombre, elegí aquí la ficha vigente para actualizar
+          el encabezado y los datos del receptor antes de volver a solicitar el CAE.
         </p>
         <form method="post" action="{{ url_for('company_billing.arca_fiscal_refresh_sale_receiver_snapshot', sale_id=sale.id) }}"
-              onsubmit="return confirm('Se copiarán a esta venta los datos fiscales actuales de su cliente. No se modificarán productos, cantidades, importes, caja ni stock. ¿Continuar?');">
+              onsubmit="return confirm('Se vinculará esta venta con el cliente seleccionado y se actualizarán el nombre mostrado y los datos fiscales del receptor. No se modificarán productos, cantidades, importes, caja ni stock. ¿Continuar?');">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="btn btn-sm btn-outline-primary" type="submit">Actualizar datos fiscales desde el cliente</button>
+          <label class="form-label small fw-semibold" for="sale-fiscal-client">Cliente vigente</label>
+          <select class="form-select mb-2" id="sale-fiscal-client" name="client_id" required>
+            <option value="">Seleccionar cliente…</option>
+            {% for client in clients %}
+            <option value="{{ client.id }}" {% if sale.client_id == client.id %}selected{% endif %}>{{ client.name }}</option>
+            {% endfor %}
+          </select>
+          <button class="btn btn-sm btn-outline-primary" type="submit">Actualizar cliente y datos fiscales</button>
         </form>
       </div>
       {% endif %}
