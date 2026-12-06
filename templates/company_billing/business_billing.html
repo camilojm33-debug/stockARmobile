@@ -177,11 +177,17 @@
                 <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=row.fiscal_previous_document.id) }}">PDF {{ row.fiscal_previous_document.environment|capitalize }}</a>
                 {% endif %}
                 {% if row.can_emit_fiscal and is_admin %}
-                <form class="d-inline" data-fiscal-issue-form data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_sale', sale_id=row.id) }}" data-fiscal-csrf="{{ csrf_token() }}">
-                  <button class="btn btn-sm btn-outline-primary" type="submit">
-                    {% if row.fiscal_status_key in ['pending', 'unknown'] %}Consultar ARCA{% elif row.fiscal_status_key == 'rejected' %}Reintentar CAE{% else %}Emitir CAE{% endif %}
-                  </button>
-                </form>
+                  {% if row.tipo_comprobante == 'factura_e' %}
+                  <a class="btn btn-sm btn-outline-primary" href="{{ url_for('sales.view_sale', sale_id=row.id) }}">
+                    {% if row.fiscal_status_key in ['pending', 'unknown'] %}Consultar Factura E{% elif row.fiscal_status_key == 'rejected' %}Revisar Factura E{% else %}Completar Factura E{% endif %}
+                  </a>
+                  {% else %}
+                  <form class="d-inline" data-fiscal-issue-form data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_sale', sale_id=row.id) }}" data-fiscal-csrf="{{ csrf_token() }}">
+                    <button class="btn btn-sm btn-outline-primary" type="submit">
+                      {% if row.fiscal_status_key in ['pending', 'unknown'] %}Consultar ARCA{% elif row.fiscal_status_key == 'rejected' %}Reintentar CAE{% else %}Emitir CAE{% endif %}
+                    </button>
+                  </form>
+                  {% endif %}
                 {% endif %}
                 {% if row.can_emit and is_admin and row.fiscal_status_key not in ['authorized', 'pending', 'unknown'] %}
                 <form method="post" action="{{ url_for('company_billing.business_billing_issue_sale_document', sale_id=row.id) }}" class="d-inline">
