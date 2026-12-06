@@ -150,6 +150,23 @@ def test_wsfex_soap_client_uses_separate_endpoint_namespace_and_unwraps_response
     assert "<Cbte_Tipo>19</Cbte_Tipo>" in session.calls[0][1]["data"].decode("utf-8")
 
 
+def test_wsfex_currency_quote_uses_official_fexgetparam_ctz_contract():
+    client = WSFEXv1Client(environment="homologacion", session=_Session("<x/>"))
+    captured = {}
+    client._checked_call = lambda method, arguments=None: captured.update({
+        "method": method, "arguments": arguments
+    }) or {"FEXResultGet": {"Mon_ctz": "1000.000000"}}
+    response = client.available_currency_quote(
+        auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
+        currency_code="USD",
+        quote_date="20261204",
+    )
+    assert captured["method"] == "FEXGetPARAM_Ctz"
+    assert captured["arguments"]["Mon_id"] == "USD"
+    assert captured["arguments"]["FchCotiz"] == "2026-12-04"
+    assert response["FEXResultGet"]["Mon_ctz"] == "1000.000000"
+
+
 def test_wsfex_client_recognizes_nested_arca_error_and_invalid_environment():
     nested_error = {"FEXGetPARAM_MONResult": {"FEXErr": {"ErrCode": 1590, "ErrMsg": "Moneda inválida"}}}
     assert WSFEXv1Client._format_remote_error(nested_error) == "Código 1590: Moneda inválida"
@@ -284,11 +301,16 @@ def test_export_parameter_preflight_requires_arca_country_units_language_currenc
                 {"Mon_Id": "USD", "Mon_ctz": "1000.000000", "Fecha_ctz": "20261204"}
             ]}}
 
+        def available_currency_quote(self, *, auth, currency_code, quote_date):
+            assert currency_code == "USD"
+            assert quote_date == "2026-12-04"
+            return {"FEXResultGet": {"Mon_ctz": "1000.000000", "Mon_fecha": "20261204"}}
+
     _validate_export_parameter_catalogs(
         FakeWSFEX(), auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
         cmp=_cmp(), payload={"quote_date": "20261204"},
     )
-    with pytest.raises(FiscalAuthorizationError, match="rango admitido"):
+    with pytest.raises(FiscalAuthorizationError, match="rango del 2% al 400%"):
         bad = _cmp(Moneda_ctz=Decimal("9000.000000"))
         _validate_export_parameter_catalogs(
             FakeWSFEX(), auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
