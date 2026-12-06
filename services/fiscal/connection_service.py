@@ -290,17 +290,40 @@ def load_credentials(*, company_id: int, connection_id: int):
     return {"certificate_pem": certificate, "private_key_pem": private_key, "fingerprint": row.certificate_fingerprint, "key_version": row.key_version}
 
 
-def get_or_refresh_ticket(db_session, *, company_id: int, connection, credentials: dict, wsaa_client):
+def get_or_refresh_ticket(
+    db_session, *, company_id: int, connection, credentials: dict,
+    wsaa_client, service_name: str | None = None,
+):
+    """Return a cached WSAA ticket for one ARCA service without mutating the connection.
+
+    One certificate/connection can have independent WSFE and WSFEX tickets.
+    The connection's configured primary service remains untouched; each ticket
+    is stored under its own (connection, environment, service_name) key.
+    """
     from app import FiscalAuthTicket, FiscalConnection, FiscalCredential
 
-    identity = (connection.mode, connection.environment, connection.issuer_cuit, connection.operator_cuit, connection.service_name)
-    connection = FiscalConnection.query.filter_by(id=connection.id, company_id=company_id).populate_existing().with_for_update().first()
+    selected_service = str(service_name or connection.service_name or "").strip().lower()
+    if selected_service not in {"wsfe", "wsfex"}:
+        raise FiscalConfigurationError("El servicio WSAA solicitado no está habilitado en StockArMobile.")
+    identity = (
+        connection.mode, connection.environment, connection.issuer_cuit,
+        connection.operator_cuit, connection.service_name,
+    )
+    connection = (
+        FiscalConnection.query.filter_by(id=connection.id, company_id=company_id)
+        .populate_existing().with_for_update().first()
+    )
     if connection is None:
         raise FiscalTenantError("La conexión fiscal no pertenece a esta empresa.")
-    if identity != (connection.mode, connection.environment, connection.issuer_cuit, connection.operator_cuit, connection.service_name):
+    if identity != (
+        connection.mode, connection.environment, connection.issuer_cuit,
+        connection.operator_cuit, connection.service_name,
+    ):
         raise FiscalConfigurationError("La conexión fiscal cambió antes de renovar el ticket WSAA.")
     if connection.mode == "own" and credentials.get("fingerprint"):
-        stored = FiscalCredential.query.filter_by(company_id=company_id, connection_id=connection.id).first()
+        stored = FiscalCredential.query.filter_by(
+            company_id=company_id, connection_id=connection.id
+        ).first()
         if stored is None or stored.certificate_fingerprint != credentials["fingerprint"]:
             raise FiscalCredentialError("Las credenciales cambiaron antes de renovar el ticket WSAA.")
 
@@ -309,7 +332,7 @@ def get_or_refresh_ticket(db_session, *, company_id: int, connection, credential
         company_id=company_id,
         connection_id=connection.id,
         environment=connection.environment,
-        service_name=connection.service_name,
+        service_name=selected_service,
     ).with_for_update().first()
     if ticket and ticket.expires_at > now + timedelta(minutes=5):
         return {
@@ -322,7 +345,7 @@ def get_or_refresh_ticket(db_session, *, company_id: int, connection, credential
         certificate_pem=credentials["certificate_pem"],
         private_key_pem=credentials["private_key_pem"],
         environment=connection.environment,
-        service=connection.service_name,
+        service=selected_service,
     )
     token_cipher, version_a = encrypt_secret(fresh["token"])
     sign_cipher, version_b = encrypt_secret(fresh["sign"])
@@ -333,7 +356,7 @@ def get_or_refresh_ticket(db_session, *, company_id: int, connection, credential
             company_id=company_id,
             connection_id=connection.id,
             environment=connection.environment,
-            service_name=connection.service_name,
+            service_name=selected_service,
             encrypted_token=token_cipher,
             encrypted_sign=sign_cipher,
             key_version=version_a,
