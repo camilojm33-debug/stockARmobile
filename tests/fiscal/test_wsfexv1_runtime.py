@@ -117,7 +117,7 @@ def test_wsfex_validator_accepts_service_export_and_requires_sequences_at_author
         ({"Permiso_existente": "N"}, "Permiso_existente y Permisos"),
         ({"Permisos": [{"Permiso": "TEST"}]}, "no se admiten permisos aduaneros"),
         ({"Dst_cmp": 0}, "Dst_cmp"),
-        ({"Moneda_Id": "DOLLAR"}, "hasta cuatro caracteres"),
+        ({"Moneda_Id": "USDD"}, "tres caracteres"),
         ({"Moneda_ctz": 0}, "Moneda_ctz"),
         ({"Moneda_ctz": Decimal("10000.000000")}, "máximo de 4 enteros"),
         ({"Id_impositivo": "X" * 21}, "supera el máximo de 20 caracteres"),
@@ -352,8 +352,14 @@ def test_export_parameter_preflight_requires_arca_country_units_language_currenc
         FakeWSFEX(), auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
         cmp=_cmp(), payload={"quote_date": QUOTE_DATE},
     )
-    with pytest.raises(FiscalAuthorizationError, match="rango del 2% al 400%"):
+    with pytest.raises(FiscalAuthorizationError, match="rango"):
         bad = _cmp(Moneda_ctz=Decimal("9000.000000"))
+        _validate_export_parameter_catalogs(
+            FakeWSFEX(), auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
+            cmp=bad, payload={"quote_date": QUOTE_DATE},
+        )
+    with pytest.raises(FiscalAuthorizationError, match="no superar en más de 1"):
+        bad = _cmp(Moneda_ctz=Decimal("1002.000000"))
         _validate_export_parameter_catalogs(
             FakeWSFEX(), auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
             cmp=bad, payload={"quote_date": QUOTE_DATE},
