@@ -126,8 +126,12 @@
     }
   }
 
-  const saleDate = form.dataset.saleDate || toIso(new Date());
-  quoteDate.value = previousBusinessDay(saleDate);
+  const today = toIso(new Date());
+  const saleDate = form.dataset.saleDate || today;
+  // WSFEX rule 2053: when the invoice is future-dated, use the prior
+  // business day of the request date; otherwise use the invoice date.
+  const quoteBaseDate = saleDate > today ? today : saleDate;
+  quoteDate.value = previousBusinessDay(quoteBaseDate);
   paymentDate.value = saleDate;
   paymentDate.min = saleDate;
 
