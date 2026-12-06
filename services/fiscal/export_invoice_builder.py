@@ -155,8 +155,6 @@ class FiscalExportInvoiceBuilder:
                 raise FiscalAuthorizationError("La cotización de referencia debe corresponder a un día anterior a la fecha del comprobante.")
 
         payment_method = str(export_data.get("payment_method") or "").strip()
-        if not payment_method:
-            raise FiscalAuthorizationError("Forma_pago es obligatoria para Factura E.")
         if len(payment_method) > 50:
             raise FiscalAuthorizationError("La forma de pago no puede superar 50 caracteres.")
         payment_date = _date_yyyymmdd(export_data.get("payment_date"), "la fecha de pago")
@@ -229,7 +227,7 @@ class FiscalExportInvoiceBuilder:
             "Dst_cmp": country_code,
             "Cliente": buyer_name[:200],
             "Domicilio_cliente": buyer_address[:300],
-            "Id_impositivo": foreign_tax_id[:50],
+            "Id_impositivo": foreign_tax_id[:20],
             "Moneda_Id": currency,
             "Moneda_ctz": exchange_rate,
             "Imp_total": total,
