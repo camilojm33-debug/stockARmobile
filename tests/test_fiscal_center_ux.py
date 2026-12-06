@@ -115,3 +115,34 @@ def test_homologation_point_registration_is_guarded_and_reverifies_with_arca():
     assert "verifiedHomologationPosNumber" in template
     assert 'api("/puntos-de-venta/registrar-verificado-homologacion"' in template
     assert "No se modificará el padrón de ARCA ni se emitirá ningún comprobante." in template
+
+
+def test_client_form_warns_before_saving_missing_or_incomplete_fiscal_identity():
+    template = (ROOT / "templates/clientes/form.html").read_text(encoding="utf-8")
+
+    assert 'id="client-fiscal-guidance"' in template
+    assert "no se podrá autorizar una factura electrónica hasta cargarlos" in template
+    assert "tipo de documento, número y condición frente al IVA" in template
+    assert "¿Guardar de todas formas?" in template
+    assert 'name="fiscal_doc_type"' in template
+    assert 'name="fiscal_doc_number"' in template
+    assert 'name="fiscal_iva_condition_id"' in template
+
+
+def test_pending_sale_can_refresh_receiver_snapshot_without_changing_commercial_data():
+    source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
+    start = source.index("def arca_fiscal_refresh_sale_receiver_snapshot(sale_id):")
+    end = source.index('@bp.post("/facturacion/arca/api/ventas/<int:sale_id>/emitir")', start)
+    route = source[start:end]
+    template = (ROOT / "templates/ventas/view.html").read_text(encoding="utf-8")
+
+    assert "Sale.query.filter_by(id=sale_id, company_id=company_id)" in route
+    assert "FiscalDocument.query.filter_by(" in route
+    assert "if prior_attempt is not None" in route
+    assert "sale.fiscal_receiver_snapshot_json = json.dumps" in route
+    assert "sale.fiscal_snapshot_captured_at = utcnow()" in route
+    assert "sale.items" not in route
+    assert "sale.total_amount" not in route
+    assert "InventoryService" not in route
+    assert "Actualizar datos fiscales desde el cliente" in template
+    assert "No se modificarán productos, cantidades, importes, caja ni stock" in template
