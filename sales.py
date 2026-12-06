@@ -1658,16 +1658,17 @@ def success(sale_id):
 @bp.route("/<int:sale_id>")
 @tenant_required
 def view_sale(sale_id):
-    from app import Sale, SaleItem, SaleModificationHistory, scope_query_to_company
+    from app import Client, Sale, SaleItem, SaleModificationHistory, scope_query_to_company
 
     sale = _sale_accessible_query(Sale.query.options(selectinload(Sale.items).selectinload(SaleItem.product)), Sale).filter(Sale.id == sale_id).first_or_404()
+    clients = scope_query_to_company(Client.query.filter_by(active=True), Client).order_by(Client.name).all()
     modification_history = []
     if getattr(current_user, "role", None) in {"admin", "superadmin"}:
         modification_history = scope_query_to_company(
             SaleModificationHistory.query.options(selectinload(SaleModificationHistory.user)).filter_by(sale_id=sale.id).order_by(SaleModificationHistory.created_at.desc()),
             SaleModificationHistory,
         ).all()
-    return render_template("ventas/view.html", sale=sale, items=sale.items, modification_history=modification_history)
+    return render_template("ventas/view.html", sale=sale, items=sale.items, modification_history=modification_history, clients=clients)
 
 
 @bp.route("/<int:sale_id>/edit", methods=["GET", "POST"])
