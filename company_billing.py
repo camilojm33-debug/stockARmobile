@@ -7005,6 +7005,96 @@ def arca_fiscal_document_pdf(fiscal_document_id):
     )
 
 
+@bp.post("/facturacion/arca/api/ventas/<int:sale_id>/actualizar-datos-receptor")
+@business_billing_admin_required
+def arca_fiscal_refresh_sale_receiver_snapshot(sale_id):
+    """Refresh only a not-yet-issued sale's receiver fiscal snapshot from its current client record."""
+    from app import Client, FiscalDocument, Sale, db, utcnow
+
+    company_id = getattr(current_user, "company_id", None)
+    sale = (
+        Sale.query.filter_by(id=sale_id, company_id=company_id)
+        .with_for_update()
+        .first_or_404()
+    )
+    destination = url_for("sales.view_sale", sale_id=sale.id)
+    try:
+        if not sale.requiere_comprobante:
+            raise ValueError("Esta venta no fue marcada para emitir un comprobante fiscal.")
+        if sale.comprobante_emitido:
+            raise ValueError("La venta ya figura como comprobante emitido y no se puede actualizar.")
+        prior_attempt = FiscalDocument.query.filter_by(
+            company_id=company_id,
+            source_type="sale",
+            source_id=sale.id,
+        ).first()
+        if prior_attempt is not None:
+            raise ValueError(
+                "La venta ya tiene un intento fiscal registrado. Primero debe conciliarse su estado con ARCA; no se modificó la solicitud original."
+            )
+        if not sale.client_id:
+            raise ValueError("La venta no tiene un cliente asociado. Editá el cliente de la venta antes de actualizar sus datos fiscales.")
+
+        client = Client.query.filter_by(id=sale.client_id, company_id=company_id).first()
+        if client is None:
+            raise ValueError("No se encontró el cliente de esta venta dentro de la empresa.")
+
+        legal_name = str(client.fiscal_legal_name or client.name or "").strip()
+        doc_type_raw = getattr(client, "fiscal_doc_type", None)
+        doc_number = "".join(ch for ch in str(getattr(client, "fiscal_doc_number", "") or "") if ch.isdigit())
+        iva_condition = getattr(client, "fiscal_iva_condition_id", None)
+        try:
+            doc_type = int(doc_type_raw)
+            iva_condition = int(iva_condition)
+        except (TypeError, ValueError):
+            raise ValueError(
+                "Completá en la ficha del cliente el tipo y número de documento y la condición frente al IVA antes de continuar."
+            )
+        if not legal_name:
+            raise ValueError("Completá la razón social o nombre fiscal del cliente.")
+        if iva_condition not in {1, 4, 5, 6, 7, 8, 9, 10, 13, 15, 16}:
+            raise ValueError("La condición frente al IVA del cliente no es válida.")
+        if doc_type in {80, 86, 87} and len(doc_number) != 11:
+            raise ValueError("CUIT, CUIL y CDI deben tener 11 dígitos.")
+        if doc_type == 96 and len(doc_number) not in {7, 8}:
+            raise ValueError("El DNI debe tener 7 u 8 dígitos.")
+        if doc_type == 99:
+            if doc_number not in {"", "0"} or iva_condition != 5:
+                raise ValueError("Consumidor Final sin identificación debe usar documento 0 y condición IVA 5.")
+            doc_number = "0"
+        elif doc_type not in {80, 86, 87, 96}:
+            raise ValueError("El tipo de documento fiscal no está admitido para la factura electrónica.")
+
+        sale.fiscal_receiver_snapshot_json = json.dumps({
+            "legal_name": legal_name,
+            "doc_type": doc_type,
+            "doc_number": doc_number,
+            "iva_condition_id": iva_condition,
+            "address": client.address,
+            "city": client.city,
+            "province": client.province,
+            "postal_code": client.postal_code,
+        }, ensure_ascii=False)
+        sale.fiscal_snapshot_captured_at = utcnow()
+        db.session.commit()
+        flash(
+            "Datos fiscales de la venta actualizados desde la ficha del cliente. No se modificaron productos, cantidades, importes, caja ni stock. Ya podés revisar nuevamente la emisión en homologación.",
+            "success",
+        )
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "No se pudieron actualizar los datos fiscales de la venta desde el cliente; company_id=%s sale_id=%s",
+            company_id,
+            sale.id,
+        )
+        flash("No se pudieron actualizar los datos fiscales de esta venta. No se modificaron importes ni stock.", "danger")
+    return redirect(destination)
+
+
 @bp.post("/facturacion/arca/api/ventas/<int:sale_id>/emitir")
 @business_billing_admin_required
 def arca_fiscal_issue_sale(sale_id):
