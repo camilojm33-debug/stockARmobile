@@ -24,7 +24,7 @@ Esta sección prevalece sobre las notas históricas de implementación que sigue
 - 6 de diciembre de 2026, 10:44:23: POST .../ventas/819/emitir, HTTP 200. Según el contrato de la ruta, esta respuesta se devuelve cuando el documento está authorized o ya existía como autorizado.
 - 6 de diciembre de 2026, 10:45:25: descarga del PDF del comprobante fiscal 1, HTTP 200, 12.573 bytes.
 
-La secuencia constituye evidencia fuerte de que StockArMobile llegó a registrar un documento autorizado a nivel de aplicación y generar su PDF. No prueba por sí sola el ambiente persistido (homologación/producción), el CAE y su vencimiento ni la coincidencia integral contra la respuesta de ARCA: esos datos deben verificarse en fiscal_documents y fiscal_document_events antes de cerrar la homologación. No volver a emitir la venta 819 como prueba.
+La secuencia de Render, junto con la consulta SQL posterior, confirma que StockArMobile persistió el documento 1 de la venta 819 como autorizado en homologación, con CAE y vencimiento, y generó su PDF. La consulta de base no sustituye una segunda consulta independiente FECompConsultar ni la comparación de toda la respuesta contra la solicitud original. No volver a emitir la venta 819 como prueba.
 
 
 ### Verificación en PostgreSQL desde Render Shell — venta 819
@@ -225,7 +225,7 @@ Esta sección describe cambios en la rama de remediación; no implica que estén
 | A07 | Parcial | Se exige RSA y se rechazan certificados autofirmados; no se valida la cadena de confianza ni la revocación. Una validación local no acredita autorización de ARCA. |
 | A08 | Parcial | Se valida CUIT del receptor y no se descartan caracteres inválidos. CUIL/CDI y reglas de identificación requieren revisión oficial y tributaria. |
 | A09 | Parcial | Los resúmenes y eventos redactan campos sensibles anidados. Falta revisar ecos de secretos dentro de textos libres y logs de infraestructura. |
-| A10 | Parcial | El asistente diferencia ticket WSAA de WSFE y exige sucursal para puntos. Render registra el preflight y, para la venta 819, PostgreSQL ya confirma documento `authorized` en homologación con CAE de 14 dígitos, vencimiento, POS 3, número 1 y evento `authorization_approved`. Falta contraste independiente FECompConsultar y revisión fiscal.
+| A10 | Parcial | El asistente diferencia ticket WSAA de WSFE y exige sucursal para puntos. Render registra el preflight y, para la venta 819, PostgreSQL ya confirma documento `authorized` en homologación con CAE de 14 dígitos, vencimiento, POS 3, número 1 y evento `authorization_approved`. Falta contraste independiente FECompConsultar y revisión fiscal. |
 | A11 | Parcial | Nueva revisión `20261204_01_fiscal_tenant_fk` comprueba inconsistencias y establece integridad multiempresa. Debe revisarse el esquema productivo y cualquier dato inconsistente antes del despliegue. |
 | A12 | Parcial | Se agregó acceso administrativo a conciliación. Los bloqueos sin intento persistido permanecen bloqueados y requieren revisión manual; no se liberan por antigüedad. |
 | A13 | Parcial | Los workflows StockArMobile tests 47658976410 y CI 47658976435 del commit funcional, y los workflows 47660247999 y 47660248014 del commit documental, finalizaron `success`. CI incluye escenarios fiscales PostgreSQL, concurrencia y backup/restore en entorno de prueba. Falta una demostración controlada de fallo del workflow y evidencia de backup/restauración de la instancia productiva.
