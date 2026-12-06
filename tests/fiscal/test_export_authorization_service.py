@@ -189,7 +189,12 @@ class _SyntheticWSFEXv1:
         assert int(pos_number) == 9
         assert int(cbte_type) == 19
         assert int(cbte_number) == 1
-        return {"FEXGetCMPResult": {"FEXResultGet": dict(self.saved)}}
+        consultation = dict(self.saved)
+        consultation.pop("Cuit", None)
+        consultation["Cbte_tipo"] = consultation.pop("Cbte_Tipo")
+        consultation["Cbt_nro"] = consultation.pop("Cbte_nro")
+        consultation["Fecha_cbte"] = consultation.pop("Fch_cbte")
+        return {"FEXGetCMPResult": {"FEXResultGet": consultation}}
 
 
 def _patch_gateway(monkeypatch, company, connection, fake_client):
