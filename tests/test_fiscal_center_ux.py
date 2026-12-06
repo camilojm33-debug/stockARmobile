@@ -83,7 +83,7 @@ def test_fiscal_center_shows_live_progress_feedback_for_each_setup_action():
 def test_homologation_pos_preflight_is_read_only_and_environment_locked():
     source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
     start = source.index("def arca_fiscal_verify_homologation_point():")
-    end = source.index('@bp.post("/facturacion/arca/api/recuperar-bloqueo")', start)
+    end = source.index('@bp.post("/facturacion/arca/api/puntos-de-venta/registrar-verificado-homologacion")', start)
     route = source[start:end]
     template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
 
