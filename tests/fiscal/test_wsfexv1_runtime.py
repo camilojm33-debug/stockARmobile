@@ -101,7 +101,7 @@ def test_wsfex_validator_accepts_service_export_and_requires_sequences_at_author
         ({"Permiso_existente": "N"}, "Permiso_existente y Permisos"),
         ({"Permisos": [{"Permiso": "TEST"}]}, "no se admiten permisos aduaneros"),
         ({"Dst_cmp": 0}, "Dst_cmp"),
-        ({"Moneda_Id": "DOLLAR"}, "tres caracteres"),
+        ({"Moneda_Id": "DOLLAR"}, "hasta cuatro caracteres"),
         ({"Moneda_ctz": 0}, "Moneda_ctz"),
         ({"Items": {"Item": []}}, "entre 1 y 9999"),
         ({"Imp_total": Decimal("101.00")}, "suma de Pro_total_item"),
