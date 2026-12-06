@@ -7378,7 +7378,7 @@ def arca_fiscal_issue_adjustment_note(original_document_id):
 @business_billing_admin_required
 def arca_fiscal_connection_status():
     from datetime import datetime, timezone
-    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential, FiscalDocumentEvent, FiscalPointOfSale
+    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential, FiscalDocumentEvent, FiscalPointOfSale, FiscalExportPointOfSale
 
     company_id = getattr(current_user, "company_id", None)
     connection = FiscalConnection.query.filter_by(company_id=company_id).first()
@@ -7407,9 +7407,19 @@ def arca_fiscal_connection_status():
         environment=connection.environment,
         service_name=connection.service_name,
     ).filter(FiscalAuthTicket.expires_at > now).first()
+    active_wsfex_ticket = FiscalAuthTicket.query.filter_by(
+        company_id=company_id,
+        connection_id=connection.id,
+        environment=connection.environment,
+        service_name="wsfex",
+    ).filter(FiscalAuthTicket.expires_at > now).first()
+    export_points = FiscalExportPointOfSale.query.filter_by(
+        company_id=company_id, connection_id=connection.id
+    ).order_by(FiscalExportPointOfSale.pos_number.asc()).all()
     return jsonify({
         "configured": True,
         "wsaa_authenticated": active_ticket is not None,
+        "wsfex_authenticated": active_wsfex_ticket is not None,
         "connection": {
             "id": connection.id,
             "mode": connection.mode,
@@ -7428,6 +7438,13 @@ def arca_fiscal_connection_status():
             "branch_id": point.branch_id,
             "active": point.active,
         } for point in points],
+        "export_points_of_sale": [{
+            "id": point.id,
+            "number": point.pos_number,
+            "description": point.description,
+            "branch_id": point.branch_id,
+            "active": point.active,
+        } for point in export_points],
         "recent_activity": [{
             "event_type": event.event_type,
             "summary": event.summary,
@@ -7830,3 +7847,405 @@ def arca_fiscal_recover_interrupted_issuance():
             ),
         })
     return jsonify(response), (200 if response["success"] else 202)
+
+
+# ---------------------------------------------------------------------------
+# ARCA WSFEXv1 — separate export POS, parameters and Factura E service export.
+# These routes never route export documents through the domestic WSFEv1 client.
+# ---------------------------------------------------------------------------
+@bp.post("/facturacion/arca/api/exportacion/puntos-de-venta/sincronizar")
+@business_billing_admin_required
+def arca_fiscal_sync_export_points_of_sale():
+    from app import FiscalExportPointOfSale, db
+    from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
+    from services.fiscal.exceptions import FiscalError
+    from services.fiscal.wsaa_client import WSAAClient
+    from services.fiscal.wsfexv1_client import WSFEXv1Client, extract_fex_block
+
+    company_id = getattr(current_user, "company_id", None)
+    connection = None
+    try:
+        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        credentials = load_credentials(company_id=company_id, connection_id=connection.id)
+        ticket = get_or_refresh_ticket(
+            db.session, company_id=company_id, connection=connection,
+            credentials=credentials, wsaa_client=WSAAClient(), service_name="wsfex",
+        )
+        auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
+        response = WSFEXv1Client(environment=connection.environment).available_points(auth=auth)
+        result = extract_fex_block(response, "FEXResultGet") or {}
+        raw_points = None
+        if isinstance(result, dict):
+            for key, value in result.items():
+                if str(key).casefold() == "clsfexresponse_ptoventa":
+                    raw_points = value
+                    break
+        if isinstance(raw_points, dict):
+            raw_points = [raw_points]
+        if not isinstance(raw_points, list):
+            raw_points = []
+        normalized = []
+        for remote in raw_points:
+            if not isinstance(remote, dict):
+                continue
+            try:
+                number = int(remote.get("Pve_Nro"))
+            except (TypeError, ValueError):
+                continue
+            blocked = str(remote.get("Pve_Bloqueado") or "").strip().upper() in {"S", "SI", "TRUE", "1"}
+            baja = str(remote.get("Pve_FchBaja") or "").strip()
+            active = not blocked and baja in {"", "0", "00000000"}
+            normalized.append((number, active))
+        if not normalized:
+            # An empty response is not authoritative evidence that a previously
+            # configured export POS was revoked. Preserve local records.
+            db.session.commit()
+            return jsonify({
+                "success": True,
+                "no_points_available": True,
+                "synced_count": 0,
+                "export_points_of_sale": [],
+                "warning": (
+                    "WSFEXv1 respondió correctamente pero no devolvió puntos FEEWS. "
+                    "No se modificaron las asignaciones locales."
+                ),
+            }), 200
+
+        seen_numbers = {number for number, _active in normalized}
+        FiscalExportPointOfSale.query.filter_by(
+            company_id=company_id, connection_id=connection.id
+        ).filter(~FiscalExportPointOfSale.pos_number.in_(seen_numbers)).update(
+            {"active": False}, synchronize_session=False
+        )
+        synced = []
+        for number, active in normalized:
+            row = FiscalExportPointOfSale.query.filter_by(
+                company_id=company_id, connection_id=connection.id, pos_number=number
+            ).first()
+            if row is None:
+                row = FiscalExportPointOfSale(
+                    company_id=company_id, connection_id=connection.id,
+                    pos_number=number, description=f"Punto de exportación {number}",
+                    active=active,
+                )
+                db.session.add(row)
+            else:
+                row.active = active
+                row.description = row.description or f"Punto de exportación {number}"
+            synced.append({
+                "id": row.id,
+                "number": number,
+                "active": active,
+                "branch_id": row.branch_id,
+            })
+        db.session.commit()
+        return jsonify({
+            "success": True,
+            "synced_count": len(synced),
+            "export_points_of_sale": synced,
+        })
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "No se pudieron sincronizar puntos WSFEXv1 para company_id=%s", company_id
+        )
+        return jsonify({
+            "success": False,
+            "error": "No se pudieron sincronizar los puntos de venta de exportación de ARCA.",
+        }), 502
+
+
+@bp.patch("/facturacion/arca/api/exportacion/puntos-de-venta/<int:point_id>/sucursal")
+@business_billing_admin_required
+def arca_fiscal_map_export_point_of_sale(point_id):
+    from app import Branch, FiscalExportPointOfSale, db
+
+    company_id = getattr(current_user, "company_id", None)
+    point = FiscalExportPointOfSale.query.filter_by(
+        id=point_id, company_id=company_id
+    ).first_or_404()
+    if not point.active:
+        return jsonify({
+            "success": False,
+            "error": "No se puede asignar una sucursal a un punto de exportación inactivo en ARCA.",
+        }), 409
+    payload = request.get_json(silent=True) or {}
+    raw_branch_id = payload.get("branch_id")
+    branch = None
+    if raw_branch_id not in (None, "", 0, "0"):
+        try:
+            branch_id = int(raw_branch_id)
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "La sucursal indicada no es válida."}), 400
+        branch = Branch.query.filter_by(
+            id=branch_id, company_id=company_id, active=True
+        ).first()
+        if branch is None:
+            return jsonify({"success": False, "error": "La sucursal no pertenece a esta empresa."}), 400
+        duplicate = FiscalExportPointOfSale.query.filter(
+            FiscalExportPointOfSale.company_id == company_id,
+            FiscalExportPointOfSale.connection_id == point.connection_id,
+            FiscalExportPointOfSale.branch_id == branch.id,
+            FiscalExportPointOfSale.id != point.id,
+        ).first()
+        if duplicate:
+            return jsonify({
+                "success": False,
+                "error": "La sucursal ya está asignada a otro punto de venta de exportación.",
+            }), 409
+    point.branch_id = branch.id if branch else None
+    db.session.commit()
+    return jsonify({
+        "success": True,
+        "point_of_sale": point.pos_number,
+        "branch_id": point.branch_id,
+        "branch_name": branch.name if branch else None,
+    })
+
+
+@bp.get("/facturacion/arca/api/exportacion/parametros")
+@business_billing_admin_required
+def arca_fiscal_export_parameters():
+    from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
+    from services.fiscal.exceptions import FiscalError
+    from services.fiscal.wsaa_client import WSAAClient
+    from services.fiscal.wsfexv1_client import WSFEXv1Client, extract_fex_block
+
+    company_id = getattr(current_user, "company_id", None)
+    quote_date = str(request.args.get("quote_date") or "").strip()
+    if len(quote_date) != 8 or not quote_date.isdigit():
+        return jsonify({
+            "success": False,
+            "error": "Indicá quote_date con formato AAAAMMDD para consultar los catálogos oficiales de WSFEXv1.",
+        }), 400
+    try:
+        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        credentials = load_credentials(company_id=company_id, connection_id=connection.id)
+        ticket = get_or_refresh_ticket(
+            db.session, company_id=company_id, connection=connection,
+            credentials=credentials, wsaa_client=WSAAClient(), service_name="wsfex",
+        )
+        auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
+        client = WSFEXv1Client(environment=connection.environment)
+
+        def catalog_rows(response, collection_key):
+            result = extract_fex_block(response, "FEXResultGet") or {}
+            raw = None
+            if isinstance(result, dict):
+                for key, value in result.items():
+                    if str(key).casefold() == collection_key.casefold():
+                        raw = value
+                        break
+            if isinstance(raw, dict):
+                return [raw]
+            return raw if isinstance(raw, list) else []
+
+        countries = catalog_rows(client.available_countries(auth=auth), "ClsFEXResponse_DST_pais")
+        currencies = catalog_rows(client.available_currencies(auth=auth), "ClsFEXResponse_Mon")
+        units = catalog_rows(client.available_units(auth=auth), "ClsFEXResponse_UMed")
+        languages = catalog_rows(client.available_languages(auth=auth), "ClsFEXResponse_Idi")
+        quoted = catalog_rows(
+            client.available_currencies_with_quote(auth=auth, quote_date=quote_date),
+            "ClsFEXResponse_Mon_CON_Cotizacion",
+        )
+
+        def clean(rows, fields):
+            result = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                result.append({field: row.get(field) for field in fields if field in row})
+            return result
+
+        return jsonify({
+            "success": True,
+            "quote_date": quote_date,
+            "countries": clean(countries, ["DST_Codigo", "DST_Ds"]),
+            "currencies": clean(currencies, ["Mon_Id", "Mon_Ds"]),
+            "units": clean(units, ["Umed_Id", "Umed_Ds"]),
+            "languages": clean(languages, ["Idi_Id", "Idi_Ds"]),
+            "currency_quotes": clean(quoted, ["Mon_Id", "Mon_ctz", "Mon_fecha"]),
+        })
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "No se pudieron consultar catálogos WSFEXv1 para company_id=%s", company_id
+        )
+        return jsonify({
+            "success": False,
+            "error": "No se pudieron consultar los catálogos fiscales de exportación.",
+        }), 502
+
+
+@bp.post("/facturacion/arca/api/ventas/<int:sale_id>/emitir-e")
+@business_billing_admin_required
+def arca_fiscal_issue_export_sale(sale_id):
+    import hashlib
+    import json
+    from decimal import Decimal
+    from app import Company, FiscalDocument, FiscalExportPointOfSale, Sale, db
+    from services.fiscal.connection_service import resolve_connection
+    from services.fiscal.exceptions import FiscalAuthorizationUnknown, FiscalError
+    from services.fiscal.export_authorization_service import FiscalExportAuthorizationService
+    from services.fiscal.export_invoice_builder import FiscalExportInvoiceBuilder
+
+    company_id = getattr(current_user, "company_id", None)
+    company = Company.query.filter_by(id=company_id).first_or_404()
+    sale = (
+        Sale.query.filter_by(id=sale_id, company_id=company.id)
+        .with_for_update()
+        .populate_existing()
+        .first_or_404()
+    )
+    payload_in = request.get_json(silent=True) or {}
+
+    try:
+        _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
+        authorized_document = FiscalDocument.query.filter_by(
+            company_id=company.id, source_type="sale", source_id=sale.id, status="authorized"
+        ).order_by(FiscalDocument.id.desc()).first()
+        if authorized_document is not None:
+            return jsonify({
+                "success": False,
+                "already_authorized": True,
+                "fiscal_document_id": authorized_document.id,
+                "cbte_tipo": authorized_document.cbte_tipo,
+                "message": "Esta venta ya tiene un comprobante autorizado. No se emitió otro.",
+            }), 409
+
+        pending_document = (
+            FiscalDocument.query.filter(
+                FiscalDocument.company_id == company.id,
+                FiscalDocument.source_type == "sale",
+                FiscalDocument.source_id == sale.id,
+                FiscalDocument.status.in_({"pending", "unknown"}),
+            )
+            .order_by(FiscalDocument.id.desc())
+            .first()
+        )
+        if pending_document is not None:
+            if pending_document.cbte_tipo != 19:
+                raise FiscalError(
+                    "La venta tiene un intento fiscal doméstico pendiente o indeterminado. "
+                    "Primero conciliá ese intento con WSFEv1; no se inició una Factura E."
+                )
+            if (
+                pending_document.connection_id != connection.id
+                or pending_document.environment != connection.environment
+            ):
+                raise FiscalError(
+                    "La Factura E pendiente pertenece a otra conexión o ambiente. "
+                    "Restaurá esa conexión para conciliar el intento original."
+                )
+            stored_payload = json.loads(pending_document.request_payload_json or "{}")
+            if not isinstance(stored_payload, dict) or not stored_payload:
+                raise FiscalError("El intento pendiente no conserva la solicitud WSFEX original.")
+            document = FiscalExportAuthorizationService.authorize(
+                db.session,
+                company_id=company.id,
+                pos_number=pending_document.pos_number,
+                payload=stored_payload,
+                idempotency_key=pending_document.idempotency_key,
+                source_type="sale",
+                source_id=sale.id,
+                branch_id=pending_document.branch_id,
+            )
+        else:
+            if not sale.requiere_comprobante:
+                raise FiscalError("La venta no fue marcada para emitir un comprobante fiscal.")
+            if str(sale.tipo_comprobante or "").strip().lower() != "factura_e":
+                raise FiscalError("La venta debe estar configurada como Factura E antes de emitir por WSFEXv1.")
+            if sale.branch_id is None:
+                raise FiscalError("Asigná la venta a una sucursal antes de seleccionar el punto de exportación.")
+            export_points = FiscalExportPointOfSale.query.filter_by(
+                company_id=company.id,
+                connection_id=connection.id,
+                branch_id=sale.branch_id,
+                active=True,
+            ).order_by(FiscalExportPointOfSale.pos_number.asc()).all()
+            if not export_points:
+                raise FiscalError(
+                    "No hay un punto FEEWS de exportación activo asignado a la sucursal. "
+                    "Sincronizá WSFEX y vinculá un punto de exportación antes de emitir."
+                )
+            if len(export_points) > 1:
+                raise FiscalError(
+                    "Hay más de un punto FEEWS asignado a esta sucursal. Dejá uno solo activo para Factura E."
+                )
+            export_data = payload_in.get("export_data") if isinstance(payload_in, dict) else None
+            if not isinstance(export_data, dict):
+                raise FiscalError("Faltan los datos del comprador y de la operación de exportación.")
+            fiscal_payload = FiscalExportInvoiceBuilder.build_service_invoice(
+                company=company,
+                sale=sale,
+                config=_billing_business_config(company),
+                pos_number=export_points[0].pos_number,
+                export_data=export_data,
+            )
+            canonical = json.dumps(
+                fiscal_payload,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=lambda value: format(value, "f") if isinstance(value, Decimal) else str(value),
+            ).encode("utf-8")
+            fingerprint = hashlib.sha256(canonical).hexdigest()
+            idempotency_key = f"sale-export:{connection.environment}:{sale.id}:{fingerprint[:48]}"
+            document = FiscalExportAuthorizationService.authorize(
+                db.session,
+                company_id=company.id,
+                pos_number=export_points[0].pos_number,
+                payload=fiscal_payload,
+                idempotency_key=idempotency_key,
+                source_type="sale",
+                source_id=sale.id,
+                branch_id=sale.branch_id,
+            )
+        return jsonify({
+            "success": document.status == "authorized",
+            "status": document.status,
+            "fiscal_document_id": document.id,
+            "issuer_cuit": document.issuer_cuit,
+            "environment": document.environment,
+            "cbte_tipo": document.cbte_tipo,
+            "pos_number": document.pos_number,
+            "cbte_number": document.cbte_number,
+            "cae_due_date": document.cae_due_date.isoformat() if document.cae_due_date else None,
+            "pdf_url": (
+                url_for("company_billing.arca_fiscal_document_pdf", fiscal_document_id=document.id)
+                if document.status == "authorized" else None
+            ),
+            "message": (
+                "Factura E autorizada por ARCA."
+                if document.status == "authorized"
+                else "ARCA rechazó la Factura E. Revisá la observación antes de generar un nuevo intento."
+            ),
+        }), (
+            200 if document.status == "authorized"
+            else 202 if document.status in {"pending", "unknown"}
+            else 422
+        )
+    except FiscalAuthorizationUnknown as exc:
+        current_app.logger.warning(
+            "WSFEXv1 no confirmó la Factura E; company_id=%s sale_id=%s",
+            company.id, sale.id,
+        )
+        return jsonify({"success": False, "status": "unknown", "error": str(exc)}), 202
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception(
+            "No se pudo emitir Factura E por WSFEXv1; company_id=%s sale_id=%s",
+            company.id, sale.id,
+        )
+        return jsonify({
+            "success": False,
+            "error": "No se pudo completar la Factura E. Verificá el estado fiscal antes de repetir la solicitud.",
+        }), 500
