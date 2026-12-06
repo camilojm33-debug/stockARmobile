@@ -325,17 +325,21 @@ class FiscalExportAuthorizationService:
         if existing and existing.status in {"authorized", "rejected"}:
             return existing
 
-        point = FiscalExportPointOfSale.query.filter_by(
-            company_id=company_id,
-            connection_id=connection.id,
-            pos_number=int(pos_number),
-            branch_id=branch_id,
-            active=True,
-        ).first()
-        if point is None:
-            raise FiscalAuthorizationError(
-                "No existe un punto de venta de exportación WSFEX activo y asignado a la sucursal de la operación."
-            )
+        # A pending/unknown attempt must remain reconcilable even if the
+        # operator later disables or remaps its POS. New authorizations alone
+        # require a currently active WSFEX POS assignment.
+        if not (existing and existing.status in {"pending", "unknown"}):
+            point = FiscalExportPointOfSale.query.filter_by(
+                company_id=company_id,
+                connection_id=connection.id,
+                pos_number=int(pos_number),
+                branch_id=branch_id,
+                active=True,
+            ).first()
+            if point is None:
+                raise FiscalAuthorizationError(
+                    "No existe un punto de venta de exportación WSFEX activo y asignado a la sucursal de la operación."
+                )
 
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         ticket = get_or_refresh_ticket(
