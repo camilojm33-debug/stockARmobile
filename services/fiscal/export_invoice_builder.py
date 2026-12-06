@@ -143,6 +143,9 @@ class FiscalExportInvoiceBuilder:
             if exchange_rate <= 0:
                 raise FiscalAuthorizationError("El tipo de cambio debe ser mayor que cero.")
             exchange_rate = exchange_rate.quantize(SIX, rounding=ROUND_HALF_UP)
+        quote_date = None
+        if currency != "PES":
+            quote_date = _date_yyyymmdd(export_data.get("quote_date"), "la fecha de cotización ARCA")
 
         payment_method = str(export_data.get("payment_method") or "").strip()
         if not payment_method:
@@ -183,6 +186,10 @@ class FiscalExportInvoiceBuilder:
             discount = (local_discount / divisor).quantize(SIX, rounding=ROUND_HALF_UP)
             line_total = (local_line_total / divisor).quantize(CENT, rounding=ROUND_HALF_UP)
             unit_code = _unit_code(export_data, item, index, len(items))
+            if unit_code in {0, 97, 99}:
+                raise FiscalAuthorizationError(
+                    f"La unidad ARCA {unit_code} del renglón {index + 1} requiere reglas de importe especiales; elegí una unidad estándar del catálogo para este flujo de servicios."
+                )
             product_code = str(
                 getattr(product, "barcode", None) or getattr(product, "sku", None)
                 or getattr(product, "id", None) or index + 1
@@ -260,5 +267,6 @@ class FiscalExportInvoiceBuilder:
                 "foreign_tax_id": foreign_tax_id,
             },
             "presentation": {"lines": presentation_lines},
+            "quote_date": quote_date,
             "totals": {"Imp_total": total, "currency_code": currency, "exchange_rate": exchange_rate},
         }
