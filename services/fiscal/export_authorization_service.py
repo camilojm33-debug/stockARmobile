@@ -149,9 +149,18 @@ def _validate_export_parameter_catalogs(client, *, auth: dict, cmp: dict, payloa
             raise FiscalAuthorizationError("ARCA no devolvió un tipo de cambio numérico válido para la moneda elegida.") from exc
         if not official_rate.is_finite() or official_rate <= 0 or not invoice_rate.is_finite():
             raise FiscalAuthorizationError("El tipo de cambio de ARCA no es válido.")
-        if official_rate.quantize(Decimal("0.000001")) != invoice_rate.quantize(Decimal("0.000001")):
+        # FEXGetPARAM_MON_CON_COTIZACION is the customs quotation catalogue
+        # used to confirm currency availability and apply ARCA's tolerance
+        # control. For service exports, the legal invoice rate is the Banco
+        # Nación divisa vendedor of the previous business day; ARCA applies
+        # that date-specific rule (error 2053) during authorization. Therefore
+        # do not incorrectly require this customs reference to equal the BNA rate.
+        lower_bound = official_rate * Decimal("0.02")
+        upper_bound = official_rate * Decimal("4.00")
+        if invoice_rate < lower_bound or invoice_rate > upper_bound:
             raise FiscalAuthorizationError(
-                "El tipo de cambio informado no coincide con la cotización oficial de ARCA para la fecha seleccionada."
+                "La cotización indicada queda fuera del rango admitido por ARCA respecto de su referencia aduanera. "
+                "Para Factura E de servicios informá el tipo vendedor divisa del Banco Nación del día hábil anterior a la fecha del comprobante."
             )
 
 
