@@ -336,6 +336,53 @@ def test_export_authorization_reconciles_an_ambiguous_response_without_resending
     assert client.consult_count == 1
 
 
+def test_unknown_export_attempt_remains_reconcilable_after_profile_becomes_monotributista(app, monkeypatch):
+    company, connection = _setup_export_connection()
+    payload = _sale_payload(company)
+    client = _SyntheticWSFEXv1(ambiguous=True, consultation_fails=True)
+    _patch_gateway(monkeypatch, company, connection, client)
+
+    with pytest.raises(FiscalAuthorizationUnknown):
+        FiscalExportAuthorizationService.authorize(
+            db.session,
+            company_id=company.id,
+            pos_number=9,
+            payload=payload,
+            idempotency_key="qa-export-mono-reconcile-5504",
+            source_type="sale",
+            source_id=5504,
+            branch_id=None,
+            wsfex_client_factory=lambda environment: client,
+        )
+
+    document = FiscalDocument.query.filter_by(
+        idempotency_key="qa-export-mono-reconcile-5504"
+    ).one()
+    assert document.status == "unknown"
+    assert client.request_count == 1
+
+    company.preferences_json = json.dumps({
+        "billing_business": {"fiscal": {"iva_condition_id": 6}}
+    })
+    db.session.commit()
+    client.consultation_fails = False
+
+    reconciled = FiscalExportAuthorizationService.authorize(
+        db.session,
+        company_id=company.id,
+        pos_number=9,
+        payload=payload,
+        idempotency_key="qa-export-mono-reconcile-5504",
+        source_type="sale",
+        source_id=5504,
+        branch_id=None,
+        wsfex_client_factory=lambda environment: client,
+    )
+    assert reconciled.status == "authorized"
+    assert client.request_count == 1
+    assert client.consult_count == 2
+
+
 def test_export_authorization_keeps_unknown_attempt_blocked_when_consultation_fails(app, monkeypatch):
     company, connection = _setup_export_connection()
     payload = _sale_payload(company)
