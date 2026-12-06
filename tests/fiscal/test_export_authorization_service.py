@@ -144,6 +144,11 @@ class _SyntheticWSFEXv1:
             {"Mon_Id": "USD", "Mon_ctz": "1000.000000", "Fecha_ctz": "20261204"}
         ]}}
 
+    def available_currency_quote(self, *, auth, currency_code, quote_date):
+        assert currency_code == "USD"
+        assert quote_date == "2026-12-04"
+        return {"FEXResultGet": {"Mon_ctz": "1000.000000", "Mon_fecha": "20261204"}}
+
     def _make_result(self, cmp, auth):
         return {
             "Id": int(cmp["Id"]),
