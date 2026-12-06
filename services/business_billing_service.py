@@ -509,18 +509,21 @@ class BusinessBillingService:
                 int(source_id) for (source_id,) in authorized_fiscal_sale_query.all()
                 if source_id is not None
             }
-            authorized_fiscal_month_docs = (
-                FiscalDocument.query.filter_by(
-                    company_id=company_id,
-                    connection_id=fiscal_connection.id,
-                    environment=fiscal_connection.environment,
-                    issuer_cuit=fiscal_connection.issuer_cuit,
-                    source_type="sale",
-                    status="authorized",
+            # Homologation authorizations are test documents, not real billed
+            # revenue. Only production CAEs contribute to financial totals.
+            if (str(fiscal_connection.environment or "").strip().lower() == "produccion"):
+                authorized_fiscal_month_docs = (
+                    FiscalDocument.query.filter_by(
+                        company_id=company_id,
+                        connection_id=fiscal_connection.id,
+                        environment=fiscal_connection.environment,
+                        issuer_cuit=fiscal_connection.issuer_cuit,
+                        source_type="sale",
+                        status="authorized",
+                    )
+                    .filter(FiscalDocument.issued_at >= month_start, FiscalDocument.issued_at < month_end)
+                    .all()
                 )
-                .filter(FiscalDocument.issued_at >= month_start, FiscalDocument.issued_at < month_end)
-                .all()
-            )
 
         month_authorized_sale_ids = {
             int(document.source_id)
