@@ -7032,12 +7032,28 @@ def arca_fiscal_refresh_sale_receiver_snapshot(sale_id):
             raise ValueError(
                 "La venta ya tiene un intento fiscal registrado. Primero debe conciliarse su estado con ARCA; no se modificó la solicitud original."
             )
-        if not sale.client_id:
-            raise ValueError("La venta no tiene un cliente asociado. Editá el cliente de la venta antes de actualizar sus datos fiscales.")
-
-        client = Client.query.filter_by(id=sale.client_id, company_id=company_id).first()
+        selected_client_id = request.form.get("client_id")
+        if selected_client_id:
+            try:
+                selected_client_id = int(selected_client_id)
+            except (TypeError, ValueError):
+                raise ValueError("Seleccioná un cliente válido.")
+            client = Client.query.filter_by(
+                id=selected_client_id,
+                company_id=company_id,
+                active=True,
+            ).first()
+        elif sale.client_id:
+            client = Client.query.filter_by(
+                id=sale.client_id,
+                company_id=company_id,
+                active=True,
+            ).first()
+        else:
+            client = None
         if client is None:
-            raise ValueError("No se encontró el cliente de esta venta dentro de la empresa.")
+            raise ValueError("Seleccioná una ficha de cliente activa de esta empresa para vincularla a la venta.")
+
 
         legal_name = str(client.fiscal_legal_name or client.name or "").strip()
         doc_type_raw = getattr(client, "fiscal_doc_type", None)
@@ -7065,6 +7081,11 @@ def arca_fiscal_refresh_sale_receiver_snapshot(sale_id):
         elif doc_type not in {80, 86, 87, 96}:
             raise ValueError("El tipo de documento fiscal no está admitido para la factura electrónica.")
 
+        # The sale keeps a denormalized display name from its creation date.
+        # Update it only through this explicit admin action, together with the
+        # current client relation and validated receiver snapshot.
+        sale.customer = client.name
+        sale.client_id = client.id
         sale.fiscal_receiver_snapshot_json = json.dumps({
             "legal_name": legal_name,
             "doc_type": doc_type,
@@ -7078,7 +7099,7 @@ def arca_fiscal_refresh_sale_receiver_snapshot(sale_id):
         sale.fiscal_snapshot_captured_at = utcnow()
         db.session.commit()
         flash(
-            "Datos fiscales de la venta actualizados desde la ficha del cliente. No se modificaron productos, cantidades, importes, caja ni stock. Ya podés revisar nuevamente la emisión en homologación.",
+            "Cliente y datos fiscales del receptor actualizados desde la ficha seleccionada. No se modificaron productos, cantidades, importes, caja ni stock. Ya podés revisar nuevamente la emisión en homologación.",
             "success",
         )
     except ValueError as exc:
