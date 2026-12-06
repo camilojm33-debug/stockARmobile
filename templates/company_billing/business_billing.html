@@ -529,6 +529,15 @@
         </div>
         <div id="arca-delegated-credential-notice" class="alert alert-info d-none mb-4"><strong><i class="bi bi-building-lock me-1"></i>Certificado de operador delegado.</strong> StockArMobile administra el certificado y la clave privada del CUIT operador como secretos internos del servidor. El comercio no debe cargar, copiar ni compartir esas credenciales. El CUIT emisor de la factura sigue siendo el CUIT fiscal de este comercio.</div>
         <div class="arca-pos-panel mb-4"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2"><div><span class="arca-eyebrow">ETAPA 5</span><h4 class="h6 fw-bold mb-0">Puntos de venta y sucursales</h4></div><span class="badge text-bg-light border" id="arca-pos-count">0 puntos sincronizados</span></div><p class="small text-muted">Consultá los puntos habilitados directamente en ARCA y asigná cada punto activo a una sucursal. La asignación es exclusiva dentro de esta empresa.</p><div id="arca-points-list" class="text-muted">Todavía no hay puntos de venta sincronizados.</div></div>
+        <div class="arca-pos-panel mb-4 border border-primary-subtle rounded p-3">
+          <div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2">
+            <div><span class="arca-eyebrow">WSFEXv1 · EXPORTACIONES</span><h4 class="h6 fw-bold mb-0">Puntos de venta de exportación (FEEWS)</h4></div>
+            <span class="badge text-bg-light border" id="arca-export-pos-count">0 puntos FEEWS</span>
+          </div>
+          <p class="small text-muted">Estos puntos son independientes de los puntos domésticos WSFEv1. Para Factura E se requiere un punto habilitado para comprobantes de exportación por Web Services (FEEWS), asignado a su sucursal.</p>
+          <div class="d-flex flex-wrap gap-2 mb-3"><button class="btn btn-sm btn-outline-primary" type="button" id="arca-sync-export-pos"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar puntos FEEWS</button></div>
+          <div id="arca-export-points-list" class="text-muted">Todavía no hay puntos FEEWS sincronizados.</div>
+        </div>
         <div class="arca-activity-panel"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-3"><div><span class="arca-eyebrow">TRAZABILIDAD</span><h4 class="h6 fw-bold mb-0">Actividad fiscal reciente</h4><p class="small text-muted mb-0">Eventos de la conexión actual de esta empresa. No se muestran tokens, firmas ni contenidos sensibles.</p></div><button class="btn btn-sm btn-outline-secondary" id="arca-refresh-activity" type="button"><i class="bi bi-arrow-clockwise me-1"></i>Actualizar</button></div><div id="arca-activity-list" class="text-muted">Consultando actividad fiscal…</div></div>
         {% endif %}
       </div>
@@ -542,6 +551,8 @@
     const csrf = {{ csrf_token()|tojson }};
     const statusNode = document.getElementById("arca-status");
     const pointsNode = document.getElementById("arca-points-list");
+    const exportPointsNode = document.getElementById("arca-export-points-list");
+    const exportPosCountNode = document.getElementById("arca-export-pos-count");
     const confirmButton = document.getElementById("arca-confirm-delegation");
     const credentialPanel = document.getElementById("arca-own-credential-panel");
     const delegatedCredentialNotice = document.getElementById("arca-delegated-credential-notice");
@@ -759,12 +770,14 @@
           connection.operator_cuit ? "CUIT operadora: " + connection.operator_cuit : null,
           credential ? "Certificado: " + credential.fingerprint + " · vence " + credential.not_after : "Certificado: no cargado",
           connection.delegation_confirmed ? "Delegación: confirmada en el sistema" : null,
-          data.wsaa_authenticated ? "Autenticación WSAA: vigente" : null
+          data.wsaa_authenticated ? "Autenticación WSAA/WSFEv1: vigente" : null,
+          data.wsfex_authenticated ? "Autenticación WSFEXv1: vigente" : null
         ].filter(Boolean);
         setStatus(details.join(" | "), connection.status === "ready" && data.wsaa_authenticated ? "success" : "info");
         confirmButton.classList.toggle("d-none", !(connection.mode === "delegated" && credential && !connection.delegation_confirmed));
       }
       renderPoints(data.points_of_sale || []);
+      renderExportPoints(data.export_points_of_sale || []);
       updateSetupWizard(data);
     }
 
@@ -833,6 +846,75 @@
       tableNode.appendChild(body);
       table.appendChild(tableNode);
       pointsNode.appendChild(table);
+    }
+
+    function renderExportPoints(points) {
+      if (!exportPointsNode) return;
+      exportPointsNode.replaceChildren();
+      if (exportPosCountNode) {
+        exportPosCountNode.textContent = points.length + " puntos FEEWS";
+      }
+      if (!points.length) {
+        exportPointsNode.textContent = "No hay puntos FEEWS en la conexión WSFEX. Sincronizá el catálogo desde ARCA.";
+        return;
+      }
+      const table = document.createElement("div");
+      table.className = "table-responsive";
+      const tableNode = document.createElement("table");
+      tableNode.className = "table table-sm align-middle mb-0";
+      const head = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      ["Punto FEEWS", "Estado ARCA", "Sucursal asignada"].forEach(label => {
+        const th = document.createElement("th");
+        th.textContent = label;
+        headRow.appendChild(th);
+      });
+      head.appendChild(headRow);
+      tableNode.appendChild(head);
+      const body = document.createElement("tbody");
+      points.forEach(point => {
+        const row = document.createElement("tr");
+        const number = document.createElement("td");
+        number.textContent = String(point.number).padStart(5, "0");
+        const status = document.createElement("td");
+        status.textContent = point.active ? "Activo" : "Inactivo";
+        const mapping = document.createElement("td");
+        const select = document.createElement("select");
+        select.className = "form-select form-select-sm";
+        const none = document.createElement("option");
+        none.value = "";
+        none.textContent = "Sin asignar";
+        select.appendChild(none);
+        branches.forEach(branch => {
+          const option = document.createElement("option");
+          option.value = String(branch.id);
+          option.textContent = branch.name;
+          select.appendChild(option);
+        });
+        select.value = point.branch_id ? String(point.branch_id) : "";
+        select.disabled = !point.active;
+        select.addEventListener("change", async () => {
+          select.disabled = true;
+          try {
+            await api("/exportacion/puntos-de-venta/" + point.id + "/sucursal", {
+              method: "PATCH",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({branch_id: select.value || null})
+            });
+            await refresh();
+            setStatus("Asignación del punto FEEWS guardada.", "success");
+          } catch (error) {
+            setStatus(error.message || "No se pudo asignar la sucursal al punto FEEWS.", "error");
+            await refresh();
+          }
+        });
+        mapping.appendChild(select);
+        row.append(number, status, mapping);
+        body.appendChild(row);
+      });
+      tableNode.appendChild(body);
+      table.appendChild(tableNode);
+      exportPointsNode.appendChild(table);
     }
 
     function renderActivity(items) {
@@ -1048,6 +1130,28 @@
         failSetupOperation(error);
       } finally {
         restoreButton(button);
+      }
+    });
+
+    document.getElementById("arca-sync-export-pos")?.addEventListener("click", async event => {
+      const button = event.currentTarget;
+      const originalText = button.textContent;
+      button.disabled = true;
+      button.textContent = "Consultando WSFEXv1…";
+      setStatus("Consultando en ARCA los puntos de exportación FEEWS. No se modificarán los puntos domésticos.", "info");
+      try {
+        const data = await api("/exportacion/puntos-de-venta/sincronizar", {method: "POST"});
+        await refresh();
+        if (data.no_points_available) {
+          setStatus(data.warning || "WSFEXv1 no devolvió puntos FEEWS; se conservaron las asignaciones locales.", "warning");
+        } else {
+          setStatus("Puntos FEEWS sincronizados: " + data.synced_count + ". Asigná uno a la sucursal que corresponda.", "success");
+        }
+      } catch (error) {
+        setStatus(error.message || "No se pudieron sincronizar los puntos FEEWS.", "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = originalText;
       }
     });
 
