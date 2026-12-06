@@ -1,6 +1,6 @@
 # Gateway fiscal ARCA multiempresa — Fase 1
 
-**Estado de código:** la integración está incorporada en `main`. El código fiscal funcional del commit `e0327cba71d3ca46bd3337a4b849a6462067db09` y la documentación operativa del commit `f747d7a0cb10a01f7ee24d7832a624059da942ef` están desplegados en `stockARmobile`. La base de producción confirma que la venta 819 tiene un documento fiscal persistido como `authorized` en el ambiente `homologacion`, con CAE de 14 dígitos y evento `authorization_approved`. Esto cierra la verificación de persistencia de esa operación, pero no habilita producción ni sustituye una consulta independiente `FECompConsultar` contra ARCA.
+**Estado de código:** la integración está incorporada en `main`. El código fiscal funcional del commit `e0327cba71d3ca46bd3337a4b849a6462067db09` y la documentación operativa del commit `f747d7a0cb10a01f7ee24d7832a624059da942ef` están desplegados en `stockARmobile`. La venta 819 tiene un documento fiscal persistido como `authorized` en `homologacion` y la consulta independiente `FECompConsultar` del 6 de diciembre confirmó coincidencia con ARCA en resultado, CAE, vencimiento e importe. Esto cierra la conciliación de esa emisión en homologación, pero no habilita producción ni completa por sí solo toda la matriz de homologación.
 
 
 ## Estado operativo verificado — 6 de diciembre de 2026
@@ -41,7 +41,7 @@ El 6 de diciembre de 2026 se ejecutó desde el Shell del servicio una consulta S
 
 El código de comprobante 11 corresponde a Factura C según la tabla oficial de ARCA. Esta salida confirma que StockArMobile persistió el comprobante como autorizado en homologación y que la venta 819 no quedó pendiente ni bloqueada. **No es un comprobante de producción** ni debe presentarse como factura fiscal válida para una operación comercial real. El CAE de homologación pertenece al ambiente de prueba.
 
-No se mostró ni copió el CAE completo. La consulta no modificó datos. Falta el último contraste independiente y de solo lectura con `FECompConsultar` en homologación para comparar respuesta, CAE, vencimiento, tipo, POS, número e importes con la solicitud original. No volver a emitir la venta 819.
+No se mostró ni copió el CAE completo. Luego se ejecutó desde Render Shell una consulta oficial `FECompConsultar` de solo lectura contra ARCA en homologación para el tipo 11, punto de venta 3 y número 1. ARCA respondió resultado `A`; el CAE consultado coincidió con el persistido (solo se conservan los últimos cuatro dígitos `3214` como evidencia), el vencimiento coincidió (`2026-12-15`) y el importe coincidió. Las validaciones de resultado de autorización, formato de CAE, coincidencia de CAE, vencimiento e importe devolvieron `true`, y el validador de conciliación devolvió `coincidencia_total=true`. Por tanto, la consulta independiente confirma la coincidencia del comprobante de la venta 819 entre ARCA y StockArMobile. La consulta fue de solo lectura y no se reemitió ni modificó la venta. El CAE pertenece exclusivamente a homologación y no sirve como factura de producción.
 
 
 ### Base de datos y configuración productiva
@@ -60,7 +60,7 @@ No se mostró ni copió el CAE completo. La consulta no modificó datos. Falta e
 
 ### Criterio de salida
 
-ARCA queda implementado y desplegado. La emisión de la venta 819 está verificada en la base como autorizada en homologación, y los dos workflows (CI y StockArMobile tests) del commit documental f747d7a0 finalizaron en success. Para cerrar homologación faltan el contraste directo con FECompConsultar, la revisión integral de casos A/B/C con el responsable fiscal y el backup automático reactivado/verificado. Para producción además faltan confirmar el valor efectivo de ARCA_PRODUCTION_ENABLED, credenciales y habilitación productiva, restauración programada y aprobación tributaria independiente. Mantener producción deshabilitada hasta cumplirlos.
+ARCA está implementado y desplegado. La venta 819 quedó conciliada de extremo a extremo en homologación: documento persistido `authorized` y consulta independiente `FECompConsultar` coincidente con ARCA. El commit funcional y la documentación operativa previa tienen despliegues live y sus suites asociadas finalizaron correctamente. La homologación integral todavía requiere completar la matriz de comprobantes/casos A/B/C aplicables, revisar resultados con el responsable fiscal y reactivar/verificar el backup programado (actualmente suspendido por usuario). Para producción siguen pendientes la confirmación del valor efectivo de `ARCA_PRODUCTION_ENABLED`, las credenciales y habilitaciones productivas, una restauración programada verificable y la aprobación tributaria independiente. Mantener producción deshabilitada hasta cumplirlos.
 
 ## Identidad fiscal y modalidades
 
@@ -137,7 +137,7 @@ Las ventas históricas que no tienen fotografía fiscal no se completan retroact
 
 ## Alcance funcional y validaciones pendientes
 
-- La base PostgreSQL ya confirma el documento de la venta 819 como `authorized` en homologación, con CAE de 14 dígitos, vencimiento y evento `authorization_approved`. Falta contrastarlo por FECompConsultar contra ARCA y completar los casos de prueba.
+- La venta 819 está conciliada con la consulta independiente `FECompConsultar`: resultado `A`, CAE, vencimiento e importe coincidentes con el registro persistido y el validador integral en `coincidencia_total=true`. Esto prueba esa emisión C de homologación; no sustituye la matriz restante de casos A/B/C ni una habilitación productiva.
 - No se validó automáticamente la delegación consultando el Administrador de Relaciones de ARCA; la confirmación sigue siendo administrativa y exige completar el trámite externo.
 - No se considera habilitada la emisión productiva. El valor efectivo de ARCA_PRODUCTION_ENABLED no puede leerse mediante el listado de variables, y faltan la verificación de credenciales/autorizaciones de producción y la aprobación tributaria independiente.
 - No se implementaron CAEA, Factura E, WSMTXCA ni envío automático fiscal por email/WhatsApp.
@@ -225,7 +225,7 @@ Esta sección describe cambios en la rama de remediación; no implica que estén
 | A07 | Parcial | Se exige RSA y se rechazan certificados autofirmados; no se valida la cadena de confianza ni la revocación. Una validación local no acredita autorización de ARCA. |
 | A08 | Parcial | Se valida CUIT del receptor y no se descartan caracteres inválidos. CUIL/CDI y reglas de identificación requieren revisión oficial y tributaria. |
 | A09 | Parcial | Los resúmenes y eventos redactan campos sensibles anidados. Falta revisar ecos de secretos dentro de textos libres y logs de infraestructura. |
-| A10 | Parcial | El asistente diferencia ticket WSAA de WSFE y exige sucursal para puntos. Render registra el preflight y, para la venta 819, PostgreSQL ya confirma documento `authorized` en homologación con CAE de 14 dígitos, vencimiento, POS 3, número 1 y evento `authorization_approved`. Falta contraste independiente FECompConsultar y revisión fiscal. |
+| A10 | Parcial | El asistente diferencia ticket WSAA de WSFE y exige sucursal para puntos. Para la venta 819, PostgreSQL y la consulta independiente FECompConsultar coinciden en autorización, CAE, vencimiento e importe (resultado `A`, POS 3, número 1). Falta completar la matriz de homologación y la revisión fiscal independiente. |
 | A11 | Parcial | Nueva revisión `20261204_01_fiscal_tenant_fk` comprueba inconsistencias y establece integridad multiempresa. Debe revisarse el esquema productivo y cualquier dato inconsistente antes del despliegue. |
 | A12 | Parcial | Se agregó acceso administrativo a conciliación. Los bloqueos sin intento persistido permanecen bloqueados y requieren revisión manual; no se liberan por antigüedad. |
 | A13 | Parcial | Los workflows StockArMobile tests 47658976410 y CI 47658976435 del commit funcional, y los workflows 47660247999 y 47660248014 del commit documental, finalizaron `success`. CI incluye escenarios fiscales PostgreSQL, concurrencia y backup/restore en entorno de prueba. Falta una demostración controlada de fallo del workflow y evidencia de backup/restauración de la instancia productiva.
