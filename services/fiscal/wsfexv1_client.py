@@ -320,8 +320,13 @@ class WSFEXv1Client:
         return _int(result.get("Id"), "Id último de WSFEX", minimum=0, maximum=999999999999998)
 
     def last_authorized(self, *, auth: dict, pos_number: int, cbte_type: int = 19) -> int:
+        auth_payload = dict(auth)
+        auth_payload.update({
+            "Pto_venta": int(pos_number),
+            "Cbte_Tipo": int(cbte_type),
+        })
         response = self._checked_call("FEXGetLast_CMP", arguments={
-            "Auth": auth, "Pto_venta": int(pos_number), "Cbte_Tipo": int(cbte_type),
+            "Auth": auth_payload,
         })
         result = extract_fex_block(response, "FEXResult_LastCMP") or {}
         if not isinstance(result, dict):
