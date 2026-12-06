@@ -54,6 +54,107 @@ def _fex_result(response: dict, result_key: str) -> dict:
     return result
 
 
+def _walk_parameter_rows(value):
+    if isinstance(value, dict):
+        yield value
+        for nested in value.values():
+            yield from _walk_parameter_rows(nested)
+    elif isinstance(value, list):
+        for nested in value:
+            yield from _walk_parameter_rows(nested)
+
+
+def _field(row: dict, *names):
+    wanted = {name.casefold() for name in names}
+    for key, value in row.items():
+        if str(key).casefold() in wanted:
+            return value
+    return None
+
+
+def _parameter_rows(response: dict) -> list[dict]:
+    result = extract_fex_block(response, "FEXResultGet")
+    if result is None:
+        raise FiscalAuthorizationError("ARCA no devolvió FEXResultGet al consultar los catálogos de exportación.")
+    return list(_walk_parameter_rows(result))
+
+
+def _validate_export_parameter_catalogs(client, *, auth: dict, cmp: dict, payload: dict):
+    """Reject stale/guessed country, currency, unit or language codes before numbering."""
+    countries = _parameter_rows(client.available_countries(auth=auth))
+    country_codes = {
+        str(_field(row, "DST_Codigo") or "").strip()
+        for row in countries if _field(row, "DST_Codigo") not in (None, "")
+    }
+    if str(cmp["Dst_cmp"]).zfill(3) not in country_codes:
+        raise FiscalAuthorizationError("El país de destino no está vigente en el catálogo WSFEX de ARCA.")
+
+    units = _parameter_rows(client.available_units(auth=auth))
+    unit_codes = set()
+    for row in units:
+        raw = _field(row, "Umed_Id")
+        try:
+            if raw not in (None, ""):
+                unit_codes.add(int(raw))
+        except (TypeError, ValueError):
+            continue
+    for index, item in enumerate((cmp.get("Items") or {}).get("Item") or [], start=1):
+        if int(item["Pro_umed"]) not in unit_codes:
+            raise FiscalAuthorizationError(f"La unidad de medida del renglón {index} no está vigente en el catálogo WSFEX de ARCA.")
+
+    languages = _parameter_rows(client.available_languages(auth=auth))
+    language_codes = set()
+    for row in languages:
+        raw = _field(row, "Idi_Id")
+        try:
+            if raw not in (None, ""):
+                language_codes.add(int(raw))
+        except (TypeError, ValueError):
+            continue
+    if int(cmp["Idioma_cbte"]) not in language_codes:
+        raise FiscalAuthorizationError("El idioma del comprobante no está vigente en el catálogo WSFEX de ARCA.")
+
+    currencies = _parameter_rows(client.available_currencies(auth=auth))
+    currency_codes = {
+        str(_field(row, "Mon_Id") or "").strip().upper()
+        for row in currencies if _field(row, "Mon_Id") not in (None, "")
+    }
+    currency = str(cmp["Moneda_Id"]).strip().upper()
+    if currency not in currency_codes:
+        raise FiscalAuthorizationError("La moneda no está vigente en el catálogo WSFEX de ARCA.")
+
+    if currency != "PES":
+        quote_date = str(payload.get("quote_date") or "").strip()
+        if len(quote_date) != 8 or not quote_date.isdigit():
+            raise FiscalAuthorizationError("La exportación en moneda extranjera requiere la fecha de cotización oficial de ARCA.")
+        quote_rows = _parameter_rows(
+            client.available_currencies_with_quote(auth=auth, quote_date=quote_date)
+        )
+        matching_quote = next((
+            row for row in quote_rows
+            if str(_field(row, "Mon_Id") or "").strip().upper() == currency
+        ), None)
+        if matching_quote is None:
+            raise FiscalAuthorizationError(
+                "ARCA no informa cotización vigente para esa moneda en la fecha seleccionada. "
+                "Consultá la cotización del día hábil anterior a la fecha del comprobante."
+            )
+        returned_date = str(_field(matching_quote, "Fecha_ctz", "Mon_fecha") or "").strip()
+        if returned_date and returned_date != quote_date:
+            raise FiscalAuthorizationError("La cotización devuelta por ARCA corresponde a otra fecha.")
+        try:
+            official_rate = Decimal(str(_field(matching_quote, "Mon_ctz", "Mon_Ctz")))
+            invoice_rate = Decimal(str(cmp.get("Moneda_ctz")))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise FiscalAuthorizationError("ARCA no devolvió un tipo de cambio numérico válido para la moneda elegida.") from exc
+        if not official_rate.is_finite() or official_rate <= 0 or not invoice_rate.is_finite():
+            raise FiscalAuthorizationError("El tipo de cambio de ARCA no es válido.")
+        if official_rate.quantize(Decimal("0.000001")) != invoice_rate.quantize(Decimal("0.000001")):
+            raise FiscalAuthorizationError(
+                "El tipo de cambio informado no coincide con la cotización oficial de ARCA para la fecha seleccionada."
+            )
+
+
 def _validate_result_identity(document, request_cmp: dict, result: dict):
     try:
         expected = {
@@ -250,6 +351,9 @@ class FiscalExportAuthorizationService:
         normalized_cmp = validate_export_invoice_request(cmp_input)
         if int(normalized_cmp["Punto_vta"]) != int(pos_number):
             raise FiscalAuthorizationError("El punto de venta de la solicitud no coincide con el punto WSFEX asignado a la sucursal.")
+        _validate_export_parameter_catalogs(
+            client, auth=auth, cmp=normalized_cmp, payload=payload,
+        )
         supplied_issuer = payload.get("issuer") if isinstance(payload.get("issuer"), dict) else {}
         if supplied_issuer.get("cuit") and str(supplied_issuer["cuit"]) != str(connection.issuer_cuit):
             raise FiscalTenantError("La CUIT emisora de la fotografía no coincide con la conexión ARCA configurada.")
