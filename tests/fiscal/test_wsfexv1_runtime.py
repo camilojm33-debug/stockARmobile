@@ -117,14 +117,12 @@ def test_wsfex_validator_rejects_invalid_or_nonservice_payloads(overrides, messa
         validate_export_invoice_request(_cmp(**overrides))
 
 
-def test_wsfex_validator_normalizes_nested_items_and_allows_optional_payment_method():
+def test_wsfex_validator_normalizes_nested_items_and_requires_payment_method():
     row = _cmp()["Items"]["Item"][0]
-    normalized = validate_export_invoice_request(_cmp(
-        Items={"Item": row},
-        Forma_pago="",
-    ))
+    normalized = validate_export_invoice_request(_cmp(Items={"Item": row}))
     assert normalized["Items"]["Item"][0]["Pro_ds"] == "Servicio QA"
-    assert normalized["Forma_pago"] == ""
+    with pytest.raises(FiscalAuthorizationError, match="Forma_pago"):
+        validate_export_invoice_request(_cmp(Items={"Item": row}, Forma_pago=""))
 
 
 def test_last_authorized_nests_pos_and_type_inside_auth():
