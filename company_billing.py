@@ -8158,6 +8158,8 @@ def arca_fiscal_issue_export_sale(sale_id):
                 branch_id=pending_document.branch_id,
             )
         else:
+            if sale.comprobante_emitido:
+                raise FiscalError("La venta ya figura como comprobante emitido manualmente. No se generará una Factura E duplicada.")
             if not sale.requiere_comprobante:
                 raise FiscalError("La venta no fue marcada para emitir un comprobante fiscal.")
             if str(sale.tipo_comprobante or "").strip().lower() != "factura_e":
