@@ -370,3 +370,21 @@ class WSFEXv1Client:
         return self._checked_call("FEXGetPARAM_MON_CON_COTIZACION", arguments={
             "Auth": auth, "Fecha": raw_date,
         })
+
+    def available_currency_quote(self, *, auth: dict, currency_code: str, quote_date: str) -> dict:
+        """Return ARCA's orientative currency quote for FEX validation (1667).
+
+        FchCotiz is optional and, when supplied, must use YYYY-MM-DD.
+        """
+        code = str(currency_code or "").strip().upper()
+        if len(code) != 3 or not code.isalnum():
+            raise FiscalAuthorizationError("Mon_id debe ser un código de moneda ARCA de tres caracteres.")
+        raw_date = str(quote_date or "").strip()
+        if len(raw_date) == 8 and raw_date.isdigit():
+            raw_date = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:]}"
+        if raw_date and (len(raw_date) != 10 or raw_date[4] != "-" or raw_date[7] != "-"):
+            raise FiscalAuthorizationError("FchCotiz debe tener formato YYYY-MM-DD.")
+        arguments = {"Auth": auth, "Mon_id": code}
+        if raw_date:
+            arguments["FchCotiz"] = raw_date
+        return self._checked_call("FEXGetPARAM_Ctz", arguments=arguments)
