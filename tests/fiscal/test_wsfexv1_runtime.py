@@ -103,6 +103,9 @@ def test_wsfex_validator_accepts_service_export_and_requires_sequences_at_author
         ({"Dst_cmp": 0}, "Dst_cmp"),
         ({"Moneda_Id": "DOLLAR"}, "hasta cuatro caracteres"),
         ({"Moneda_ctz": 0}, "Moneda_ctz"),
+        ({"Moneda_ctz": Decimal("10000.000000")}, "máximo de 4 enteros"),
+        ({"Id_impositivo": "X" * 21}, "supera el máximo de 20 caracteres"),
+        ({"Imp_total": Decimal("100000000000.00")}, "máximo N13,2"),
         ({"Items": {"Item": []}}, "entre 1 y 9999"),
         ({"Imp_total": Decimal("101.00")}, "suma de Pro_total_item"),
         ({"Fecha_cbte": "20261340"}, "no es una fecha válida"),
@@ -114,10 +117,14 @@ def test_wsfex_validator_rejects_invalid_or_nonservice_payloads(overrides, messa
         validate_export_invoice_request(_cmp(**overrides))
 
 
-def test_wsfex_validator_normalizes_nested_items_and_allows_zero_price_when_unit_has_standard_code():
+def test_wsfex_validator_normalizes_nested_items_and_allows_optional_payment_method():
     row = _cmp()["Items"]["Item"][0]
-    normalized = validate_export_invoice_request(_cmp(Items={"Item": row}))
+    normalized = validate_export_invoice_request(_cmp(
+        Items={"Item": row},
+        Forma_pago="",
+    ))
     assert normalized["Items"]["Item"][0]["Pro_ds"] == "Servicio QA"
+    assert normalized["Forma_pago"] == ""
 
 
 def test_last_authorized_nests_pos_and_type_inside_auth():
