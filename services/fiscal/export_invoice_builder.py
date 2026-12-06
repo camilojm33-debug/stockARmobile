@@ -155,6 +155,18 @@ class FiscalExportInvoiceBuilder:
             exchange_rate = exchange_rate.quantize(SIX, rounding=ROUND_HALF_UP)
         quote_date = None
         invoice_date = _local_sale_date(company, sale)
+        from datetime import date
+        timezone_name = str(getattr(company, "timezone", None) or "America/Argentina/Buenos_Aires")
+        try:
+            local_timezone = ZoneInfo(timezone_name)
+        except ZoneInfoNotFoundError as exc:
+            raise FiscalConfigurationError("La zona horaria de la empresa no es válida.") from exc
+        today_local = datetime.now(local_timezone).date()
+        invoice_local_date = datetime.strptime(invoice_date, "%Y%m%d").date()
+        if (invoice_local_date - today_local).days < -5 or (invoice_local_date - today_local).days > 5:
+            raise FiscalAuthorizationError("La fecha de Factura E debe estar dentro del rango de cinco días anteriores o posteriores a la fecha de solicitud, según ARCA.")
+        if (invoice_local_date.year, invoice_local_date.month) > (today_local.year, today_local.month):
+            raise FiscalAuthorizationError("La fecha de una exportación de servicios no puede quedar en un mes posterior al mes en curso.")
         if currency != "PES":
             quote_date = _date_yyyymmdd(export_data.get("quote_date"), "la fecha de cotización ARCA")
             if quote_date >= invoice_date:
