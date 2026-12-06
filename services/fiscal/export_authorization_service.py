@@ -155,19 +155,42 @@ def _validate_export_parameter_catalogs(client, *, auth: dict, cmp: dict, payloa
             )
 
 
+def _response_value(source: dict, *names):
+    """Case-insensitive WSFEX field lookup with documented FEXGetCMP aliases."""
+    aliases = {
+        "cbte_nro": ("cbte_nro", "cbt_nro"),
+        "cbte_tipo": ("cbte_tipo",),
+        "id_impositivo": ("id_impositivo",),
+        "moneda_id": ("moneda_id",),
+        "moneda_ctz": ("moneda_ctz",),
+    }
+    wanted = set()
+    for name in names:
+        wanted.update(aliases.get(str(name).casefold(), (str(name).casefold(),)))
+    if not isinstance(source, dict):
+        return None
+    for key, value in source.items():
+        if str(key).casefold() in wanted:
+            return value
+    return None
+
+
 def _validate_result_identity(document, request_cmp: dict, result: dict):
     try:
-        expected = {
-            "Id": int(request_cmp["Id"]),
-            "Cuit": int(document.issuer_cuit),
-            "Cbte_Tipo": int(document.cbte_tipo),
-            "Punto_vta": int(document.pos_number),
-            "Cbte_nro": int(document.cbte_number),
-        }
-        for field, value in expected.items():
-            if int(result[field]) != value:
-                raise ValueError(field)
-        if str(result.get("Fch_cbte") or result.get("Fecha_cbte") or "") != str(request_cmp.get("Fecha_cbte") or ""):
+        checks = (
+            ("Id", int(request_cmp["Id"]), "Id"),
+            ("Cuit", int(document.issuer_cuit), "Cuit"),
+            ("Cbte_Tipo", int(document.cbte_tipo), "Cbte_tipo"),
+            ("Punto_vta", int(document.pos_number), "Punto_vta"),
+            ("Cbte_nro", int(document.cbte_number), "Cbt_nro"),
+        )
+        for canonical, expected, alias in checks:
+            actual = _response_value(result, canonical, alias)
+            if actual is None or int(actual) != expected:
+                raise ValueError(canonical)
+        response_date = _response_value(result, "Fch_cbte", "Fecha_cbte")
+        request_date = str(_response_value(request_cmp, "Fecha_cbte") or "")
+        if response_date not in (None, "") and request_date and str(response_date) != request_date:
             raise ValueError("Fecha_cbte")
     except (KeyError, TypeError, ValueError) as exc:
         raise FiscalAuthorizationUnknown(
@@ -182,13 +205,15 @@ def _validate_consulted_payload(document, result: dict):
         _validate_result_identity(document, cmp, result)
         for field in (
             "Tipo_expo", "Dst_cmp", "Cliente", "Domicilio_cliente",
-            "Id_impositivo", "Moneda_Id", "Idioma_cbte", "Fecha_pago",
+            "Id_impositivo", "Cuit_pais_cliente", "Moneda_Id", "Idioma_cbte", "Fecha_pago",
         ):
-            if str(result.get(field) or "") != str(cmp.get(field) or ""):
+            expected_value = _response_value(cmp, field)
+            actual_value = _response_value(result, field)
+            if str(actual_value or "") != str(expected_value or ""):
                 raise ValueError(field)
         for field in ("Imp_total", "Moneda_ctz"):
-            expected_value = cmp.get(field)
-            actual_value = result.get(field)
+            expected_value = _response_value(cmp, field)
+            actual_value = _response_value(result, field)
             if expected_value in (None, "") and actual_value in (None, ""):
                 continue
             expected = Decimal(str(expected_value or 0))
