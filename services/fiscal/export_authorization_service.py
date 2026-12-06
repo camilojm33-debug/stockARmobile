@@ -21,7 +21,7 @@ from .exceptions import (
     FiscalTenantError,
 )
 from .wsaa_client import WSAAClient
-from .wsfexv1_client import WSFEXv1Client, validate_export_invoice_request
+from .wsfexv1_client import WSFEXv1Client, extract_fex_block, validate_export_invoice_request
 
 
 def _fingerprint(value) -> str:
@@ -48,7 +48,7 @@ def _fex_result(response: dict, result_key: str) -> dict:
             "WSFEXv1 no confirmó el resultado de la operación. "
             f"Diagnóstico de ARCA: {diagnostic}. El intento no se reenviará."
         )
-    result = response.get(result_key)
+    result = extract_fex_block(response, result_key)
     if not isinstance(result, dict):
         raise FiscalAuthorizationUnknown("WSFEXv1 no devolvió el bloque de resultado esperado.")
     return result
@@ -248,6 +248,8 @@ class FiscalExportAuthorizationService:
         if not isinstance(cmp_input, dict):
             raise FiscalAuthorizationError("Falta Cmp en la solicitud WSFEXv1.")
         normalized_cmp = validate_export_invoice_request(cmp_input)
+        if int(normalized_cmp["Punto_vta"]) != int(pos_number):
+            raise FiscalAuthorizationError("El punto de venta de la solicitud no coincide con el punto WSFEX asignado a la sucursal.")
         supplied_issuer = payload.get("issuer") if isinstance(payload.get("issuer"), dict) else {}
         if supplied_issuer.get("cuit") and str(supplied_issuer["cuit"]) != str(connection.issuer_cuit):
             raise FiscalTenantError("La CUIT emisora de la fotografía no coincide con la conexión ARCA configurada.")
@@ -372,7 +374,7 @@ class FiscalExportAuthorizationService:
                 "WSFEXv1 devolvió un error que requiere conciliación. No se reenviará Factura E automáticamente."
             )
 
-        result = response.get("FEXResultAuth") if isinstance(response, dict) else None
+        result = extract_fex_block(response, "FEXResultAuth")
         try:
             if not isinstance(result, dict):
                 raise ValueError("FEXResultAuth")
