@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from decimal import Decimal
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -17,7 +18,7 @@ from app import (
     db,
 )
 import services.fiscal.export_authorization_service as export_auth_module
-from services.fiscal.exceptions import FiscalAuthorizationUnknown
+from services.fiscal.exceptions import FiscalAuthorizationError, FiscalAuthorizationUnknown
 from services.fiscal.export_authorization_service import FiscalExportAuthorizationService
 
 
@@ -97,7 +98,7 @@ def _sale_payload(company):
         config={"fiscal": {
             "legal_name": "Proveedor WSFEX QA S.A.",
             "fiscal_address": "Domicilio fiscal QA 123",
-            "iva_condition_id": 6,
+            "iva_condition_id": 1,
         }},
         pos_number=9,
         export_data={
@@ -242,6 +243,29 @@ def _patch_gateway(monkeypatch, company, connection, fake_client):
         export_auth_module, "WSAAClient",
         lambda: SimpleNamespace(login=lambda **kwargs: None),
     )
+
+
+def test_export_authorization_blocks_monotributista_even_if_called_without_builder(app, monkeypatch):
+    company, connection = _setup_export_connection()
+    company.preferences_json = json.dumps({
+        "billing_business": {"fiscal": {"iva_condition_id": 6}}
+    })
+    db.session.commit()
+    client = _SyntheticWSFEXv1()
+    _patch_gateway(monkeypatch, company, connection, client)
+    with pytest.raises(FiscalAuthorizationError, match="monotributista.*Comprobantes en línea"):
+        FiscalExportAuthorizationService.authorize(
+            db.session,
+            company_id=company.id,
+            pos_number=9,
+            payload={"Cmp": {}},
+            idempotency_key="qa-export-monotributista-5500",
+            source_type="sale",
+            source_id=5500,
+            branch_id=None,
+            wsfex_client_factory=lambda environment: client,
+        )
+    assert client.request_count == 0
 
 
 def test_export_authorization_persists_and_approves_synthetic_factura_e(app, monkeypatch):
