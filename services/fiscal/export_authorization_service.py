@@ -369,6 +369,8 @@ class FiscalExportAuthorizationService:
                 issuer_iva_condition = int(fiscal_profile.get("iva_condition_id")) if fiscal_profile.get("iva_condition_id") not in (None, "") else None
             except (TypeError, ValueError) as exc:
                 raise FiscalConfigurationError("La condición frente al IVA del emisor no es válida para WSFEXv1.") from exc
+            if issuer_iva_condition is None:
+                raise FiscalConfigurationError("Completá la condición frente al IVA del emisor antes de utilizar WSFEXv1.")
             if issuer_iva_condition == 6:
                 raise FiscalAuthorizationError(
                     "Esta CUIT figura como monotributista. ARCA indica emitir su Factura E por Comprobantes en línea "
