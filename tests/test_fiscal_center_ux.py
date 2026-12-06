@@ -144,7 +144,7 @@ def test_pending_sale_can_refresh_receiver_snapshot_without_changing_commercial_
     assert "sale.items" not in route
     assert "sale.total_amount" not in route
     assert "InventoryService" not in route
-    assert "Actualizar datos fiscales desde el cliente" in template
+    assert "Actualizar cliente y datos fiscales" in template
     assert "No se modificarán productos, cantidades, importes, caja ni stock" in template
 
 
