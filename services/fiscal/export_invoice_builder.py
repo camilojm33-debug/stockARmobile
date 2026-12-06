@@ -129,6 +129,12 @@ class FiscalExportInvoiceBuilder:
         foreign_tax_id = str(export_data.get("foreign_tax_id") or "").strip()
         if not buyer_name or not buyer_address or not foreign_tax_id:
             raise FiscalAuthorizationError("Factura E requiere nombre fiscal, domicilio y número impositivo del comprador del exterior.")
+        if len(buyer_name) > 200:
+            raise FiscalAuthorizationError("El nombre/razón social del comprador no puede superar 200 caracteres.")
+        if len(buyer_address) > 300:
+            raise FiscalAuthorizationError("El domicilio del comprador no puede superar 300 caracteres.")
+        if len(foreign_tax_id) > 20:
+            raise FiscalAuthorizationError("La identificación fiscal extranjera no puede superar los 20 caracteres admitidos por WSFEX.")
         country_code = export_data.get("destination_country_code")
         try:
             country_code = int(country_code)
@@ -173,7 +179,9 @@ class FiscalExportInvoiceBuilder:
         total = Decimal("0.00")
         for index, item in enumerate(items):
             product = getattr(item, "product", None)
-            description = str(getattr(product, "name", None) or "Servicio").strip()[:4000]
+            description = str(getattr(product, "name", None) or "Servicio").strip()
+            if not description or len(description) > 4000:
+                raise FiscalAuthorizationError(f"La descripción del servicio del renglón {index + 1} debe tener hasta 4000 caracteres.")
             quantity = _decimal(getattr(item, "quantity", None), f"cantidad del renglón {index + 1}")
             if quantity <= 0:
                 raise FiscalAuthorizationError(f"La cantidad del renglón {index + 1} debe ser mayor que cero.")
@@ -225,9 +233,9 @@ class FiscalExportInvoiceBuilder:
             "Punto_vta": int(pos_number),
             "Tipo_expo": 2,
             "Dst_cmp": country_code,
-            "Cliente": buyer_name[:200],
-            "Domicilio_cliente": buyer_address[:300],
-            "Id_impositivo": foreign_tax_id[:20],
+            "Cliente": buyer_name,
+            "Domicilio_cliente": buyer_address,
+            "Id_impositivo": foreign_tax_id,
             "Moneda_Id": currency,
             "Moneda_ctz": exchange_rate,
             "Imp_total": total,
@@ -237,9 +245,11 @@ class FiscalExportInvoiceBuilder:
             "Items": {"Item": built_items},
         }
         optional_text = {
-            "Obs": (export_data.get("observation") or "").strip()[:1000],
-            "Obs_comerciales": (export_data.get("commercial_observations") or "").strip()[:4000],
+            "Obs": (export_data.get("observation") or "").strip(),
+            "Obs_comerciales": (export_data.get("commercial_observations") or "").strip(),
         }
+        if len(optional_text["Obs"]) > 1000 or len(optional_text["Obs_comerciales"]) > 4000:
+            raise FiscalAuthorizationError("Las observaciones superan el máximo de caracteres permitido por WSFEX.")
         cmp.update({key: value for key, value in optional_text.items() if value})
         cmp = validate_export_invoice_request(cmp)
 
