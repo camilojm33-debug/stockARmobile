@@ -24,7 +24,7 @@
       {% if client %}
       {% include "clientes/_consent_panel.html" %}
       {% endif %}
-      <form method="post" action="{{ url_for('clients.edit', id=client.id) if client else url_for('clients.post') }}">
+      <form id="client-edit-form" method="post" action="{{ url_for('clients.edit', id=client.id) if client else url_for('clients.post') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <fieldset {% if readonly %}disabled{% endif %}>
         <div class="row g-3">
@@ -37,7 +37,14 @@
 
           <div class="col-md-4"><label class="form-label">Provincia</label><input class="form-control" name="province" value="{{ (client.province or '') if client else '' }}"></div>
           <div class="col-md-4"><label class="form-label">Código postal</label><input class="form-control" name="postal_code" value="{{ (client.postal_code or '') if client else '' }}"></div>
-          <div class="col-12 mt-3"><hr><h6 class="fw-semibold mb-1">Datos fiscales del cliente</h6><p class="small text-muted mb-0">Completalos según la constancia fiscal. La condición frente al IVA determina qué comprobantes puede recibir.</p></div>
+          <div class="col-12 mt-3">
+            <hr>
+            <h6 class="fw-semibold mb-1">Datos fiscales del cliente</h6>
+            <p class="small text-muted mb-2">Completalos según la constancia fiscal. La condición frente al IVA determina qué comprobantes puede recibir.</p>
+            <div id="client-fiscal-guidance" class="alert alert-warning py-2 mb-0" role="status" aria-live="polite">
+              Si este cliente va a recibir una factura electrónica, necesitás guardar su nombre fiscal, tipo y número de documento y condición frente al IVA. Si quedan vacíos, la venta podrá registrarse, pero ARCA no podrá autorizar el comprobante.
+            </div>
+          </div>
           <div class="col-md-6"><label class="form-label">Razón social / nombre fiscal</label><input class="form-control" name="fiscal_legal_name" maxlength="200" value="{{ (client.fiscal_legal_name or '') if client else '' }}"></div>
           <div class="col-md-3">
             <label class="form-label">Tipo de documento fiscal</label>
@@ -102,4 +109,71 @@
     </div>
   </div>
 </div>
+{% endblock %}{% block extra_js %}
+<script>
+(() => {
+  const form = document.getElementById("client-edit-form");
+  if (!form) return;
+  const legalName = form.querySelector('[name="fiscal_legal_name"]');
+  const docType = form.querySelector('[name="fiscal_doc_type"]');
+  const docNumber = form.querySelector('[name="fiscal_doc_number"]');
+  const ivaCondition = form.querySelector('[name="fiscal_iva_condition_id"]');
+  const guidance = document.getElementById("client-fiscal-guidance");
+  if (!legalName || !docType || !docNumber || !ivaCondition || !guidance) return;
+
+  function evaluateFiscalIdentity() {
+    const type = docType.value;
+    const number = docNumber.value.replace(/\D/g, "");
+    const iva = ivaCondition.value;
+    const hasAny = Boolean(legalName.value.trim() || type || docNumber.value.trim() || iva);
+    const setMessage = (kind, message) => {
+      guidance.className = "alert " + (kind === "success" ? "alert-success" : "alert-warning") + " py-2 mb-0";
+      guidance.textContent = message;
+    };
+    if (!hasAny) {
+      setMessage("warning", "Datos fiscales sin completar. Podés guardar el cliente para uso comercial, pero no se podrá autorizar una factura electrónica hasta cargarlos.");
+      return {state: "empty"};
+    }
+    if (!type || !docNumber.value.trim() || !iva) {
+      setMessage("warning", "Faltan datos fiscales: completá tipo de documento, número y condición frente al IVA. No se podrá emitir ARCA con campos incompletos.");
+      return {state: "invalid", focus: !type ? docType : (!docNumber.value.trim() ? docNumber : ivaCondition)};
+    }
+    if (["80", "86", "87"].includes(type) && number.length !== 11) {
+      setMessage("warning", "El documento seleccionado requiere 11 dígitos. Revisá el número antes de guardar.");
+      return {state: "invalid", focus: docNumber};
+    }
+    if (type === "96" && ![7, 8].includes(number.length)) {
+      setMessage("warning", "El DNI debe tener 7 u 8 dígitos.");
+      return {state: "invalid", focus: docNumber};
+    }
+    if (type === "99" && (number !== "0" || iva !== "5")) {
+      setMessage("warning", "Para Consumidor Final sin identificación, usá documento 0 y condición IVA 5 · Consumidor Final.");
+      return {state: "invalid", focus: docNumber};
+    }
+    setMessage("success", "Datos fiscales completos. Verificá que coincidan exactamente con la constancia o información fiscal del cliente.");
+    return {state: "valid"};
+  }
+
+  [legalName, docType, docNumber, ivaCondition].forEach(field => {
+    field.addEventListener("input", evaluateFiscalIdentity);
+    field.addEventListener("change", evaluateFiscalIdentity);
+  });
+  form.addEventListener("submit", event => {
+    const result = evaluateFiscalIdentity();
+    if (result.state === "invalid") {
+      event.preventDefault();
+      window.alert(guidance.textContent);
+      result.focus?.focus();
+      return;
+    }
+    if (result.state === "empty" && !window.confirm(
+      "Este cliente quedará sin datos fiscales. Podrás usarlo en ventas normales, pero no podrás emitir una factura electrónica hasta completar DNI/CUIT y condición frente al IVA. ¿Guardar de todas formas?"
+    )) {
+      event.preventDefault();
+    }
+  });
+  evaluateFiscalIdentity();
+})();
+</script>
 {% endblock %}
+
