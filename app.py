@@ -1511,6 +1511,28 @@ class FiscalPointOfSale(db.Model):
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
 
+class FiscalExportPointOfSale(db.Model):
+    """Dedicated ARCA WSFEXv1 export point; never reused as a domestic WSFEv1 POS."""
+    __tablename__ = "fiscal_export_points_of_sale"
+    __table_args__ = (
+        UniqueConstraint("connection_id", "pos_number", name="uq_fiscal_export_pos_connection_number"),
+        UniqueConstraint("connection_id", "branch_id", name="uq_fiscal_export_pos_connection_branch"),
+        ForeignKeyConstraint(["connection_id", "company_id"], ["fiscal_connections.id", "fiscal_connections.company_id"], name="fk_fiscal_export_pos_tenant", ondelete="CASCADE"),
+        ForeignKeyConstraint(["branch_id", "company_id"], ["branches.id", "branches.company_id"], name="fk_fiscal_export_pos_branch_tenant"),
+        Index("ix_fiscal_export_pos_company_active", "company_id", "active"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = db.Column(db.Integer, db.ForeignKey("fiscal_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id = db.Column(db.Integer, db.ForeignKey("branches.id", ondelete="SET NULL"), index=True)
+    pos_number = db.Column(db.Integer, nullable=False)
+    description = db.Column(db.String(120))
+    active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
 class FiscalDocument(db.Model):
     """ARCA-authorized or pending fiscal document, separate from internal documents."""
     __tablename__ = "fiscal_documents"
