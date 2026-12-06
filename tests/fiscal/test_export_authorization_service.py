@@ -85,6 +85,7 @@ def _sale_payload(company):
         }},
         pos_number=9,
         export_data={
+            "confirm_service_export": True,
             "buyer_name": "Comprador exterior QA",
             "buyer_address": "9 Test Lane, Test City",
             "foreign_tax_id": "TAX-EXT-5501",
