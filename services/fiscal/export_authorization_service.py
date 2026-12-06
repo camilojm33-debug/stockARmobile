@@ -1,0 +1,505 @@
+"""WSFEXv1 Factura E authorization with durable attempts and safe reconciliation."""
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+import hashlib
+import json
+
+from .authorization_service import (
+    FiscalAuthorizationService,
+    _json_default,
+    _postgres_issuance_process_guard,
+    _record_event,
+    _utcnow_naive,
+)
+from .connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
+from .exceptions import (
+    FiscalAuthorizationError,
+    FiscalAuthorizationUnknown,
+    FiscalConfigurationError,
+    FiscalTenantError,
+)
+from .wsaa_client import WSAAClient
+from .wsfexv1_client import WSFEXv1Client, validate_export_invoice_request
+
+
+def _fingerprint(value) -> str:
+    packed = json.dumps(value, sort_keys=True, separators=(",", ":"), default=_json_default)
+    return hashlib.sha256(packed.encode("utf-8")).hexdigest()
+
+
+def _parse_date(value):
+    raw = str(value or "").strip()
+    if len(raw) != 8 or not raw.isdigit():
+        return None
+    try:
+        return datetime.strptime(raw, "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+def _fex_result(response: dict, result_key: str) -> dict:
+    if not isinstance(response, dict):
+        raise FiscalAuthorizationUnknown("WSFEXv1 devolvió una respuesta incompleta.")
+    diagnostic = WSFEXv1Client._format_remote_error(response)
+    if diagnostic:
+        raise FiscalAuthorizationUnknown(
+            "WSFEXv1 no confirmó el resultado de la operación. "
+            f"Diagnóstico de ARCA: {diagnostic}. El intento no se reenviará."
+        )
+    result = response.get(result_key)
+    if not isinstance(result, dict):
+        raise FiscalAuthorizationUnknown("WSFEXv1 no devolvió el bloque de resultado esperado.")
+    return result
+
+
+def _validate_result_identity(document, request_cmp: dict, result: dict):
+    try:
+        expected = {
+            "Id": int(request_cmp["Id"]),
+            "Cuit": int(document.issuer_cuit),
+            "Cbte_Tipo": int(document.cbte_tipo),
+            "Punto_vta": int(document.pos_number),
+            "Cbte_nro": int(document.cbte_number),
+        }
+        for field, value in expected.items():
+            if int(result[field]) != value:
+                raise ValueError(field)
+        if str(result.get("Fch_cbte") or result.get("Fecha_cbte") or "") != str(request_cmp.get("Fecha_cbte") or ""):
+            raise ValueError("Fecha_cbte")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise FiscalAuthorizationUnknown(
+            "La respuesta WSFEXv1 no coincide con el CUIT, Id, punto de venta y numeración de la solicitud guardada."
+        ) from exc
+
+
+def _validate_consulted_payload(document, result: dict):
+    try:
+        saved = json.loads(document.request_payload_json or "{}")
+        cmp = saved["Cmp"]
+        _validate_result_identity(document, cmp, result)
+        for field in (
+            "Tipo_expo", "Dst_cmp", "Cliente", "Domicilio_cliente",
+            "Id_impositivo", "Moneda_Id", "Idioma_cbte", "Fecha_pago",
+        ):
+            if str(result.get(field) or "") != str(cmp.get(field) or ""):
+                raise ValueError(field)
+        for field in ("Imp_total", "Moneda_ctz"):
+            expected_value = cmp.get(field)
+            actual_value = result.get(field)
+            if expected_value in (None, "") and actual_value in (None, ""):
+                continue
+            expected = Decimal(str(expected_value or 0))
+            actual = Decimal(str(actual_value or 0))
+            if not expected.is_finite() or not actual.is_finite() or expected != actual:
+                raise ValueError(field)
+        def item_rows(source):
+            block = source.get("Items") or {}
+            rows = block.get("Item") if isinstance(block, dict) else block
+            if isinstance(rows, dict):
+                rows = [rows]
+            if not isinstance(rows, list):
+                raise ValueError("Items")
+            converted = []
+            for row in rows:
+                converted.append((
+                    str(row.get("Pro_ds") or ""),
+                    int(row.get("Pro_umed") or 0),
+                    Decimal(str(row.get("Pro_qty") or 0)),
+                    Decimal(str(row.get("Pro_precio_uni") or 0)),
+                    Decimal(str(row.get("Pro_bonificacion") or 0)),
+                    Decimal(str(row.get("Pro_total_item") or 0)),
+                ))
+            return converted
+        if item_rows(cmp) != item_rows(result):
+            raise ValueError("Items")
+    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+        raise FiscalAuthorizationUnknown(
+            "La consulta FEXGetCMP no coincide con la fotografía inmutable original. "
+            "El comprobante queda bloqueado para revisión y no se reenviará."
+        ) from exc
+
+
+class FiscalExportAuthorizationService:
+    """Authorize only Factura E service exports through WSFEXv1."""
+
+    @staticmethod
+    def authorize(
+        db_session,
+        *,
+        company_id: int,
+        pos_number: int,
+        payload: dict,
+        idempotency_key: str,
+        source_type: str = "sale",
+        source_id: int | None = None,
+        branch_id: int | None = None,
+        wsaa_client=None,
+        wsfex_client_factory=None,
+    ):
+        _company, connection = resolve_connection(company_id=company_id, require_ready=False)
+        identity = (connection.issuer_cuit, connection.environment, int(pos_number), 19, "wsfex")
+        with _postgres_issuance_process_guard(
+            db_session, connection.id, identity=identity
+        ) as acquired:
+            if not acquired:
+                raise FiscalAuthorizationUnknown(
+                    "Ya hay un proceso fiscal activo en esta conexión. No se inició otra Factura E."
+                )
+            return FiscalExportAuthorizationService._authorize_locked(
+                db_session,
+                company_id=company_id,
+                pos_number=pos_number,
+                payload=payload,
+                idempotency_key=idempotency_key,
+                source_type=source_type,
+                source_id=source_id,
+                branch_id=branch_id,
+                wsaa_client=wsaa_client,
+                wsfex_client_factory=wsfex_client_factory,
+            )
+
+    @staticmethod
+    def _authorize_locked(
+        db_session,
+        *,
+        company_id: int,
+        pos_number: int,
+        payload: dict,
+        idempotency_key: str,
+        source_type: str,
+        source_id: int | None,
+        branch_id: int | None,
+        wsaa_client=None,
+        wsfex_client_factory=None,
+    ):
+        from app import FiscalDocument, FiscalExportPointOfSale
+
+        key = str(idempotency_key or "").strip()
+        if not key or len(key) > 128:
+            raise FiscalAuthorizationError("Se requiere una clave de idempotencia de hasta 128 caracteres.")
+        if not source_type or source_id is None:
+            raise FiscalAuthorizationError("La Factura E debe quedar vinculada a una operación de origen.")
+        company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        if connection.environment not in {"homologacion", "produccion"}:
+            raise FiscalConfigurationError("El ambiente WSFEXv1 no es válido.")
+
+        existing = FiscalDocument.query.filter_by(company_id=company_id, idempotency_key=key).first()
+        if existing is not None and (
+            existing.connection_id != connection.id
+            or existing.environment != connection.environment
+            or existing.issuer_cuit != connection.issuer_cuit
+            or existing.pos_number != int(pos_number)
+            or existing.cbte_tipo != 19
+            or existing.source_type != str(source_type)[:24]
+            or existing.source_id != source_id
+        ):
+            raise FiscalTenantError("La clave de idempotencia ya pertenece a otro origen fiscal de esta empresa.")
+        if existing and existing.status in {"authorized", "rejected"}:
+            return existing
+
+        point = FiscalExportPointOfSale.query.filter_by(
+            company_id=company_id,
+            connection_id=connection.id,
+            pos_number=int(pos_number),
+            branch_id=branch_id,
+            active=True,
+        ).first()
+        if point is None:
+            raise FiscalAuthorizationError(
+                "No existe un punto de venta de exportación WSFEX activo y asignado a la sucursal de la operación."
+            )
+
+        credentials = load_credentials(company_id=company_id, connection_id=connection.id)
+        ticket = get_or_refresh_ticket(
+            db_session,
+            company_id=company_id,
+            connection=connection,
+            credentials=credentials,
+            wsaa_client=wsaa_client or WSAAClient(),
+            service_name="wsfex",
+        )
+        auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
+        client_factory = wsfex_client_factory or (lambda env: WSFEXv1Client(environment=env))
+        client = client_factory(connection.environment)
+
+        if existing and existing.status in {"pending", "unknown"}:
+            original = json.loads(existing.request_payload_json or "{}")
+            original_cmp = original.get("Cmp") if isinstance(original, dict) else None
+            if not isinstance(original_cmp, dict):
+                raise FiscalAuthorizationUnknown("El intento Factura E no conserva el Cmp original para conciliar.")
+            FiscalAuthorizationService._acquire_issuance_lock(
+                db_session,
+                company_id=company_id,
+                connection_id=connection.id,
+                idempotency_key=key,
+                reconciliation=True,
+            )
+            return FiscalExportAuthorizationService._reconcile(
+                db_session, document=existing, request_cmp=original_cmp,
+                client=client, auth=auth,
+            )
+
+        if existing is not None:
+            return existing
+
+        cmp_input = payload.get("Cmp") if isinstance(payload, dict) else None
+        if not isinstance(cmp_input, dict):
+            raise FiscalAuthorizationError("Falta Cmp en la solicitud WSFEXv1.")
+        normalized_cmp = validate_export_invoice_request(cmp_input)
+        supplied_issuer = payload.get("issuer") if isinstance(payload.get("issuer"), dict) else {}
+        if supplied_issuer.get("cuit") and str(supplied_issuer["cuit"]) != str(connection.issuer_cuit):
+            raise FiscalTenantError("La CUIT emisora de la fotografía no coincide con la conexión ARCA configurada.")
+        issuer_snapshot = dict(supplied_issuer)
+        issuer_snapshot["cuit"] = connection.issuer_cuit
+        stored_base = dict(payload)
+        stored_base["issuer"] = issuer_snapshot
+
+        FiscalAuthorizationService._acquire_issuance_lock(
+            db_session,
+            company_id=company_id,
+            connection_id=connection.id,
+            idempotency_key=key,
+            reconciliation=False,
+        )
+        try:
+            # Both independent WSFEX sequences are queried only after the
+            # durable connection lock is held. An interrupted attempt is later
+            # reconciled by FEXGetCMP; it is never sent a second time.
+            last_id = client.last_request_id(auth=auth)
+            last_number = client.last_authorized(auth=auth, pos_number=int(pos_number), cbte_type=19)
+            normalized_cmp["Id"] = int(last_id) + 1
+            normalized_cmp["Cbte_nro"] = int(last_number) + 1
+            normalized_cmp = validate_export_invoice_request(normalized_cmp)
+        except Exception:
+            FiscalAuthorizationService._release_issuance_lock_by_key(
+                db_session,
+                company_id=company_id,
+                connection_id=connection.id,
+                idempotency_key=key,
+            )
+            db_session.commit()
+            raise
+
+        stored_base["Cmp"] = normalized_cmp
+        fingerprint = _fingerprint(stored_base)
+        try:
+            total_amount = Decimal(str(normalized_cmp["Imp_total"]))
+            exchange_rate = Decimal(str(normalized_cmp.get("Moneda_ctz") or "1"))
+            if not total_amount.is_finite() or not exchange_rate.is_finite() or exchange_rate <= 0:
+                raise ValueError("numeric")
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            FiscalAuthorizationService._release_issuance_lock_by_key(
+                db_session, company_id=company_id, connection_id=connection.id, idempotency_key=key,
+            )
+            db_session.commit()
+            raise FiscalAuthorizationError("El total o la cotización de Factura E no son válidos.") from exc
+
+        document = FiscalDocument(
+            company_id=company_id,
+            connection_id=connection.id,
+            branch_id=branch_id,
+            source_type=str(source_type)[:24],
+            source_id=source_id,
+            idempotency_key=key,
+            issuer_cuit=connection.issuer_cuit,
+            environment=connection.environment,
+            cbte_tipo=19,
+            pos_number=int(pos_number),
+            cbte_number=int(normalized_cmp["Cbte_nro"]),
+            status="pending",
+            receiver_doc_type=None,
+            receiver_doc_number=None,
+            currency_code=str(normalized_cmp["Moneda_Id"])[:3],
+            exchange_rate=exchange_rate,
+            total_amount=total_amount,
+            request_fingerprint=fingerprint,
+            request_payload_json=json.dumps(stored_base, ensure_ascii=False, default=_json_default),
+        )
+        db_session.add(document)
+        db_session.flush()
+        _record_event(
+            db_session,
+            document=document,
+            event_type="export_authorization_started",
+            summary="Factura E preparada; numeración WSFEX consultada y solicitud persistida antes del envío.",
+            details={
+                "pos_number": int(pos_number),
+                "cbte_tipo": 19,
+                "cbte_number": int(document.cbte_number),
+                "request_fingerprint": fingerprint,
+                "request_payload": stored_base,
+            },
+        )
+        db_session.commit()
+
+        try:
+            response = client.request_cae(auth=auth, cmp=normalized_cmp)
+        except Exception as request_error:
+            document.status = "unknown"
+            _record_event(
+                db_session,
+                document=document,
+                event_type="export_authorization_ambiguous",
+                summary="WSFEXv1 no devolvió una respuesta concluyente. Se requiere FEXGetCMP antes de repetir.",
+                details={"error_type": type(request_error).__name__},
+            )
+            db_session.commit()
+            try:
+                return FiscalExportAuthorizationService._reconcile(
+                    db_session, document=document, request_cmp=normalized_cmp,
+                    client=client, auth=auth,
+                )
+            except Exception as reconcile_error:
+                raise FiscalAuthorizationUnknown(
+                    "No se pudo confirmar el resultado de Factura E. El intento quedó guardado y no se reenviará."
+                ) from reconcile_error
+
+        diagnostic = WSFEXv1Client._format_remote_error(response)
+        if diagnostic:
+            document.status = "unknown"
+            document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
+            _record_event(
+                db_session,
+                document=document,
+                event_type="export_authorization_remote_error",
+                summary="WSFEXv1 devolvió un error de cabecera o infraestructura; el estado se conserva para consulta.",
+                details={"diagnostic": diagnostic, "response": response},
+            )
+            db_session.commit()
+            raise FiscalAuthorizationUnknown(
+                "WSFEXv1 devolvió un error que requiere conciliación. No se reenviará Factura E automáticamente."
+            )
+
+        result = response.get("FEXResultAuth") if isinstance(response, dict) else None
+        try:
+            if not isinstance(result, dict):
+                raise ValueError("FEXResultAuth")
+            _validate_result_identity(document, normalized_cmp, result)
+        except (FiscalAuthorizationUnknown, ValueError):
+            document.status = "unknown"
+            document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
+            _record_event(
+                db_session, document=document,
+                event_type="export_authorization_unclassified",
+                summary="La respuesta directa WSFEXv1 no coincide con el intento persistido.",
+                details={"response": response},
+            )
+            db_session.commit()
+            raise FiscalAuthorizationUnknown(
+                "La respuesta de WSFEXv1 está incompleta o no coincide con la solicitud. Se requiere conciliación."
+            )
+
+        result_code = str(result.get("Resultado") or "").strip().upper()
+        if result_code == "A" and result.get("Cae"):
+            return FiscalExportAuthorizationService._mark_authorized(
+                db_session, document=document, request_cmp=normalized_cmp, result=result, response=response,
+            )
+        if result_code == "R":
+            document.status = "rejected"
+            document.result_code = "R"
+            document.observations_json = json.dumps(
+                {"Motivos_Obs": result.get("Motivos_Obs")}, ensure_ascii=False, default=_json_default
+            )
+            document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
+            _record_event(
+                db_session, document=document,
+                event_type="export_authorization_rejected",
+                summary="ARCA rechazó la Factura E.",
+                details={"result": "R", "motivos_obs": result.get("Motivos_Obs")},
+            )
+            FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
+            db_session.commit()
+            return document
+
+        document.status = "unknown"
+        document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
+        _record_event(
+            db_session, document=document,
+            event_type="export_authorization_unclassified",
+            summary="La respuesta directa WSFEXv1 no permitió clasificar autorización o rechazo.",
+            details={"response": response},
+        )
+        db_session.commit()
+        raise FiscalAuthorizationUnknown("WSFEXv1 no confirmó aprobación ni rechazo de Factura E.")
+
+    @staticmethod
+    def _reconcile(db_session, *, document, request_cmp: dict, client, auth: dict):
+        try:
+            response = client.consult_document(
+                auth=auth,
+                pos_number=document.pos_number,
+                cbte_type=document.cbte_tipo,
+                cbte_number=document.cbte_number,
+            )
+            result = _fex_result(response, "FEXResultGet")
+            _validate_consulted_payload(document, result)
+        except Exception as exc:
+            raise FiscalAuthorizationUnknown(
+                "FEXGetCMP no permitió confirmar este intento. No se enviará una nueva Factura E."
+            ) from exc
+        result_code = str(result.get("Resultado") or "").strip().upper()
+        if result_code == "A" and result.get("Cae"):
+            return FiscalExportAuthorizationService._mark_authorized(
+                db_session, document=document, request_cmp=request_cmp, result=result, response=response,
+            )
+        if result_code == "R":
+            document.status = "rejected"
+            document.result_code = "R"
+            document.observations_json = json.dumps(
+                {"Motivos_Obs": result.get("Motivos_Obs")}, ensure_ascii=False, default=_json_default
+            )
+            document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
+            _record_event(
+                db_session, document=document,
+                event_type="export_reconciled_rejected",
+                summary="FEXGetCMP confirmó el rechazo de la Factura E.",
+                details={"motivos_obs": result.get("Motivos_Obs")},
+            )
+            FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
+            db_session.commit()
+            return document
+        raise FiscalAuthorizationUnknown(
+            "FEXGetCMP devolvió un estado sin autorización ni rechazo concluyente. La emisión sigue bloqueada."
+        )
+
+    @staticmethod
+    def _mark_authorized(db_session, *, document, request_cmp, result, response):
+        cae = str(result.get("Cae") or "").strip()
+        due_date = _parse_date(result.get("Fch_venc_Cae"))
+        if len(cae) != 14 or not cae.isdigit() or due_date is None:
+            document.status = "unknown"
+            document.result_code = str(result.get("Resultado") or "A")[:8]
+            document.response_summary_json = json.dumps(
+                {"error": "WSFEXv1 indicó resultado favorable sin CAE/vencimiento válidos.", "response": response},
+                ensure_ascii=False, default=_json_default,
+            )
+            _record_event(
+                db_session, document=document,
+                event_type="export_authorization_response_invalid",
+                summary="WSFEXv1 indicó autorización pero no devolvió CAE o vencimiento válidos.",
+            )
+            db_session.commit()
+            raise FiscalAuthorizationUnknown(
+                "WSFEXv1 no devolvió un CAE o vencimiento válido. El intento se conserva para conciliación."
+            )
+        _validate_result_identity(document, request_cmp, result)
+        document.status = "authorized"
+        document.result_code = str(result.get("Resultado") or "A")[:8]
+        document.cae = cae
+        document.cae_due_date = due_date
+        document.authorized_at = _utcnow_naive()
+        document.observations_json = json.dumps(
+            {"Motivos_Obs": result.get("Motivos_Obs")}, ensure_ascii=False, default=_json_default
+        )
+        document.response_summary_json = json.dumps(response or {}, ensure_ascii=False, default=_json_default)
+        _record_event(
+            db_session, document=document,
+            event_type="export_authorization_approved",
+            summary="ARCA autorizó la Factura E mediante WSFEXv1.",
+            details={"cae_last4": cae[-4:], "cbte_number": document.cbte_number},
+        )
+        FiscalAuthorizationService._release_issuance_lock(db_session, document=document)
+        db_session.commit()
+        return document
