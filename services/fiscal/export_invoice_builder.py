@@ -97,6 +97,8 @@ class FiscalExportInvoiceBuilder:
     def build_service_invoice(*, company, sale, config: dict, pos_number: int, export_data: dict) -> dict:
         if not isinstance(export_data, dict):
             raise FiscalAuthorizationError("Faltan los datos comerciales del comprador del exterior.")
+        if export_data.get("confirm_service_export") is not True:
+            raise FiscalAuthorizationError("Confirmá que esta operación corresponde a una exportación de servicios (no de bienes) antes de emitir Factura E.")
         if not bool(getattr(sale, "requiere_comprobante", False)):
             raise FiscalAuthorizationError("La venta no fue marcada para emitir un comprobante fiscal.")
         if getattr(sale, "company_id", None) != getattr(company, "id", None):
@@ -266,6 +268,7 @@ class FiscalExportInvoiceBuilder:
                 "legal_name": buyer_name,
                 "address": buyer_address,
                 "country_code": country_code,
+                "country_name": str(export_data.get("destination_country_name") or "").strip()[:120],
                 "foreign_tax_id": foreign_tax_id,
             },
             "presentation": {"lines": presentation_lines},
