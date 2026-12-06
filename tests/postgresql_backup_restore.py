@@ -264,7 +264,7 @@ def verify():
 
     with db.engine.connect() as conn:
         head = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-    assert head == "20261204_01_fiscal_tenant_fk", f"Unexpected Alembic head: {head}"
+    assert head == "20261206_01_wsfex_export_pos", f"Unexpected Alembic head: {head}"
     indexes = {index["name"] for index in inspect(db.engine).get_indexes("fiscal_documents")}
     assert "uq_fiscal_document_active_number" in indexes
     triggers = {
