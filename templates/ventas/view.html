@@ -24,7 +24,7 @@
           {% endif %}
         </div>
         <div class="action-wrap ms-lg-auto">
-          {% if current_user.role in ['admin', 'superadmin'] %}
+          {% if current_user.role == 'admin' %}
           <a class="btn btn-primary w-100 w-md-auto" href="{{ url_for('sales.edit', sale_id=sale.id) }}"><i class="bi bi-pencil-square me-1"></i>Editar venta</a>
           {% endif %}
           {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.tipo_comprobante != 'factura_e' %}
@@ -52,7 +52,7 @@
         </div>
       </div>
 
-      {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.tipo_comprobante != 'factura_e' and current_user.role in ['admin', 'superadmin'] %}
+      {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.tipo_comprobante != 'factura_e' and current_user.role == 'admin' %}
       <div class="alert alert-info mt-3 mb-4">
         <div class="fw-semibold mb-1">Cliente y datos fiscales del receptor</div>
         <p class="small mb-2">
@@ -76,7 +76,7 @@
       {% endif %}
 
 
-      {% if sale.requiere_comprobante and sale.tipo_comprobante == 'factura_e' and current_user.role in ['admin', 'superadmin'] %}
+      {% if sale.requiere_comprobante and sale.tipo_comprobante == 'factura_e' and current_user.role == 'admin' %}
       {% if authorized_export_fiscal_document %}
       <div class="alert alert-success mt-3 mb-4">
         Ya existe un comprobante fiscal autorizado para esta venta (tipo {{ authorized_export_fiscal_document.cbte_tipo }}). No se puede emitir otro comprobante asociado a la misma operación.
@@ -154,7 +154,7 @@
         </div>
       </div>
 
-      {% if current_user.role in ['admin', 'superadmin'] and modification_history %}
+      {% if current_user.role == 'admin' and modification_history %}
       <div class="card app-card mt-4">
         <div class="card-body">
           <div class="d-flex justify-content-between align-items-center mb-3">
@@ -201,7 +201,7 @@
 {% endblock %}
 
 {% block extra_js %}
-{% if sale.requiere_comprobante and sale.tipo_comprobante == 'factura_e' and not sale.comprobante_emitido and current_user.role in ['admin', 'superadmin'] %}
+{% if sale.requiere_comprobante and sale.tipo_comprobante == 'factura_e' and not sale.comprobante_emitido and current_user.role == 'admin' %}
 <script src="{{ url_for('static', filename='assets/js/fiscal-export-invoice.js') }}" defer></script>
 {% endif %}
 {% endblock %}
