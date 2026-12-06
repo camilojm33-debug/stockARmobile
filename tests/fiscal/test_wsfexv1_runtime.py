@@ -200,7 +200,7 @@ def test_wsfex_currency_quote_uses_official_fexgetparam_ctz_contract():
     )
     assert captured["method"] == "FEXGetPARAM_Ctz"
     assert captured["arguments"]["Mon_id"] == "USD"
-    assert captured["arguments"]["FchCotiz"] == "2026-12-04"
+    assert captured["arguments"]["FchCotiz"] == f"{QUOTE_DATE[:4]}-{QUOTE_DATE[4:6]}-{QUOTE_DATE[6:]}"
     assert response["FEXResultGet"]["Mon_ctz"] == "1000.000000"
 
 
@@ -280,7 +280,7 @@ def test_export_invoice_builder_converts_pesos_using_explicit_quote_and_preserve
     assert cmp["Moneda_Id"] == "USD"
     assert cmp["Moneda_ctz"] == Decimal("1000.000000")
     assert cmp["Imp_total"] == Decimal("100.00")
-    assert payload["quote_date"] == "20261204"
+    assert payload["quote_date"] == QUOTE_DATE
     assert payload["receiver"]["foreign_tax_id"] == "FOREIGN-TAX-QA"
     assert cmp["Items"]["Item"][0]["Pro_total_item"] == Decimal("100.00")
     assert cmp["Items"]["Item"][0]["Pro_qty"] == Decimal("2.000000")
@@ -341,7 +341,7 @@ def test_export_parameter_preflight_requires_arca_country_units_language_currenc
         def available_currency_quote(self, *, auth, currency_code, quote_date):
             assert currency_code == "USD"
             assert quote_date == f"{QUOTE_DATE[:4]}-{QUOTE_DATE[4:6]}-{QUOTE_DATE[6:]}"
-            return {"FEXResultGet": {"Mon_ctz": "1000.000000", "Mon_fecha": "20261204"}}
+            return {"FEXResultGet": {"Mon_ctz": "1000.000000", "Mon_fecha": QUOTE_DATE}}
 
     _validate_export_parameter_catalogs(
         FakeWSFEX(), auth={"Token": "t", "Sign": "s", "Cuit": "20123456786"},
