@@ -741,6 +741,7 @@ class BusinessBillingService:
                     "number": number,
                     "client": client_text,
                     "doc_type_key": doc_type_key,
+                    "tipo_comprobante": getattr(sale, "tipo_comprobante", None),
                     "doc_type": BusinessBillingService.document_label(doc_type_key),
                     "amount": amount,
                     "status_key": status_key,
