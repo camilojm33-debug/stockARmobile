@@ -144,7 +144,7 @@ def validate_export_invoice_request(payload: dict, *, require_sequence: bool = F
         ("Obs_comerciales", 4000),
     ):
         value = str(cmp.get(field) or "").strip()
-        if field in {"Cliente", "Domicilio_cliente"} and not value:
+        if field in {"Cliente", "Domicilio_cliente", "Forma_pago"} and not value:
             raise FiscalAuthorizationError(f"El campo {field} es obligatorio para Factura E de servicios.")
         if len(value) > max_length:
             raise FiscalAuthorizationError(f"El campo {field} supera el máximo de {max_length} caracteres.")
