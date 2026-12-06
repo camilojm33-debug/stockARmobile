@@ -13,7 +13,7 @@
           {% if sale.requiere_comprobante %}
           <div class="mt-2 d-flex flex-wrap gap-2 align-items-center">
             <span class="badge text-bg-info">Solicita {{ (sale.tipo_comprobante or 'comprobante')|replace('_', ' ')|title }}</span>
-            <span class="badge {{ 'text-bg-success' if sale.comprobante_emitido else 'text-bg-warning' }}">{{ 'Emitido' if sale.comprobante_emitido else 'Pendiente' }}</span>
+            <span class="badge {{ 'text-bg-success' if (sale.comprobante_emitido or authorized_export_fiscal_document) else 'text-bg-warning' }}">{{ 'Emitido' if (sale.comprobante_emitido or authorized_export_fiscal_document) else 'Pendiente' }}</span>
             {% if sale.observacion_comprobante %}
             <span class="small text-muted">{{ sale.observacion_comprobante }}</span>
             {% endif %}
@@ -32,6 +32,9 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button class="btn btn-success w-100" type="submit"><i class="bi bi-check2-circle me-1"></i>Marcar como comprobante emitido</button>
           </form>
+          {% endif %}
+          {% if authorized_export_fiscal_document %}
+          <a class="btn btn-success w-100 w-md-auto" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=authorized_export_fiscal_document.id) }}">PDF fiscal autorizado</a>
           {% endif %}
           <a class="btn btn-outline-primary w-100 w-md-auto" href="{{ url_for('qr_labels.generate_pdf_ticket', sale_id=sale.id) }}" target="_blank">PDF</a>
           <form class="w-100 w-md-auto" method="post" action="{{ url_for('sales.print_thermal_ticket', sale_id=sale.id) }}">
@@ -74,8 +77,13 @@
 
 
       {% if sale.requiere_comprobante and sale.tipo_comprobante == 'factura_e' and current_user.role in ['admin', 'superadmin'] %}
-      {% if sale.comprobante_emitido %}
-      <div class="alert alert-warning mt-3 mb-4">La venta ya figura como comprobante emitido en el registro comercial. Por seguridad, no se iniciará una nueva Factura E con esa marca manual.</div>
+      {% if authorized_export_fiscal_document %}
+      <div class="alert alert-success mt-3 mb-4">
+        Ya existe un comprobante fiscal autorizado para esta venta (tipo {{ authorized_export_fiscal_document.cbte_tipo }}). No se puede emitir otro comprobante asociado a la misma operación.
+        <a class="alert-link ms-1" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=authorized_export_fiscal_document.id) }}">Descargar PDF fiscal</a>
+      </div>
+      {% elif sale.comprobante_emitido %}
+      <div class="alert alert-warning mt-3 mb-4">La venta ya figura como comprobante emitido manualmente en el registro comercial. Por seguridad, no se iniciará una nueva Factura E con esa marca.</div>
       {% else %}
       <section class="card border-primary-subtle shadow-sm mt-3 mb-4" id="factura-e-export-panel">
         <div class="card-body">
