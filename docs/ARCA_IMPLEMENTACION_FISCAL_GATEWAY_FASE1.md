@@ -1,6 +1,6 @@
 # Gateway fiscal ARCA multiempresa — Fase 1
 
-**Estado de código:** la integración está incorporada en `main` y el servicio `stockARmobile` tiene desplegado el commit `e0327cba71d3ca46bd3337a4b849a6462067db09` (6 de diciembre de 2026). El despliegue de Render finalizó correctamente. Existe evidencia operativa de configuración y una emisión aceptada por la aplicación, pero todavía no hay evidencia suficiente para declarar cerrada la homologación o habilitada la emisión productiva. No activar producción hasta completar las verificaciones de esta auditoría.
+**Estado de código:** la integración está incorporada en `main`. El código fiscal funcional del commit `e0327cba71d3ca46bd3337a4b849a6462067db09` y la documentación operativa del commit `f747d7a0cb10a01f7ee24d7832a624059da942ef` están desplegados en `stockARmobile`. La base de producción confirma que la venta 819 tiene un documento fiscal persistido como `authorized` en el ambiente `homologacion`, con CAE de 14 dígitos y evento `authorization_approved`. Esto cierra la verificación de persistencia de esa operación, pero no habilita producción ni sustituye una consulta independiente `FECompConsultar` contra ARCA.
 
 
 ## Estado operativo verificado — 6 de diciembre de 2026
@@ -26,6 +26,24 @@ Esta sección prevalece sobre las notas históricas de implementación que sigue
 
 La secuencia constituye evidencia fuerte de que StockArMobile llegó a registrar un documento autorizado a nivel de aplicación y generar su PDF. No prueba por sí sola el ambiente persistido (homologación/producción), el CAE y su vencimiento ni la coincidencia integral contra la respuesta de ARCA: esos datos deben verificarse en fiscal_documents y fiscal_document_events antes de cerrar la homologación. No volver a emitir la venta 819 como prueba.
 
+
+### Verificación en PostgreSQL desde Render Shell — venta 819
+
+El 6 de diciembre de 2026 se ejecutó desde el Shell del servicio una consulta SQL de solo lectura. Resultado relevante:
+
+- Venta 819, empresa 1: total $5.200, estado comercial `confirmada`, snapshot fiscal del receptor presente.
+- Documento fiscal 1: pertenece a la venta 819 y a la empresa 1; estado `authorized`; ambiente `homologacion`; tipo de comprobante 11; punto de venta 3; número 1; total $5.200; resultado `A`.
+- CAE persistido: presente, 14 dígitos; por protección no se incluye el valor completo, solo los últimos cuatro `3214`. Vencimiento registrado: 15 de diciembre de 2026.
+- Fechas persistidas: emisión 6 de diciembre de 2026 a las 13:44:22 UTC y autorización a las 13:44:23 UTC.
+- Conexión fiscal 1: modalidad `own`, ambiente `homologacion`, servicio `wsfe`, estado `ready`. No existe bloqueo durable de emisión.
+- Punto de venta local 3: activo y asignado a la sucursal 1.
+- Eventos: `authorization_started` seguido de `authorization_approved`.
+
+El código de comprobante 11 corresponde a Factura C según la tabla oficial de ARCA. Esta salida confirma que StockArMobile persistió el comprobante como autorizado en homologación y que la venta 819 no quedó pendiente ni bloqueada. **No es un comprobante de producción** ni debe presentarse como factura fiscal válida para una operación comercial real. El CAE de homologación pertenece al ambiente de prueba.
+
+No se mostró ni copió el CAE completo. La consulta no modificó datos. Falta el último contraste independiente y de solo lectura con `FECompConsultar` en homologación para comparar respuesta, CAE, vencimiento, tipo, POS, número e importes con la solicitud original. No volver a emitir la venta 819.
+
+
 ### Base de datos y configuración productiva
 
 - La consulta SQL de solo lectura desde el conector alojado de Render no pudo establecer conexión porque PostgreSQL tiene la lista de IP permitidas vacía. No se modificó esa lista ni se expuso la base. La revisión de datos fiscales debe realizarse mediante Render MCP local o una conexión autorizada de solo lectura.
@@ -42,7 +60,7 @@ La secuencia constituye evidencia fuerte de que StockArMobile llegó a registrar
 
 ### Criterio de salida
 
-ARCA queda implementado y desplegado, pero pendiente de cierre de homologación y no aprobado para producción. Para cerrar la etapa faltan: verificar en PostgreSQL el comprobante 1 y la venta 819 (estado, ambiente, CAE, vencimiento, POS y eventos); conservar evidencia del CI ya aprobado; comprobar el valor efectivo de ARCA_PRODUCTION_ENABLED; confirmar certificados/autorizaciones oficiales y respaldos programados; y obtener revisión fiscal independiente. Mantener deshabilitada la producción hasta cumplir esos puntos.
+ARCA queda implementado y desplegado. La emisión de la venta 819 está verificada en la base como autorizada en homologación, y los dos workflows (CI y StockArMobile tests) del commit documental f747d7a0 finalizaron en success. Para cerrar homologación faltan el contraste directo con FECompConsultar, la revisión integral de casos A/B/C con el responsable fiscal y el backup automático reactivado/verificado. Para producción además faltan confirmar el valor efectivo de ARCA_PRODUCTION_ENABLED, credenciales y habilitación productiva, restauración programada y aprobación tributaria independiente. Mantener producción deshabilitada hasta cumplirlos.
 
 ## Identidad fiscal y modalidades
 
@@ -119,7 +137,7 @@ Las ventas históricas que no tienen fotografía fiscal no se completan retroact
 
 ## Alcance funcional y validaciones pendientes
 
-- Los logs registran preflight del punto de venta en homologación, configuración de conexión y una operación de emisión aceptada por la aplicación. Falta comprobar en PostgreSQL el ambiente real del documento, el CAE, su vencimiento y todos los eventos antes de afirmar que homologación quedó cerrada.
+- La base PostgreSQL ya confirma el documento de la venta 819 como `authorized` en homologación, con CAE de 14 dígitos, vencimiento y evento `authorization_approved`. Falta contrastarlo por FECompConsultar contra ARCA y completar los casos de prueba.
 - No se validó automáticamente la delegación consultando el Administrador de Relaciones de ARCA; la confirmación sigue siendo administrativa y exige completar el trámite externo.
 - No se considera habilitada la emisión productiva. El valor efectivo de ARCA_PRODUCTION_ENABLED no puede leerse mediante el listado de variables, y faltan la verificación de credenciales/autorizaciones de producción y la aprobación tributaria independiente.
 - No se implementaron CAEA, Factura E, WSMTXCA ni envío automático fiscal por email/WhatsApp.
@@ -207,10 +225,10 @@ Esta sección describe cambios en la rama de remediación; no implica que estén
 | A07 | Parcial | Se exige RSA y se rechazan certificados autofirmados; no se valida la cadena de confianza ni la revocación. Una validación local no acredita autorización de ARCA. |
 | A08 | Parcial | Se valida CUIT del receptor y no se descartan caracteres inválidos. CUIL/CDI y reglas de identificación requieren revisión oficial y tributaria. |
 | A09 | Parcial | Los resúmenes y eventos redactan campos sensibles anidados. Falta revisar ecos de secretos dentro de textos libres y logs de infraestructura. |
-| A10 | Parcial | El asistente diferencia ticket WSAA de WSFE y exige sucursal para puntos. Los logs de Render conservan evidencia fechada de preflight del POS, registro local y un recorrido de emisión/PDF; falta demostrar ambiente, CAE y conciliación desde los registros persistidos. |
+| A10 | Parcial | El asistente diferencia ticket WSAA de WSFE y exige sucursal para puntos. Render registra el preflight y, para la venta 819, PostgreSQL ya confirma documento `authorized` en homologación con CAE de 14 dígitos, vencimiento, POS 3, número 1 y evento `authorization_approved`. Falta contraste independiente FECompConsultar y revisión fiscal.
 | A11 | Parcial | Nueva revisión `20261204_01_fiscal_tenant_fk` comprueba inconsistencias y establece integridad multiempresa. Debe revisarse el esquema productivo y cualquier dato inconsistente antes del despliegue. |
 | A12 | Parcial | Se agregó acceso administrativo a conciliación. Los bloqueos sin intento persistido permanecen bloqueados y requieren revisión manual; no se liberan por antigüedad. |
-| A13 | Parcial | CI incluye explícitamente escenarios fiscales PostgreSQL y el job PostgreSQL backup/restore del run 47658976435 terminó exitosamente. El job general de CI seguía ejecutando pytest en la última consulta; falta confirmar el resultado final del workflow y demostrar el manejo controlado de fallos. |
+| A13 | Parcial | Los workflows StockArMobile tests 47658976410 y CI 47658976435 del commit funcional, y los workflows 47660247999 y 47660248014 del commit documental, finalizaron `success`. CI incluye escenarios fiscales PostgreSQL, concurrencia y backup/restore en entorno de prueba. Falta una demostración controlada de fallo del workflow y evidencia de backup/restauración de la instancia productiva.
 
 Comandos de validación local con datos sintéticos: `python -m pytest -q tests/fiscal tests/test_fiscal_center_ux.py tests/test_sales_services.py` y, contra una base PostgreSQL local descartable cuyo nombre incluya `test`, `python -m pytest -q tests/postgresql_fiscal_scenarios.py tests/postgresql_fiscal_history_guards.py tests/postgresql_fiscal_recovery.py`. Nunca usar una base ni certificados reales.
 
