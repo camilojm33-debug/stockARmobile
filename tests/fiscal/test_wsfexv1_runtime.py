@@ -324,7 +324,7 @@ def test_export_invoice_builder_fails_closed_for_incomplete_export_data(sale_cha
         FiscalExportInvoiceBuilder.build_service_invoice(
             company=_company(),
             sale=sale,
-            config={"fiscal": {"legal_name": "Proveedor QA S.A.", "fiscal_address": "Domicilio fiscal emisor 123", "iva_condition_id": 6}},
+            config={"fiscal": {"legal_name": "Proveedor QA S.A.", "fiscal_address": "Domicilio fiscal emisor 123", "iva_condition_id": 1}},
             pos_number=9,
             export_data=_export_data(**data_changes),
         )
