@@ -159,8 +159,8 @@ def validate_export_invoice_request(payload: dict, *, require_sequence: bool = F
         normalized["Cuit_pais_cliente"] = _int(country_tax_id, "Cuit_pais_cliente", minimum=1, maximum=99999999999)
 
     currency = str(cmp.get("Moneda_Id") or "").strip().upper()
-    if not 3 <= len(currency) <= 4 or not currency.isalnum():
-        raise FiscalAuthorizationError("Moneda_Id debe ser un código de moneda ARCA de hasta cuatro caracteres.")
+    if len(currency) != 3 or not currency.isalnum():
+        raise FiscalAuthorizationError("Moneda_Id debe ser un código de moneda ARCA de tres caracteres.")
     normalized["Moneda_Id"] = currency
     if currency == "PES":
         if "CanMisMonExt" in cmp:
