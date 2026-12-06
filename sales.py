@@ -1672,7 +1672,6 @@ def view_sale(sale_id):
         company_id=getattr(current_user, "company_id", None),
         source_type="sale",
         source_id=sale.id,
-        cbte_tipo=19,
         status="authorized",
     ).order_by(FiscalDocument.id.desc()).first()
     return render_template(
