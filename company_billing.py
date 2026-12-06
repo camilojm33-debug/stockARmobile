@@ -8009,6 +8009,7 @@ def arca_fiscal_map_export_point_of_sale(point_id):
 @bp.get("/facturacion/arca/api/exportacion/parametros")
 @business_billing_admin_required
 def arca_fiscal_export_parameters():
+    from app import db
     from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
     from services.fiscal.exceptions import FiscalError
     from services.fiscal.wsaa_client import WSAAClient
