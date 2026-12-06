@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -24,14 +25,19 @@ SYNTHETIC_CAE = "12345678901234"
 SYNTHETIC_CAE_DUE = "20261215"
 ISSUER_CUIT = "20123456786"
 
+def _invoice_date():
+    return datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).strftime("%Y%m%d")
+
+
 def _quote_date():
     from datetime import timedelta
-    value = datetime.now(timezone.utc).date() - timedelta(days=1)
+    value = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date() - timedelta(days=1)
     while value.weekday() >= 5:
         value -= timedelta(days=1)
     return value.strftime("%Y%m%d")
 
 
+INVOICE_DATE = _invoice_date()
 QUOTE_DATE = _quote_date()
 
 
@@ -104,7 +110,7 @@ def _sale_payload(company):
             "exchange_rate": "1000.000000",
             "quote_date": QUOTE_DATE,
             "payment_method": "Transferencia bancaria",
-            "payment_date": "20261206",
+            "payment_date": INVOICE_DATE,
             "language_code": 2,
             "unit_code": 7,
         },
