@@ -17,6 +17,7 @@ class ValidationService:
             "factura_a",
             "factura_b",
             "factura_c",
+            "factura_e",
             "ticket_fiscal",
             "remito",
             "otro",
