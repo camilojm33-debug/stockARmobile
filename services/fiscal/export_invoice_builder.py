@@ -115,6 +115,8 @@ class FiscalExportInvoiceBuilder:
             issuer_iva_condition = int(raw_iva_condition) if raw_iva_condition not in (None, "") else None
         except (TypeError, ValueError) as exc:
             raise FiscalConfigurationError("La condición frente al IVA del emisor no es válida.") from exc
+        if issuer_iva_condition is None:
+            raise FiscalConfigurationError("Completá la condición frente al IVA del emisor antes de utilizar WSFEXv1.")
         if issuer_iva_condition == 6:
             raise FiscalAuthorizationError(
                 "ARCA indica que los monotributistas emitan Factura E mediante Comprobantes en línea "
