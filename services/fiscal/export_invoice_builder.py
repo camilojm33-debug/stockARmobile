@@ -155,7 +155,6 @@ class FiscalExportInvoiceBuilder:
             exchange_rate = exchange_rate.quantize(SIX, rounding=ROUND_HALF_UP)
         quote_date = None
         invoice_date = _local_sale_date(company, sale)
-        from datetime import date
         timezone_name = str(getattr(company, "timezone", None) or "America/Argentina/Buenos_Aires")
         try:
             local_timezone = ZoneInfo(timezone_name)
