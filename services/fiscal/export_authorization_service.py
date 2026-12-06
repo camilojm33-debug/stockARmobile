@@ -184,15 +184,16 @@ def _response_value(source: dict, *names):
     return None
 
 
-def _validate_result_identity(document, request_cmp: dict, result: dict):
+def _validate_result_identity(document, request_cmp: dict, result: dict, *, require_cuit: bool = False):
     try:
-        checks = (
+        checks = [
             ("Id", int(request_cmp["Id"]), "Id"),
-            ("Cuit", int(document.issuer_cuit), "Cuit"),
             ("Cbte_Tipo", int(document.cbte_tipo), "Cbte_tipo"),
             ("Punto_vta", int(document.pos_number), "Punto_vta"),
             ("Cbte_nro", int(document.cbte_number), "Cbt_nro"),
-        )
+        ]
+        if require_cuit:
+            checks.append(("Cuit", int(document.issuer_cuit), "Cuit"))
         for canonical, expected, alias in checks:
             actual = _response_value(result, canonical, alias)
             if actual is None or int(actual) != expected:
@@ -215,6 +216,7 @@ def _validate_consulted_payload(document, result: dict):
         for field in (
             "Tipo_expo", "Dst_cmp", "Cliente", "Domicilio_cliente",
             "Id_impositivo", "Cuit_pais_cliente", "Moneda_Id", "Idioma_cbte", "Fecha_pago",
+            "Permiso_existente", "Forma_pago", "CanMisMonExt", "Obs", "Obs_comerciales",
         ):
             expected_value = _response_value(cmp, field)
             actual_value = _response_value(result, field)
@@ -520,7 +522,7 @@ class FiscalExportAuthorizationService:
         try:
             if not isinstance(result, dict):
                 raise ValueError("FEXResultAuth")
-            _validate_result_identity(document, normalized_cmp, result)
+            _validate_result_identity(document, normalized_cmp, result, require_cuit=True)
         except (FiscalAuthorizationUnknown, ValueError):
             document.status = "unknown"
             document.response_summary_json = json.dumps(response, ensure_ascii=False, default=_json_default)
