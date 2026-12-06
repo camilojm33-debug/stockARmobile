@@ -7929,6 +7929,7 @@ def arca_fiscal_sync_export_points_of_sale():
                     active=active,
                 )
                 db.session.add(row)
+                db.session.flush()
             else:
                 row.active = active
                 row.description = row.description or f"Punto de exportación {number}"
