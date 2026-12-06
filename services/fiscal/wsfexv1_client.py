@@ -126,8 +126,14 @@ def validate_export_invoice_request(payload: dict, *, require_sequence: bool = F
     normalized["Dst_cmp"] = destination
     normalized["Idioma_cbte"] = language
     normalized["Permiso_existente"] = str(cmp.get("Permiso_existente") or "").strip().upper()
-    if normalized["Permiso_existente"] not in {"", "S", "N"}:
-        raise FiscalAuthorizationError("Permiso_existente solo admite S, N o vacío.")
+    if normalized["Permiso_existente"]:
+        raise FiscalAuthorizationError(
+            "Para exportación de servicios (Tipo_expo=2), Permiso_existente y Permisos deben permanecer vacíos."
+        )
+    if cmp.get("Permisos") not in (None, "", [], {}):
+        raise FiscalAuthorizationError(
+            "Para exportación de servicios (Tipo_expo=2), no se admiten permisos aduaneros en esta etapa."
+        )
 
     for field, max_length in (
         ("Cliente", 200),
