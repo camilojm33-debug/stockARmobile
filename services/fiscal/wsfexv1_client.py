@@ -361,5 +361,5 @@ class WSFEXv1Client:
         if len(raw_date) != 8 or not raw_date.isdigit():
             raise FiscalAuthorizationError("La fecha de cotización ARCA debe tener formato AAAAMMDD.")
         return self._checked_call("FEXGetPARAM_MON_CON_COTIZACION", arguments={
-            "Auth": auth, "Fecha_CTZ": raw_date,
+            "Auth": auth, "Fecha": raw_date,
         })
