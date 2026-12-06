@@ -99,11 +99,13 @@ class FiscalExportInvoiceBuilder:
             raise FiscalAuthorizationError("Faltan los datos comerciales del comprador del exterior.")
         if not bool(getattr(sale, "requiere_comprobante", False)):
             raise FiscalAuthorizationError("La venta no fue marcada para emitir un comprobante fiscal.")
+        if getattr(sale, "company_id", None) != getattr(company, "id", None):
+            raise FiscalAuthorizationError("La venta no pertenece a la empresa emisora.")
         if str(getattr(sale, "tipo_comprobante", "") or "").strip().lower() != "factura_e":
             raise FiscalAuthorizationError("La venta debe estar seleccionada como Factura E antes de emitir.")
         status = str(getattr(sale, "status", "") or "").strip().lower()
-        if status in {"anulada", "cancelada", "rechazada", "borrador", "draft"}:
-            raise FiscalAuthorizationError("No se puede emitir Factura E desde una venta anulada, rechazada o en borrador.")
+        if status not in {"confirmada", "confirmed", "aprobada", "approved", "completada", "complete"}:
+            raise FiscalAuthorizationError("Solo se puede emitir Factura E desde una venta confirmada.")
 
         fiscal = (config or {}).get("fiscal") or {}
         try:
