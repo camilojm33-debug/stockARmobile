@@ -21,10 +21,14 @@ def _invoice_date(document) -> str:
         payload = json.loads(getattr(document, "request_payload_json", None) or "{}")
     except (TypeError, ValueError):
         payload = {}
-    rows = ((payload.get("FeDetReq") or {}).get("FECAEDetRequest") or [])
-    if isinstance(rows, dict):
-        rows = [rows]
-    raw = (rows[0].get("CbteFch") if rows and isinstance(rows[0], dict) else None)
+    if int(getattr(document, "cbte_tipo", 0) or 0) == 19:
+        export_cmp = payload.get("Cmp") if isinstance(payload.get("Cmp"), dict) else {}
+        raw = export_cmp.get("Fecha_cbte")
+    else:
+        rows = ((payload.get("FeDetReq") or {}).get("FECAEDetRequest") or [])
+        if isinstance(rows, dict):
+            rows = [rows]
+        raw = (rows[0].get("CbteFch") if rows and isinstance(rows[0], dict) else None)
     if isinstance(raw, str) and len(raw) == 8 and raw.isdigit():
         try:
             return datetime.strptime(raw, "%Y%m%d").date().isoformat()
