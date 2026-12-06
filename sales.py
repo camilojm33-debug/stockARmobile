@@ -1759,6 +1759,9 @@ def mark_comprobante_issued(sale_id):
     if not bool(sale.requiere_comprobante):
         flash("La venta no tiene comprobante solicitado.", "warning")
         return redirect(url_for("sales.view_sale", sale_id=sale.id))
+    if str(getattr(sale, "tipo_comprobante", "") or "").strip().lower() == "factura_e":
+        flash("La Factura E solo puede marcarse emitida después de recibir autorización de ARCA mediante WSFEXv1.", "warning")
+        return redirect(url_for("sales.view_sale", sale_id=sale.id))
     sale.comprobante_emitido = True
     db.session.commit()
     flash("Comprobante marcado como emitido.", "success")
