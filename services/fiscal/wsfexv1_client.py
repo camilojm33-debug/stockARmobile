@@ -8,6 +8,7 @@ methods. The first supported runtime case is Factura E for export of services
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from datetime import datetime
 import xml.etree.ElementTree as ET
 
 import requests
@@ -185,6 +186,12 @@ def validate_export_invoice_request(payload: dict, *, require_sequence: bool = F
     payment_date = str(cmp.get("Fecha_pago") or "").strip()
     if len(payment_date) != 8 or not payment_date.isdigit():
         raise FiscalAuthorizationError("Fecha_pago es obligatoria para exportación de servicios y debe tener formato AAAAMMDD.")
+    try:
+        parsed_payment_date = datetime.strptime(payment_date, "%Y%m%d")
+    except ValueError as exc:
+        raise FiscalAuthorizationError("Fecha_pago no es una fecha válida.") from exc
+    if parsed_payment_date < datetime.strptime(date_value, "%Y%m%d"):
+        raise FiscalAuthorizationError("Fecha_pago no puede ser anterior a Fecha_cbte.")
     normalized["Fecha_pago"] = payment_date
 
     total = _decimal(cmp.get("Imp_total"), "Imp_total", minimum=Decimal("0.01"))
