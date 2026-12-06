@@ -27,11 +27,15 @@ No se habilitan en esta etapa exportaciones de bienes (Tipo_expo=1), otros conce
 6. Para moneda extranjera, ingresar la cotización aplicable al tipo de operación y fecha; comprobar la regla especial de ARCA para el régimen fiscal del emisor antes de solicitar el CAE.
 7. Enviar una sola vez. Ante estado pendiente/desconocido, usar la consulta del mismo intento; no crear una segunda factura. Si el PDF queda disponible, descargarlo desde el comprobante autorizado.
 
-## Condición indispensable para monotributistas
+## Tratamiento de emisores monotributistas
 
-El soporte técnico general de WSFEXv1 no significa que cualquier CUIT monotributista tenga un punto FEEWS habilitado ni que todas las modalidades de emisión usen idéntica regla de cotización. ARCA publica instrucciones específicas para monotributistas exportadores mediante Comprobantes en línea y puede indicar un punto de venta/modalidad distinta de FEEWS. El manual general WSFEXv1, por su parte, define reglas de cotización para exportación de servicios y otros parámetros del web service.
+La ayuda oficial de ARCA para monotributo indica que, para operaciones de exportación, corresponde Factura E y describe como modalidades del régimen Comprobantes en línea, Facturador móvil y controlador fiscal. ARCA identifica por separado el punto de venta **“Comprobantes de Exportación - Comprobante en Línea”**. Ese punto no es un punto FEEWS de WSFEXv1. La guía oficial de tipos de comprobante confirma que un monotributista puede emitir clase E por exportaciones.
 
-Por ello, **no activar producción ni intentar emitir con la CUIT del usuario** hasta verificar con ARCA/asesor tributario, para esa CUIT concreta: (a) que WSFEXv1 esté habilitado, (b) que exista un punto FEEWS para esa modalidad, y (c) qué regla de cotización corresponde al régimen de monotributo. Si ARCA solo habilita Comprobantes en línea para esa CUIT, este adaptador WSFEX no sustituye ese circuito.
+Por eso, este adaptador WSFEXv1 **bloquea expresamente nuevas emisiones cuando el perfil fiscal del emisor tiene condición IVA 6 (Monotributo)**. En StockArMobile, esa venta muestra la instrucción de emitir en ARCA Comprobantes en línea y permite marcarla como emitida manualmente después de que ARCA la autorice. El dato no se marca como emitido antes de esa confirmación. Este flujo manual no guarda CAE ni numeración ARCA dentro de StockArMobile; solo actualiza la marca comercial existente.
+
+Para la factura E del monotributista, la guía/régimen de ARCA debe seguirse para la modalidad del punto de venta y el tipo de cambio aplicable; no se debe aplicar automáticamente la regla de cotización del servicio WSFEX a una factura emitida por Comprobantes en línea.
+
+El adaptador WSFEXv1 se reserva para emisores cuyo perfil y punto de venta estén habilitados por ARCA para Web Services FEEWS. El bloqueo de Monotributo se aplica tanto en el constructor como en el servicio de autorización; un intento WSFEX pendiente o desconocido preexistente sigue pudiendo conciliarse con FEXGetCMP y nunca se deja abandonado por el cambio de perfil.
 
 ## Controles de seguridad
 
@@ -45,6 +49,9 @@ Por ello, **no activar producción ni intentar emitir con la CUIT del usuario** 
 
 - ARCA, manual técnico WSFEXv1: https://www.arca.gob.ar/fe/ayuda/documentos/manual-desarrollador-WSFEXv1.pdf
 - ARCA, Facturación para monotributistas: https://www.arca.gob.ar/monotributo/ayuda/facturacion.asp
+- ARCA, modalidades de facturación del monotributo: https://www.arca.gob.ar/facturacion/monotributo/modalidades.asp
+- ARCA, clases de comprobantes por tipo de emisor/receptor: https://www.arca.gob.ar/facturacion/regimen-general/comprobantes.asp
+- ARCA, puntos de venta y sistema “Comprobantes de Exportación - Comprobante en Línea”: https://www.arca.gob.ar/facturacion/documentos/puntos-de-venta.pdf
 - ARCA, facturación de exportaciones: https://www.arca.gob.ar/fe/ayuda/documentos/Factura_E.asp
 
 Este documento describe alcance de software; no reemplaza la validación fiscal de la operación ni confirma que la CUIT de una empresa tenga el servicio habilitado.
