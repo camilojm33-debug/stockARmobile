@@ -49,7 +49,7 @@
         </div>
       </div>
 
-      {% if sale.requiere_comprobante and not sale.comprobante_emitido and current_user.role in ['admin', 'superadmin'] %}
+      {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.tipo_comprobante != 'factura_e' and current_user.role in ['admin', 'superadmin'] %}
       <div class="alert alert-info mt-3 mb-4">
         <div class="fw-semibold mb-1">Cliente y datos fiscales del receptor</div>
         <p class="small mb-2">
@@ -190,4 +190,10 @@
     max-width: 100%;
   }
 </style>
+{% endblock %}
+
+{% block extra_js %}
+{% if sale.requiere_comprobante and sale.tipo_comprobante == 'factura_e' and not sale.comprobante_emitido and current_user.role in ['admin', 'superadmin'] %}
+<script src="{{ url_for('static', filename='assets/js/fiscal-export-invoice.js') }}" defer></script>
+{% endif %}
 {% endblock %}
