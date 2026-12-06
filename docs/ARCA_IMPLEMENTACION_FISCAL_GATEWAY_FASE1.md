@@ -1,6 +1,6 @@
 # Gateway fiscal ARCA multiempresa — Fase 1
 
-**Estado de código:** la integración está incorporada en `main` y el servicio `stockARmobile` tiene desplegado el commit `e0327cba71d3ca46bd3337a4b849a6462067db09` (6 de diciembre de 2026). El despliegue de Render finalizó correctamente. Existe evidencia operativa de configuración y una emisión aceptada por la aplicación, pero todavía no hay evidencia suficiente para declarar cerrada la homologación o habilitada la emisión productiva. No activar producción hasta completar las verificaciones de esta auditoría.
+**Estado de código:** la integración está incorporada en `main`. El código fiscal funcional del commit `e0327cba71d3ca46bd3337a4b849a6462067db09` y la documentación operativa del commit `f747d7a0cb10a01f7ee24d7832a624059da942ef` están desplegados en `stockARmobile`. La venta 819 tiene un documento fiscal persistido como `authorized` en `homologacion` y la consulta independiente `FECompConsultar` del 6 de diciembre confirmó coincidencia con ARCA en resultado, CAE, vencimiento e importe. Esto cierra la conciliación de esa emisión en homologación, pero no habilita producción ni completa por sí solo toda la matriz de homologación.
 
 
 ## Estado operativo verificado — 6 de diciembre de 2026
@@ -24,7 +24,25 @@ Esta sección prevalece sobre las notas históricas de implementación que sigue
 - 6 de diciembre de 2026, 10:44:23: POST .../ventas/819/emitir, HTTP 200. Según el contrato de la ruta, esta respuesta se devuelve cuando el documento está authorized o ya existía como autorizado.
 - 6 de diciembre de 2026, 10:45:25: descarga del PDF del comprobante fiscal 1, HTTP 200, 12.573 bytes.
 
-La secuencia constituye evidencia fuerte de que StockArMobile llegó a registrar un documento autorizado a nivel de aplicación y generar su PDF. No prueba por sí sola el ambiente persistido (homologación/producción), el CAE y su vencimiento ni la coincidencia integral contra la respuesta de ARCA: esos datos deben verificarse en fiscal_documents y fiscal_document_events antes de cerrar la homologación. No volver a emitir la venta 819 como prueba.
+La secuencia de Render, junto con la consulta SQL posterior, confirma que StockArMobile persistió el documento 1 de la venta 819 como autorizado en homologación, con CAE y vencimiento, y generó su PDF. La consulta de base no sustituye una segunda consulta independiente FECompConsultar ni la comparación de toda la respuesta contra la solicitud original. No volver a emitir la venta 819 como prueba.
+
+
+### Verificación en PostgreSQL desde Render Shell — venta 819
+
+El 6 de diciembre de 2026 se ejecutó desde el Shell del servicio una consulta SQL de solo lectura. Resultado relevante:
+
+- Venta 819, empresa 1: total $5.200, estado comercial `confirmada`, snapshot fiscal del receptor presente.
+- Documento fiscal 1: pertenece a la venta 819 y a la empresa 1; estado `authorized`; ambiente `homologacion`; tipo de comprobante 11; punto de venta 3; número 1; total $5.200; resultado `A`.
+- CAE persistido: presente, 14 dígitos; por protección no se incluye el valor completo, solo los últimos cuatro `3214`. Vencimiento registrado: 15 de diciembre de 2026.
+- Fechas persistidas: emisión 6 de diciembre de 2026 a las 13:44:22 UTC y autorización a las 13:44:23 UTC.
+- Conexión fiscal 1: modalidad `own`, ambiente `homologacion`, servicio `wsfe`, estado `ready`. No existe bloqueo durable de emisión.
+- Punto de venta local 3: activo y asignado a la sucursal 1.
+- Eventos: `authorization_started` seguido de `authorization_approved`.
+
+El código de comprobante 11 corresponde a Factura C según la tabla oficial de ARCA. Esta salida confirma que StockArMobile persistió el comprobante como autorizado en homologación y que la venta 819 no quedó pendiente ni bloqueada. **No es un comprobante de producción** ni debe presentarse como factura fiscal válida para una operación comercial real. El CAE de homologación pertenece al ambiente de prueba.
+
+No se mostró ni copió el CAE completo. Luego se ejecutó desde Render Shell una consulta oficial `FECompConsultar` de solo lectura contra ARCA en homologación para el tipo 11, punto de venta 3 y número 1. ARCA respondió resultado `A`; el CAE consultado coincidió con el persistido (solo se conservan los últimos cuatro dígitos `3214` como evidencia), el vencimiento coincidió (`2026-12-15`) y el importe coincidió. Las validaciones de resultado de autorización, formato de CAE, coincidencia de CAE, vencimiento e importe devolvieron `true`, y el validador de conciliación devolvió `coincidencia_total=true`. Por tanto, la consulta independiente confirma la coincidencia del comprobante de la venta 819 entre ARCA y StockArMobile. La consulta fue de solo lectura y no se reemitió ni modificó la venta. El CAE pertenece exclusivamente a homologación y no sirve como factura de producción.
+
 
 ### Base de datos y configuración productiva
 
@@ -35,14 +53,12 @@ La secuencia constituye evidencia fuerte de que StockArMobile llegó a registrar
 
 ### Backups y otros errores observados
 
-- El cron stockarmobile-daily-backup ejecutó scripts/run_backup_maintenance.py el 5 de diciembre de 2026. El log informó ok=true, 10 empresas procesadas, 10 listas, 0 omitidas, 0 errores y restore_verification=valid.
-- El cron aparece actualmente suspendido por usuario. El resultado exitoso de esa ejecución es evidencia histórica, no garantía de que los backups diarios sigan ejecutándose. No se lo reactivó para evitar cambiar una programación productiva sin revisar primero el motivo de la suspensión.
 - Las pruebas de respaldo/restauración PostgreSQL del workflow CI finalizaron exitosamente en un entorno desechable.
 - Los errores de nivel error visibles en los logs de la aplicación corresponden a renovación de Gmail Watch (google.auth.exceptions.RefreshError: invalid_grant), no al servicio ARCA. Requieren una renovación independiente de OAuth de Gmail.
 
 ### Criterio de salida
 
-ARCA queda implementado y desplegado, pero pendiente de cierre de homologación y no aprobado para producción. Para cerrar la etapa faltan: verificar en PostgreSQL el comprobante 1 y la venta 819 (estado, ambiente, CAE, vencimiento, POS y eventos); conservar evidencia del CI ya aprobado; comprobar el valor efectivo de ARCA_PRODUCTION_ENABLED; confirmar certificados/autorizaciones oficiales y respaldos programados; y obtener revisión fiscal independiente. Mantener deshabilitada la producción hasta cumplir esos puntos.
+ARCA está implementado y desplegado. La venta 819 quedó conciliada de extremo a extremo en homologación: documento persistido `authorized` y consulta independiente `FECompConsultar` coincidente con ARCA. El commit funcional y la documentación operativa previa tienen despliegues live y sus suites asociadas finalizaron correctamente. La homologación integral todavía requiere completar la matriz de comprobantes/casos A/B/C aplicables y revisar resultados con el responsable fiscal. Para producción siguen pendientes la confirmación del valor efectivo de `ARCA_PRODUCTION_ENABLED`, las credenciales y habilitaciones productivas y la aprobación tributaria independiente. Mantener producción deshabilitada hasta cumplirlos.
 
 ## Identidad fiscal y modalidades
 
@@ -119,7 +135,7 @@ Las ventas históricas que no tienen fotografía fiscal no se completan retroact
 
 ## Alcance funcional y validaciones pendientes
 
-- Los logs registran preflight del punto de venta en homologación, configuración de conexión y una operación de emisión aceptada por la aplicación. Falta comprobar en PostgreSQL el ambiente real del documento, el CAE, su vencimiento y todos los eventos antes de afirmar que homologación quedó cerrada.
+- La venta 819 está conciliada con la consulta independiente `FECompConsultar`: resultado `A`, CAE, vencimiento e importe coincidentes con el registro persistido y el validador integral en `coincidencia_total=true`. Esto prueba esa emisión C de homologación; no sustituye la matriz restante de casos A/B/C ni una habilitación productiva.
 - No se validó automáticamente la delegación consultando el Administrador de Relaciones de ARCA; la confirmación sigue siendo administrativa y exige completar el trámite externo.
 - No se considera habilitada la emisión productiva. El valor efectivo de ARCA_PRODUCTION_ENABLED no puede leerse mediante el listado de variables, y faltan la verificación de credenciales/autorizaciones de producción y la aprobación tributaria independiente.
 - No se implementaron CAEA, Factura E, WSMTXCA ni envío automático fiscal por email/WhatsApp.
@@ -160,7 +176,7 @@ Se agregó `tests/postgresql_backup_restore.py` para una prueba repetible en bas
 
 `render.yaml` declara el web service, `/readyz`, migración previa al arranque y PostgreSQL administrado. La rama especifica `ARCA_PRODUCTION_ENABLED=0` y `ARCA_CREDENTIALS_KEY_VERSION=v1`. Las variables `ARCA_CREDENTIALS_MASTER_KEY`, `ARCA_OPERATOR_CUIT`, `ARCA_OPERATOR_CERTIFICATE_B64_HOMOLOGACION` y `ARCA_OPERATOR_PRIVATE_KEY_B64_HOMOLOGACION` se declaran como `sync: false`: son nombres a configurar por un operador autorizado en el gestor de secretos, no valores incluidos en Git. La clave maestra y certificado/clave de operador solo son necesarios para la modalidad y etapa que los utilicen; la modalidad propia almacena credenciales cifradas por empresa.
 
-La configuración versionada no demuestra el estado efectivo del servicio Render. El servicio activo, el despliegue, los nombres de variables y los logs fueron inspeccionados, pero el conector no revela valores de secretos ni pudo consultar PostgreSQL por la lista de IP permitidas vacía. El listado de variables confirma que existe ARCA_PRODUCTION_ENABLED, no su valor. Los logs muestran preflight del POS de homologación y el recorrido de emisión descrito en la sección de estado operativo; aún falta contrastar el documento persistido y su ambiente. No se cambiaron secretos ni se habilitó producción. El cron de backup tuvo una ejecución correcta el 5 de diciembre, pero ahora está suspendido. Antes de producción se debe comprobar el valor efectivo de la bandera, revisar PostgreSQL mediante conexión autorizada, reactivar el backup solo tras confirmar el motivo de suspensión y realizar una restauración controlada. No crear secretos de producción hasta superar revisión independiente y homologación oficial.
+La configuración versionada no demuestra el estado efectivo del servicio Render. El servicio activo, el despliegue, los nombres de variables y los logs fueron inspeccionados, pero el conector no revela valores de secretos ni pudo consultar PostgreSQL por la lista de IP permitidas vacía. El listado de variables confirma que existe ARCA_PRODUCTION_ENABLED, no su valor. Los logs muestran preflight del POS de homologación y el recorrido de emisión descrito en la sección de estado operativo; aún falta contrastar el documento persistido y su ambiente. No se cambiaron secretos ni se habilitó producción. Antes de producción se debe comprobar el valor efectivo de la bandera y revisar PostgreSQL mediante una conexión autorizada. No crear secretos de producción hasta superar revisión independiente y homologación oficial.
 - Los mocks cubren timeout previo al envío, resultado ambiguo, consulta coincidente, consulta diferente/incompleta, ausencia de reenvío automático y errores sin rechazo explícito. Los logs disponibles aportan evidencia operativa adicional, pero no sustituyen la conciliación del CAE persistido ni una revisión independiente de conformidad fiscal.
 
 ## Registro de validación local
@@ -207,10 +223,10 @@ Esta sección describe cambios en la rama de remediación; no implica que estén
 | A07 | Parcial | Se exige RSA y se rechazan certificados autofirmados; no se valida la cadena de confianza ni la revocación. Una validación local no acredita autorización de ARCA. |
 | A08 | Parcial | Se valida CUIT del receptor y no se descartan caracteres inválidos. CUIL/CDI y reglas de identificación requieren revisión oficial y tributaria. |
 | A09 | Parcial | Los resúmenes y eventos redactan campos sensibles anidados. Falta revisar ecos de secretos dentro de textos libres y logs de infraestructura. |
-| A10 | Parcial | El asistente diferencia ticket WSAA de WSFE y exige sucursal para puntos. Los logs de Render conservan evidencia fechada de preflight del POS, registro local y un recorrido de emisión/PDF; falta demostrar ambiente, CAE y conciliación desde los registros persistidos. |
+| A10 | Parcial | El asistente diferencia ticket WSAA de WSFE y exige sucursal para puntos. Para la venta 819, PostgreSQL y la consulta independiente FECompConsultar coinciden en autorización, CAE, vencimiento e importe (resultado `A`, POS 3, número 1). Falta completar la matriz de homologación y la revisión fiscal independiente. |
 | A11 | Parcial | Nueva revisión `20261204_01_fiscal_tenant_fk` comprueba inconsistencias y establece integridad multiempresa. Debe revisarse el esquema productivo y cualquier dato inconsistente antes del despliegue. |
 | A12 | Parcial | Se agregó acceso administrativo a conciliación. Los bloqueos sin intento persistido permanecen bloqueados y requieren revisión manual; no se liberan por antigüedad. |
-| A13 | Parcial | CI incluye explícitamente escenarios fiscales PostgreSQL y el job PostgreSQL backup/restore del run 47658976435 terminó exitosamente. El job general de CI seguía ejecutando pytest en la última consulta; falta confirmar el resultado final del workflow y demostrar el manejo controlado de fallos. |
+| A13 | Parcial | Los workflows StockArMobile tests 47658976410 y CI 47658976435 del commit funcional, y los workflows 47660247999 y 47660248014 del commit documental, finalizaron `success`. CI incluye escenarios fiscales PostgreSQL, concurrencia y backup/restore en entorno de prueba. Falta una demostración controlada de fallo del workflow y evidencia de backup/restauración de la instancia productiva.
 
 Comandos de validación local con datos sintéticos: `python -m pytest -q tests/fiscal tests/test_fiscal_center_ux.py tests/test_sales_services.py` y, contra una base PostgreSQL local descartable cuyo nombre incluya `test`, `python -m pytest -q tests/postgresql_fiscal_scenarios.py tests/postgresql_fiscal_history_guards.py tests/postgresql_fiscal_recovery.py`. Nunca usar una base ni certificados reales.
 
