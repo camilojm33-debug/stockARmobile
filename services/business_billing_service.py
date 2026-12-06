@@ -76,6 +76,7 @@ class BusinessBillingService:
 
     STATUS_BADGES = {
         "emitido": BillingStatusBadge("emitido", "Emitido", "text-bg-success"),
+        "autorizado": BillingStatusBadge("autorizado", "Autorizado", "text-bg-success"),
         "pendiente": BillingStatusBadge("pendiente", "Pendiente", "text-bg-warning"),
         "pagado": BillingStatusBadge("pagado", "Pagado", "text-bg-success"),
         "anulado": BillingStatusBadge("anulado", "Anulado", "text-bg-danger"),
@@ -476,7 +477,7 @@ class BusinessBillingService:
 
     @staticmethod
     def build_dashboard(company_id, config, *, now=None):
-        from app import BusinessDocument, Quote, Sale, utcnow
+        from app import BusinessDocument, FiscalConnection, FiscalDocument, Quote, Sale, utcnow
 
         current = now or utcnow()
         month_start, month_end = BusinessBillingService._month_window(current)
@@ -487,14 +488,70 @@ class BusinessBillingService:
             .filter(BusinessDocument.status != "anulado")
             .all()
         )
-        total_billed_month = sum(BusinessBillingService._safe_float(item.total_amount) for item in issued_docs)
-        issued_count = len(issued_docs)
 
-        pending_documents = (
+        # ARCA invoices are stored separately from internal business documents.
+        # Include authorized fiscal invoices in the dashboard and avoid counting
+        # the same sale twice when an internal document also exists.
+        fiscal_connection = FiscalConnection.query.filter_by(company_id=company_id).first()
+        authorized_fiscal_sale_query = None
+        authorized_fiscal_month_docs = []
+        authorized_fiscal_sale_ids = set()
+        if fiscal_connection is not None:
+            authorized_fiscal_sale_query = FiscalDocument.query.filter_by(
+                company_id=company_id,
+                connection_id=fiscal_connection.id,
+                environment=fiscal_connection.environment,
+                issuer_cuit=fiscal_connection.issuer_cuit,
+                source_type="sale",
+                status="authorized",
+            ).with_entities(FiscalDocument.source_id)
+            authorized_fiscal_sale_ids = {
+                int(source_id) for (source_id,) in authorized_fiscal_sale_query.all()
+                if source_id is not None
+            }
+            # Homologation authorizations are test documents, not real billed
+            # revenue. Only production CAEs contribute to financial totals.
+            if (str(fiscal_connection.environment or "").strip().lower() == "produccion"):
+                authorized_fiscal_month_docs = (
+                    FiscalDocument.query.filter_by(
+                        company_id=company_id,
+                        connection_id=fiscal_connection.id,
+                        environment=fiscal_connection.environment,
+                        issuer_cuit=fiscal_connection.issuer_cuit,
+                        source_type="sale",
+                        status="authorized",
+                    )
+                    .filter(FiscalDocument.issued_at >= month_start, FiscalDocument.issued_at < month_end)
+                    .all()
+                )
+
+        month_authorized_sale_ids = {
+            int(document.source_id)
+            for document in authorized_fiscal_month_docs
+            if document.source_id is not None
+        }
+        counted_business_docs = [
+            document for document in issued_docs
+            if not (
+                (document.source_type or "") == "sale"
+                and int(document.source_id or 0) in month_authorized_sale_ids
+            )
+        ]
+        counted_docs = counted_business_docs + authorized_fiscal_month_docs
+        total_billed_month = sum(
+            BusinessBillingService._safe_float(item.total_amount) for item in counted_docs
+        )
+        issued_count = len(counted_docs)
+
+        pending_documents_query = (
             Sale.query.filter_by(company_id=company_id)
             .filter(Sale.requiere_comprobante.is_(True), Sale.comprobante_emitido.is_(False))
-            .count()
         )
+        if authorized_fiscal_sale_query is not None:
+            pending_documents_query = pending_documents_query.filter(
+                ~Sale.id.in_(authorized_fiscal_sale_query)
+            )
+        pending_documents = pending_documents_query.count()
         pending_quotes = (
             Quote.query.filter_by(company_id=company_id)
             .filter(Quote.status.in_(["BORRADOR", "ENVIADO", "PENDIENTE", "APROBADO"]))
@@ -642,6 +699,11 @@ class BusinessBillingService:
             amount = BusinessBillingService._safe_float(persisted.total_amount if persisted is not None else sale.total_amount)
             fiscal_doc = persisted_fiscal_sale.get(int(sale.id))
             fiscal_status = (fiscal_doc.status or "").lower() if fiscal_doc is not None else ""
+            # A CAE authorization is the authoritative issuance state for the
+            # fiscal row, even when the legacy Sale.comprobante_emitido flag has
+            # not been set by the separate internal-document workflow.
+            if fiscal_status == "authorized":
+                status_key = "autorizado"
             fiscal_status_labels = {
                 "authorized": "CAE autorizado",
                 "pending": "Pendiente de respuesta",
@@ -686,7 +748,11 @@ class BusinessBillingService:
                     "branch": branch_text,
                     "user_name": user_name,
                     "payment_method": sale.payment_method or "-",
-                    "can_emit": bool(getattr(sale, "requiere_comprobante", False) and not bool(getattr(sale, "comprobante_emitido", False))),
+                    "can_emit": bool(
+                        getattr(sale, "requiere_comprobante", False)
+                        and not bool(getattr(sale, "comprobante_emitido", False))
+                        and fiscal_status not in {"authorized", "pending", "unknown"}
+                    ),
                     "fiscal_status": (fiscal_status_labels.get(fiscal_status, "") + " · " + fiscal_doc.environment.capitalize()) if fiscal_doc is not None else "",
                     "fiscal_status_key": fiscal_status,
                     "fiscal_document_id": getattr(fiscal_doc, "id", None),
