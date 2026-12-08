@@ -255,6 +255,7 @@ def _service_sale():
 
 def _export_data(**overrides):
     value = {
+        "confirm_service_export": True,
         "buyer_name": "Cliente exterior QA S.A.",
         "buyer_address": "100 Test Street, Test City",
         "foreign_tax_id": "FOREIGN-TAX-QA",
@@ -269,6 +270,17 @@ def _export_data(**overrides):
     }
     value.update(overrides)
     return value
+
+
+def test_export_invoice_builder_requires_explicit_service_export_confirmation():
+    with pytest.raises(FiscalAuthorizationError, match="Confirmá que esta operación"):
+        FiscalExportInvoiceBuilder.build_service_invoice(
+            company=_company(),
+            sale=_service_sale(),
+            config={"fiscal": {"legal_name": "Proveedor QA S.A.", "fiscal_address": "Domicilio fiscal emisor 123", "iva_condition_id": 1}},
+            pos_number=9,
+            export_data=_export_data(confirm_service_export=False),
+        )
 
 
 def test_export_invoice_builder_converts_pesos_using_explicit_quote_and_preserves_snapshot():
