@@ -1669,7 +1669,7 @@ def view_sale(sale_id):
             SaleModificationHistory,
         ).all()
     authorized_export_fiscal_document = FiscalDocument.query.filter_by(
-        company_id=getattr(current_user, "company_id", None),
+        company_id=sale.company_id,
         source_type="sale",
         source_id=sale.id,
         status="authorized",
@@ -1769,6 +1769,8 @@ def mark_comprobante_issued(sale_id):
         flash("La venta no tiene comprobante solicitado.", "warning")
         return redirect(url_for("sales.view_sale", sale_id=sale.id))
     if str(getattr(sale, "tipo_comprobante", "") or "").strip().lower() == "factura_e":
+        if (getattr(current_user, "role", None) or "").strip().lower() != "admin":
+            abort(403)
         from app import Company
         from services.business_billing_service import BusinessBillingService
         company = Company.query.filter_by(id=sale.company_id).first()
