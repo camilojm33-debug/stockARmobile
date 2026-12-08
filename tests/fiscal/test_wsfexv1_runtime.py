@@ -291,16 +291,6 @@ def test_export_invoice_builder_converts_pesos_using_explicit_quote_and_preserve
     assert cmp["Items"]["Item"][0]["Pro_qty"] == Decimal("2.000000")
 
 
-@pytest.mark.parametrize(
-    ("sale_changes", "data_changes", "message"),
-    [
-        ({"tipo_comprobante": "factura_c"}, {}, "Factura E"),
-        ({}, {"quote_date": ""}, "fecha de cotización"),
-        ({}, {"unit_code": 97}, "unidad ARCA 97"),
-        ({}, {"foreign_tax_id": ""}, "número impositivo"),
-        ({}, {"payment_date": ""}, "fecha de pago"),
-    ],
-)
 def test_export_invoice_builder_blocks_monotributista_wsfex_flow():
     with pytest.raises(FiscalAuthorizationError, match="monotributistas.*Comprobantes en línea"):
         FiscalExportInvoiceBuilder.build_service_invoice(
@@ -316,6 +306,16 @@ def test_export_invoice_builder_blocks_monotributista_wsfex_flow():
         )
 
 
+@pytest.mark.parametrize(
+    ("sale_changes", "data_changes", "message"),
+    [
+        ({"tipo_comprobante": "factura_c"}, {}, "Factura E"),
+        ({}, {"quote_date": ""}, "fecha de cotización"),
+        ({}, {"unit_code": 97}, "unidad ARCA 97"),
+        ({}, {"foreign_tax_id": ""}, "número impositivo"),
+        ({}, {"payment_date": ""}, "fecha de pago"),
+    ],
+)
 def test_export_invoice_builder_fails_closed_for_incomplete_export_data(sale_changes, data_changes, message):
     sale = _service_sale()
     for key, value in sale_changes.items():
