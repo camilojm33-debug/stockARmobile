@@ -189,3 +189,15 @@ def test_build_rejects_factura_c_for_responsable_inscripto_emitter():
 def test_build_requires_explicit_issuer_iva_condition():
     with pytest.raises(FiscalConfigurationError, match="condición frente al IVA del emisor"):
         FiscalInvoiceBuilder.build(company=_company(), sale=_sale(), config=_config(None), pos_number=7)
+
+
+@pytest.mark.parametrize("doc_type", ["factura_a", "factura_b"])
+def test_build_rejects_factura_a_and_b_for_monotributista_emitter(doc_type):
+    sale = _sale(doc_type=doc_type)
+    with pytest.raises(FiscalAuthorizationError, match="condición fiscal del emisor requiere Factura C"):
+        FiscalInvoiceBuilder.build(
+            company=_company(),
+            sale=sale,
+            config=_config(6),
+            pos_number=7,
+        )

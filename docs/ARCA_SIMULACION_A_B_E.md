@@ -1,12 +1,15 @@
-# Simulación técnica ARCA: comprobantes A, B y E
+# Simulación técnica ARCA: comprobantes A, B, C y E
 
 **Estado:** pruebas automatizadas con datos y respuestas sintéticas. No utilizan certificados reales, no llaman a ARCA, no consumen numeración fiscal ni generan CAE válidos.
 
 ## Qué cubre la matriz
 
-- **Factura A:** recorre el constructor fiscal y la validación WSFEv1, usa un cliente simulado, persiste el comprobante en la base efímera de tests y verifica autorización, consulta, QR y PDF.
-- **Factura B:** ejecuta el recorrido con receptor consumidor final y precio con IVA incluido.
+- **Factura A:** recorre el constructor fiscal y la validación WSFEv1 con emisor Responsable Inscripto y receptor Responsable Inscripto. Usa un cliente simulado, persiste el comprobante en la base efímera de tests y verifica autorización, consulta, QR y PDF.
+- **Factura B:** recorre el mismo circuito con emisor Responsable Inscripto, receptor consumidor final y precio con IVA incluido.
+- **Factura C:** recorre el constructor y la autorización WSFEv1 con un emisor de prueba Monotributista. Verifica tipo 11, IVA no discriminado (ImpIVA=0), persistencia, CAE sintético, consulta, QR y PDF.
 - **Factura E:** prueba el flujo implementado con el adaptador WSFEXv1 independiente: campos de exportación, autorización simulada, consulta y reintento idempotente con el mismo identificador. También cubre los controles de confirmación, condición fiscal y protección ante resultados ambiguos.
+
+Las pruebas de construcción también comprueban que un emisor Monotributista no pueda generar Facturas A o B y que un Responsable Inscripto no pueda generar Factura C.
 
 ## Alcance real de Factura E en StockArMobile
 

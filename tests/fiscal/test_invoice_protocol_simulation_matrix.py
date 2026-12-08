@@ -1,12 +1,12 @@
-"""Isolated ARCA protocol simulations for A/B and export E.
+"""Isolated ARCA protocol simulations for A/B/C and export E.
 
-A/B exercise StockArMobile's real builder, authorization orchestration, persistence,
+A/B/C exercise StockArMobile's real builder, authorization orchestration, persistence,
 consultation comparison, QR and PDF code with a synthetic WSFEv1 client. No network
-request is made and the CAE is deliberately fake.
+request is made and the CAE is deliberately fake. Factura C runs with a Monotributo
+issuer fixture and verifies that IVA is not discriminated.
 
-E is simulated only against a test double for the official WSFEXv1 contract. The
-application builder is also tested to ensure it refuses E instead of incorrectly
-sending an export invoice through WSFEv1. This does NOT implement production WSFEXv1.
+E is simulated against a test double for the WSFEXv1 contract; production integration
+is covered separately. All CAEs and ARCA responses in this module are synthetic.
 """
 from __future__ import annotations
 
@@ -43,9 +43,14 @@ ISSUER_CUIT = "20123456786"
 POS_NUMBER = 7
 
 
-def _company_and_connection():
+def _company_and_connection(*, issuer_iva_condition: int = 1):
+    issuer_name = (
+        "Empresa QA Monotributista"
+        if issuer_iva_condition == 6
+        else "Empresa QA Responsable Inscripto"
+    )
     company = Company(
-        name="Empresa QA Responsable Inscripto",
+        name=issuer_name,
         active=True,
         tax_id=ISSUER_CUIT,
     )
@@ -95,7 +100,7 @@ def _sale_for_class(company, document_class: str):
         sale_tax = Decimal("21.00")
         total = Decimal("121.00")
         doc_type = "factura_a"
-    else:
+    elif document_class == "B":
         receiver = {
             "legal_name": "Consumidor Final QA",
             "doc_type": 99,
@@ -116,9 +121,30 @@ def _sale_for_class(company, document_class: str):
         sale_tax = Decimal("0.00")
         total = Decimal("121.00")
         doc_type = "factura_b"
+    else:
+        receiver = {
+            "legal_name": "Consumidor Final QA",
+            "doc_type": 99,
+            "doc_number": "0",
+            "iva_condition_id": 5,
+            "address": "Domicilio QA",
+        }
+        item = SimpleNamespace(
+            fiscal_iva_treatment_snapshot="gravado",
+            fiscal_iva_rate_id_snapshot=None,
+            fiscal_price_includes_iva_snapshot=None,
+            total_amount=Decimal("121.00"),
+            price=Decimal("121.00"),
+            quantity=1,
+            discount=Decimal("0.00"),
+            product=SimpleNamespace(name="Producto QA Factura C sin IVA discriminado"),
+        )
+        sale_tax = Decimal("0.00")
+        total = Decimal("121.00")
+        doc_type = "factura_c"
 
     return SimpleNamespace(
-        id=101 if document_class == "A" else 102,
+        id={"A": 101, "B": 102, "C": 103}[document_class],
         company_id=company.id,
         branch_id=None,
         status="confirmada",
@@ -204,19 +230,24 @@ class _SyntheticWSFEv1:
 
 
 @pytest.mark.parametrize(
-    ("document_class", "cbte_type", "receiver_condition"),
-    [("A", 1, 1), ("B", 6, 5)],
+    ("document_class", "cbte_type", "receiver_condition", "issuer_condition"),
+    [("A", 1, 1, 1), ("B", 6, 5, 1), ("C", 11, 5, 6)],
 )
-def test_a_b_simulated_full_stockarmobile_authorization_pdf_qr_and_consultation(
-    app, monkeypatch, document_class, cbte_type, receiver_condition
+def test_a_b_c_simulated_full_stockarmobile_authorization_pdf_qr_and_consultation(
+    app, monkeypatch, document_class, cbte_type, receiver_condition, issuer_condition
 ):
-    """Exercise real A/B builder and persistence with a synthetic WSFEv1 peer."""
-    company, connection = _company_and_connection()
+    """Exercise real A/B/C builder and persistence with a synthetic WSFEv1 peer."""
+    company, connection = _company_and_connection(issuer_iva_condition=issuer_condition)
     sale = _sale_for_class(company, document_class)
+    issuer_name = (
+        "Empresa QA Monotributista"
+        if issuer_condition == 6
+        else "Empresa QA Responsable Inscripto"
+    )
     fiscal_config = {
         "fiscal": {
-            "iva_condition_id": 1,
-            "legal_name": "Empresa QA Responsable Inscripto",
+            "iva_condition_id": issuer_condition,
+            "legal_name": issuer_name,
             "fiscal_address": "Domicilio fiscal QA 456",
         }
     }
@@ -228,6 +259,14 @@ def test_a_b_simulated_full_stockarmobile_authorization_pdf_qr_and_consultation(
     )
     normalized = validate_invoice_request(payload)
     assert normalized["FeCabReq"]["CbteTipo"] == cbte_type
+    fiscal_row = normalized["FeDetReq"]["FECAEDetRequest"][0]
+    if document_class == "C":
+        assert issuer_condition == 6
+        assert fiscal_row["ImpNeto"] == Decimal("121.00")
+        assert fiscal_row["ImpTotConc"] == Decimal("0.00")
+        assert fiscal_row["ImpOpEx"] == Decimal("0.00")
+        assert fiscal_row["ImpIVA"] == Decimal("0.00")
+        assert "Iva" not in fiscal_row
 
     synthetic_wsfe = _SyntheticWSFEv1(
         issuer_cuit=connection.issuer_cuit,
@@ -269,6 +308,10 @@ def test_a_b_simulated_full_stockarmobile_authorization_pdf_qr_and_consultation(
     assert document.cae == SYNTHETIC_CAE
     assert str(document.cae_due_date) == "2026-12-15"
     assert document.total_amount == sale.total_amount
+    if document_class == "C":
+        assert document.cbte_tipo == 11
+        assert document.status == "authorized"
+        assert document.result_code == "A"
 
     approved_event = FiscalDocumentEvent.query.filter_by(
         company_id=company.id,
