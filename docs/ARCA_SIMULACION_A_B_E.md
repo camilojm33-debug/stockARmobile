@@ -1,30 +1,44 @@
-# Simulación técnica ARCA: Facturas A, B y E
+# Simulación técnica ARCA: comprobantes A, B y E
 
-**Alcance:** pruebas automatizadas con datos sintéticos. No utiliza certificados reales, no llama a ARCA, no consume numeración fiscal y no emite CAE válidos.
+**Estado:** pruebas automatizadas con datos y respuestas sintéticas. No utilizan certificados reales, no llaman a ARCA, no consumen numeración fiscal ni generan CAE válidos.
 
-## Matriz
+## Qué cubre la matriz
 
-- **Factura A:** recorre el constructor fiscal real, valida el payload WSFEv1, utiliza un cliente WSFEv1 simulado, persiste el comprobante en la base efímera de tests, verifica el evento de autorización, concilia una respuesta simulada de consulta, construye el QR y genera PDF.
-- **Factura B:** ejecuta el mismo recorrido con receptor consumidor final y precio con IVA incluido.
-- **Factura E:** ejecuta una simulación de contrato WSFEXv1 con un adaptador de prueba aislado. Comprueba los campos de exportación, la respuesta con CAE, la consulta y el reproceso con el mismo identificador. También verifica que el constructor actual de StockArMobile rechaza Factura E y no intenta enviarla por WSFEv1.
+- **Factura A:** recorre el constructor fiscal y la validación WSFEv1, usa un cliente simulado, persiste el comprobante en la base efímera de tests y verifica autorización, consulta, QR y PDF.
+- **Factura B:** ejecuta el recorrido con receptor consumidor final y precio con IVA incluido.
+- **Factura E:** prueba el flujo implementado con el adaptador WSFEXv1 independiente: campos de exportación, autorización simulada, consulta y reintento idempotente con el mismo identificador. También cubre los controles de confirmación, condición fiscal y protección ante resultados ambiguos.
 
-## Límite importante de la Factura E
+## Alcance real de Factura E en StockArMobile
 
-La prueba E no significa que StockArMobile ya pueda emitir Facturas E. El código funcional actual implementa WSFEv1 para A/B/C y rechaza factura_e. ARCA separa los servicios: WSFEv1 atiende A/B/C/M; WSFEXv1 atiende comprobantes E. La integración productiva de E requiere un cliente WSFEXv1 independiente, autenticación WSAA con servicio wsfex, catálogo de parámetros de exportación, punto de venta específico FEEWS, persistencia propia del pedido/respuesta y conciliación/reproceso con el identificador Cmp.Id.
+La integración productiva de software está implementada por separado de WSFEv1:
 
-El PDF y el QR de exportación también requieren una revisión de los datos específicos del comprobante E, moneda/cotización, país/destinatario y fecha de pago antes de considerarlos listos.
+- Servicio WSAA `wsfex` y tickets independientes de WSFE.
+- Punto de venta de exportación FEEWS separado de los puntos domésticos.
+- Catálogos WSFEX para países, monedas, cotizaciones, unidades e idiomas.
+- Factura E tipo 19 para **exportación de servicios** (Tipo_expo=2), creada desde una venta confirmada.
+- Snapshot fiscal inmutable, reserva de identificador y numeración, bloqueo e idempotencia.
+- Conciliación por FEXGetCMP antes de repetir una solicitud con resultado incierto.
+- PDF y QR construidos a partir de los datos WSFEX persistidos.
 
-## Próximas etapas para habilitar E en el producto
+**La matriz automatizada demuestra el contrato y los controles del software; no acredita que una CUIT, certificado, delegación o punto de venta real esté habilitado por ARCA.** La homologación real con credenciales autorizadas y la validación fiscal del emisor siguen pendientes antes de considerar habilitada la emisión con ARCA.
 
-1. Implementar cliente WSFEXv1 separado del cliente WSFEv1 y su autenticación WSAA wsfex.
-2. Implementar constructor de exportación para bienes/servicios/otros, monedas, país, identificación fiscal extranjera, ítems, fecha de pago, permisos e Incoterms cuando correspondan.
-3. Modelar puntos de venta de exportación FEEWS separados de los POS nacionales WSFEv1.
-4. Persistir Cmp.Id, numeración, CAE, vencimiento, moneda, cotización y respuesta WSFEX; resolver timeout/reproceso sin duplicar.
-5. Adaptar conciliación, resumen de estado, PDF y QR al esquema WSFEXv1.
-6. Agregar homologación real con credenciales autorizadas de exportación, siempre con producción bloqueada hasta aprobación fiscal.
+## Límites actuales
 
-## Fuentes técnicas oficiales revisadas
+- Esta fase admite exportación de **servicios** (Tipo_expo=2). No habilita exportación de bienes (Tipo_expo=1), otros conceptos, notas de crédito/débito de exportación, permisos aduaneros ni reglas simplificadas.
+- Para emisores Monotributo (condición IVA 6), WSFEX queda bloqueado. El sistema orienta al circuito de ARCA Comprobantes en Línea y permite marcar la venta como emitida manualmente después de que el usuario confirme la autorización externa.
+- La compuerta de producción permanece cerrada. Las pruebas CI no modifican credenciales, variables de Render ni documentos fiscales reales.
+- Ante un estado pendiente/desconocido, se consulta el mismo intento persistido; no se debe volver a enviar a ciegas ni crear una segunda factura.
 
-- ARCA, documentación de webservices: https://www.arca.gob.ar/ws/documentacion/ws-factura-electronica.asp
-- ARCA, Manual WSFEXv1 para desarrolladores, revisión 3.1.1 (18/08/2025): https://www.arca.gob.ar/ws/documentacion/manuales/WSFEX-Manualparaeldesarrollador_V3.1.1_ARCA.pdf
-- ARCA, Monotributo / facturación: https://www.arca.gob.ar/monotributo/ayuda/facturacion.asp
+## Próximo paso para homologación
+
+1. Confirmar el régimen fiscal de la CUIT emisora y que ARCA habilite WSFEXv1 para esa CUIT.
+2. Verificar certificado, clave, delegación WSAA para `wsfex` y punto de venta FEEWS en homologación.
+3. Sincronizar y asignar el punto de venta de exportación a la sucursal correspondiente.
+4. Ejecutar una operación de prueba que represente una exportación efectiva de servicios, verificar los datos del comprador exterior y consultar el resultado desde StockArMobile.
+5. Revisar el comprobante autorizado y su PDF/QR; conservar producción bloqueada hasta la aprobación fiscal y operativa.
+
+## Documentación relacionada
+
+- [Integración WSFEXv1 y uso de Factura E](ARCA_WSFEXV1_FACTURA_E.md)
+- [Documentación de Web Services de ARCA](https://www.arca.gob.ar/ws/documentacion/ws-factura-electronica.asp)
+- [Manual técnico WSFEXv1](https://www.arca.gob.ar/fe/ayuda/documentos/manual-desarrollador-WSFEXv1.pdf)
