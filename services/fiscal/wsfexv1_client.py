@@ -138,7 +138,7 @@ def validate_export_invoice_request(payload: dict, *, require_sequence: bool = F
     for field, max_length in (
         ("Cliente", 200),
         ("Domicilio_cliente", 300),
-        ("Id_impositivo", 20),
+        ("Id_impositivo", 50),
         ("Forma_pago", 50),
         ("Obs", 1000),
         ("Obs_comerciales", 4000),
