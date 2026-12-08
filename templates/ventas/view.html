@@ -115,7 +115,7 @@
                 data-sale-date="{{ sale.date.strftime('%Y-%m-%d') if sale.date else '' }}">
             <div class="row g-3">
               <div class="col-md-6"><label class="form-label" for="factura-e-buyer-name">Nombre / razón social del comprador exterior</label><input class="form-control" id="factura-e-buyer-name" maxlength="200" required></div>
-              <div class="col-md-6"><label class="form-label" for="factura-e-buyer-tax-id">Identificación fiscal extranjera</label><input class="form-control" id="factura-e-buyer-tax-id" maxlength="20" required></div>
+              <div class="col-md-6"><label class="form-label" for="factura-e-buyer-tax-id">Identificación fiscal extranjera</label><input class="form-control" id="factura-e-buyer-tax-id" maxlength="50" required></div>
               <div class="col-md-8"><label class="form-label" for="factura-e-buyer-address">Domicilio del comprador exterior</label><input class="form-control" id="factura-e-buyer-address" maxlength="300" required></div>
               <div class="col-md-4"><label class="form-label" for="factura-e-country">País de destino (ARCA)</label><select class="form-select" id="factura-e-country" required><option value="">Consultá catálogos ARCA…</option></select></div>
               <div class="col-md-4"><label class="form-label" for="factura-e-currency">Moneda (ARCA)</label><select class="form-select" id="factura-e-currency" required><option value="">Consultá catálogos ARCA…</option></select></div>
