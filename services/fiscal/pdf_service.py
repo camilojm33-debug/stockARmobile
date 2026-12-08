@@ -28,6 +28,7 @@ DOC_LABELS = {
     1: "FACTURA A", 2: "NOTA DE DÉBITO A", 3: "NOTA DE CRÉDITO A",
     6: "FACTURA B", 7: "NOTA DE DÉBITO B", 8: "NOTA DE CRÉDITO B",
     11: "FACTURA C", 12: "NOTA DE DÉBITO C", 13: "NOTA DE CRÉDITO C",
+    19: "FACTURA E",
 }
 
 
@@ -43,10 +44,186 @@ def _parse_json(value):
     return data if isinstance(data, dict) else {}
 
 
+def _build_fiscal_export_pdf(*, document, payload: dict) -> BytesIO:
+    """Render the immutable WSFEX service-export snapshot without domestic IVA fields."""
+    cmp = payload.get("Cmp") if isinstance(payload.get("Cmp"), dict) else {}
+    issuer = payload.get("issuer") if isinstance(payload.get("issuer"), dict) else {}
+    receiver = payload.get("receiver") if isinstance(payload.get("receiver"), dict) else {}
+    presentation = payload.get("presentation") if isinstance(payload.get("presentation"), dict) else {}
+    lines = presentation.get("lines")
+    if int(document.cbte_tipo) != 19 or int(cmp.get("Cbte_Tipo") or 0) != 19 or int(cmp.get("Tipo_expo") or 0) != 2:
+        raise FiscalAuthorizationError("La fotografía WSFEX no corresponde a una Factura E de servicios.")
+    if int(cmp.get("Punto_vta") or 0) != int(document.pos_number) or int(cmp.get("Cbte_nro") or 0) != int(document.cbte_number):
+        raise FiscalAuthorizationError("La numeración WSFEX no coincide con el comprobante persistido.")
+    if not issuer.get("legal_name") or not issuer.get("address") or not receiver.get("legal_name") or not receiver.get("address"):
+        raise FiscalAuthorizationError("La Factura E no conserva la razón social/domicilio del emisor y del comprador.")
+    if not isinstance(lines, list) or not lines:
+        raise FiscalAuthorizationError("La Factura E no conserva la fotografía inmutable de sus renglones.")
+    currency = str(cmp.get("Moneda_Id") or "").strip().upper()
+    if len(currency) != 3 or str(document.currency_code or "").upper() != currency:
+        raise FiscalAuthorizationError("La moneda de la Factura E no coincide con la fotografía autorizada.")
+    try:
+        total = _money(cmp.get("Imp_total"))
+        if total != _money(document.total_amount):
+            raise ValueError("total")
+        exchange_rate = Decimal(str(cmp.get("Moneda_ctz") or "1"))
+        if not exchange_rate.is_finite() or exchange_rate <= 0:
+            raise ValueError("rate")
+        raw_date = str(cmp.get("Fecha_cbte") or "")
+        if len(raw_date) != 8 or not raw_date.isdigit():
+            raise ValueError("date")
+        from datetime import datetime
+        formatted_date = datetime.strptime(raw_date, "%Y%m%d").strftime("%d/%m/%Y")
+        payment_date_raw = str(cmp.get("Fecha_pago") or "")
+        payment_date = (
+            datetime.strptime(payment_date_raw, "%Y%m%d").strftime("%d/%m/%Y")
+            if len(payment_date_raw) == 8 and payment_date_raw.isdigit() else "No informada"
+        )
+    except (ArithmeticError, TypeError, ValueError) as exc:
+        raise FiscalAuthorizationError("Los importes, la fecha o la cotización guardados de la Factura E no son válidos.") from exc
+
+    environment = str(document.environment or "").strip().lower()
+    if environment not in {"homologacion", "produccion"}:
+        raise FiscalAuthorizationError("La Factura E no conserva un ambiente ARCA válido.")
+    output = BytesIO()
+    doc = SimpleDocTemplate(
+        output, pagesize=A4, rightMargin=16 * mm, leftMargin=16 * mm,
+        topMargin=14 * mm, bottomMargin=14 * mm,
+        title=f"FACTURA E {document.pos_number:05d}-{document.cbte_number:08d}",
+        author="StockArMobile",
+    )
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="ExportSmall", parent=styles["Normal"], fontSize=8, leading=10))
+    styles.add(ParagraphStyle(name="ExportMuted", parent=styles["Normal"], fontSize=8, leading=10, textColor=colors.HexColor("#555555")))
+    styles.add(ParagraphStyle(name="ExportCenter", parent=styles["Normal"], alignment=TA_CENTER, fontSize=9))
+    styles.add(ParagraphStyle(name="ExportTitle", parent=styles["Heading1"], alignment=TA_CENTER, fontSize=17, leading=20))
+    story = []
+    if environment == "homologacion":
+        story.extend([
+            Paragraph("<b>DOCUMENTO DE PRUEBA - HOMOLOGACIÓN</b>", styles["ExportCenter"]),
+            Spacer(1, 3 * mm),
+        ])
+    number = f"{int(document.pos_number):05d}-{int(document.cbte_number):08d}"
+    top = [[
+        Paragraph(
+            f"<b>{escape(str(issuer['legal_name']))}</b><br/>CUIT: {escape(str(document.issuer_cuit))}<br/>{escape(str(issuer['address']))}",
+            styles["Normal"],
+        ),
+        Paragraph(
+            f"<b>FACTURA E · EXPORTACIÓN DE SERVICIOS</b><br/>Punto de venta: {int(document.pos_number):05d}<br/>Comprobante N°: {number}<br/>Fecha: {formatted_date}",
+            styles["Normal"],
+        ),
+    ]]
+    top_table = Table(top, colWidths=[91 * mm, 91 * mm])
+    top_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("BOX", (0, 0), (-1, -1), 0.8, colors.black),
+        ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.grey),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+    ]))
+    story.extend([top_table, Spacer(1, 5 * mm)])
+    destination = receiver.get("country_name") or f"Código {receiver.get('country_code') or cmp.get('Dst_cmp')}"
+    foreign_tax_id = receiver.get("foreign_tax_id") or cmp.get("Id_impositivo") or cmp.get("Cuit_pais_cliente") or "No informado"
+    receiver_table = Table([
+        [Paragraph(f"<b>Comprador del exterior:</b> {escape(str(receiver['legal_name']))}", styles["Normal"])],
+        [Paragraph(f"<b>Domicilio:</b> {escape(str(receiver['address']))}", styles["ExportSmall"])],
+        [Paragraph(f"<b>País de destino:</b> {escape(str(destination))} · <b>Identificación fiscal:</b> {escape(str(foreign_tax_id))}", styles["ExportSmall"])],
+        [Paragraph(f"<b>Forma de pago:</b> {escape(str(cmp.get('Forma_pago') or '-'))} · <b>Fecha de pago:</b> {payment_date}", styles["ExportSmall"])],
+    ], colWidths=[182 * mm], style=TableStyle([
+        ("BOX", (0, 0), (-1, -1), 0.6, colors.grey),
+        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.lightgrey),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.extend([receiver_table, Spacer(1, 5 * mm)])
+    data = [[
+        Paragraph("<b>Descripción</b>", styles["ExportSmall"]),
+        Paragraph("<b>Cantidad</b>", styles["ExportSmall"]),
+        Paragraph("<b>Precio unit.</b>", styles["ExportSmall"]),
+        Paragraph("<b>Bonificación</b>", styles["ExportSmall"]),
+        Paragraph("<b>Total</b>", styles["ExportSmall"]),
+    ]]
+    for item in lines:
+        if not isinstance(item, dict):
+            raise FiscalAuthorizationError("La fotografía de un renglón de Factura E está dañada.")
+        try:
+            quantity = Decimal(str(item.get("quantity")))
+            unit_price = _money(item.get("unit_price"))
+            discount = _money(item.get("discount"))
+            line_total = _money(item.get("line_total"))
+            if not quantity.is_finite() or quantity < 0:
+                raise ValueError("quantity")
+        except (ArithmeticError, TypeError, ValueError) as exc:
+            raise FiscalAuthorizationError("La fotografía de los importes de Factura E no es válida.") from exc
+        data.append([
+            Paragraph(escape(str(item.get("description") or "Servicio")), styles["ExportSmall"]),
+            f"{quantity.normalize():f}",
+            f"{currency} {unit_price:,.2f}",
+            f"{currency} {discount:,.2f}",
+            f"{currency} {line_total:,.2f}",
+        ])
+    item_table = Table(data, repeatRows=1, colWidths=[75 * mm, 20 * mm, 28 * mm, 28 * mm, 31 * mm])
+    item_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eeeeee")),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.grey),
+        ("ALIGN", (1, 1), (-1, -1), "RIGHT"),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.lightgrey),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.extend([item_table, Spacer(1, 5 * mm)])
+    total_table = Table([
+        ["Moneda", currency],
+        ["Cotización ARCA", f"{exchange_rate:,.6f}"],
+        ["TOTAL", f"{currency} {total:,.2f}"],
+    ], colWidths=[55 * mm, 55 * mm], hAlign="RIGHT")
+    total_table.setStyle(TableStyle([
+        ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+        ("LINEABOVE", (0, -1), (-1, -1), 1, colors.black),
+        ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.extend([total_table, Spacer(1, 5 * mm)])
+    observation = str(cmp.get("Obs") or cmp.get("Obs_comerciales") or "").strip()
+    if observation:
+        story.append(Paragraph(f"<b>Observaciones:</b> {escape(observation)}", styles["ExportSmall"]))
+        story.append(Spacer(1, 4 * mm))
+    story.append(Paragraph(
+        f"<b>CAE:</b> {escape(str(document.cae))} &nbsp;&nbsp; "
+        f"<b>Vencimiento:</b> {document.cae_due_date.strftime('%d/%m/%Y') if document.cae_due_date else '-'}",
+        styles["Normal"],
+    ))
+    story.append(Paragraph("Comprobante autorizado electrónicamente por ARCA.", styles["ExportMuted"]))
+    story.append(Spacer(1, 3 * mm))
+    story.append(Table([[
+        Image(create_qr_png(document, box_size=4), width=32 * mm, height=32 * mm),
+        Paragraph("Escaneá el código QR para consultar el comprobante en ARCA.", styles["ExportSmall"]),
+    ]], colWidths=[38 * mm, 75 * mm], style=TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")])))
+    doc.build(story)
+    output.seek(0)
+    return output
+
+
 def build_fiscal_pdf(*, company, document, sale, billing_config: dict) -> BytesIO:
     if getattr(document, "status", None) != "authorized" or not getattr(document, "cae", None):
         raise FiscalAuthorizationError("Solo se puede generar el PDF de un comprobante autorizado por ARCA.")
     payload = _parse_json(document.request_payload_json)
+    if int(getattr(document, "cbte_tipo", 0) or 0) == 19:
+        environment = str(getattr(document, "environment", "") or "").strip().lower()
+        if environment not in {"homologacion", "produccion"}:
+            raise FiscalAuthorizationError("El comprobante no conserva un ambiente fiscal válido.")
+        return _build_fiscal_export_pdf(document=document, payload=payload)
     details = ((payload.get("FeDetReq") or {}).get("FECAEDetRequest") or [])
     if isinstance(details, dict):
         details = [details]

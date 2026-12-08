@@ -1658,7 +1658,7 @@ def success(sale_id):
 @bp.route("/<int:sale_id>")
 @tenant_required
 def view_sale(sale_id):
-    from app import Client, Sale, SaleItem, SaleModificationHistory, scope_query_to_company
+    from app import Client, Company, FiscalDocument, Sale, SaleItem, SaleModificationHistory, scope_query_to_company
 
     sale = _sale_accessible_query(Sale.query.options(selectinload(Sale.items).selectinload(SaleItem.product)), Sale).filter(Sale.id == sale_id).first_or_404()
     clients = scope_query_to_company(Client.query.filter_by(active=True), Client).order_by(Client.name).all()
@@ -1668,7 +1668,29 @@ def view_sale(sale_id):
             SaleModificationHistory.query.options(selectinload(SaleModificationHistory.user)).filter_by(sale_id=sale.id).order_by(SaleModificationHistory.created_at.desc()),
             SaleModificationHistory,
         ).all()
-    return render_template("ventas/view.html", sale=sale, items=sale.items, modification_history=modification_history, clients=clients)
+    authorized_export_fiscal_document = FiscalDocument.query.filter_by(
+        company_id=sale.company_id,
+        source_type="sale",
+        source_id=sale.id,
+        status="authorized",
+    ).order_by(FiscalDocument.id.desc()).first()
+    from services.business_billing_service import BusinessBillingService
+    billing_company = Company.query.filter_by(id=sale.company_id).first()
+    billing_config = BusinessBillingService.load_config(billing_company) if billing_company else {}
+    fiscal_profile = billing_config.get("fiscal") if isinstance(billing_config, dict) else {}
+    try:
+        issuer_iva_condition_id = int((fiscal_profile or {}).get("iva_condition_id"))
+    except (TypeError, ValueError):
+        issuer_iva_condition_id = None
+    return render_template(
+        "ventas/view.html",
+        sale=sale,
+        items=sale.items,
+        modification_history=modification_history,
+        clients=clients,
+        authorized_export_fiscal_document=authorized_export_fiscal_document,
+        issuer_iva_condition_id=issuer_iva_condition_id,
+    )
 
 
 @bp.route("/<int:sale_id>/edit", methods=["GET", "POST"])
@@ -1746,6 +1768,22 @@ def mark_comprobante_issued(sale_id):
     if not bool(sale.requiere_comprobante):
         flash("La venta no tiene comprobante solicitado.", "warning")
         return redirect(url_for("sales.view_sale", sale_id=sale.id))
+    if str(getattr(sale, "tipo_comprobante", "") or "").strip().lower() == "factura_e":
+        if (getattr(current_user, "role", None) or "").strip().lower() != "admin":
+            abort(403)
+        from app import Company
+        from services.business_billing_service import BusinessBillingService
+        company = Company.query.filter_by(id=sale.company_id).first()
+        config = BusinessBillingService.load_config(company) if company else {}
+        fiscal = config.get("fiscal") if isinstance(config, dict) else {}
+        try:
+            issuer_iva_condition_id = int((fiscal or {}).get("iva_condition_id"))
+        except (TypeError, ValueError):
+            issuer_iva_condition_id = None
+        if issuer_iva_condition_id != 6:
+            flash("La Factura E de este emisor debe marcarse emitida únicamente después de autorización por el flujo fiscal correspondiente.", "warning")
+            return redirect(url_for("sales.view_sale", sale_id=sale.id))
+    
     sale.comprobante_emitido = True
     db.session.commit()
     flash("Comprobante marcado como emitido.", "success")

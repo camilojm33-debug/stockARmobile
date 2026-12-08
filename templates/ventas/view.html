@@ -13,7 +13,7 @@
           {% if sale.requiere_comprobante %}
           <div class="mt-2 d-flex flex-wrap gap-2 align-items-center">
             <span class="badge text-bg-info">Solicita {{ (sale.tipo_comprobante or 'comprobante')|replace('_', ' ')|title }}</span>
-            <span class="badge {{ 'text-bg-success' if sale.comprobante_emitido else 'text-bg-warning' }}">{{ 'Emitido' if sale.comprobante_emitido else 'Pendiente' }}</span>
+            <span class="badge {{ 'text-bg-success' if (sale.comprobante_emitido or authorized_export_fiscal_document) else 'text-bg-warning' }}">{{ 'Emitido' if (sale.comprobante_emitido or authorized_export_fiscal_document) else 'Pendiente' }}</span>
             {% if sale.observacion_comprobante %}
             <span class="small text-muted">{{ sale.observacion_comprobante }}</span>
             {% endif %}
@@ -24,14 +24,17 @@
           {% endif %}
         </div>
         <div class="action-wrap ms-lg-auto">
-          {% if current_user.role in ['admin', 'superadmin'] %}
+          {% if current_user.role == 'admin' %}
           <a class="btn btn-primary w-100 w-md-auto" href="{{ url_for('sales.edit', sale_id=sale.id) }}"><i class="bi bi-pencil-square me-1"></i>Editar venta</a>
           {% endif %}
-          {% if sale.requiere_comprobante and not sale.comprobante_emitido %}
+          {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.tipo_comprobante != 'factura_e' %}
           <form class="w-100 w-md-auto" method="post" action="{{ url_for('sales.mark_comprobante_issued', sale_id=sale.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button class="btn btn-success w-100" type="submit"><i class="bi bi-check2-circle me-1"></i>Marcar como comprobante emitido</button>
           </form>
+          {% endif %}
+          {% if authorized_export_fiscal_document %}
+          <a class="btn btn-success w-100 w-md-auto" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=authorized_export_fiscal_document.id) }}">PDF fiscal autorizado</a>
           {% endif %}
           <a class="btn btn-outline-primary w-100 w-md-auto" href="{{ url_for('qr_labels.generate_pdf_ticket', sale_id=sale.id) }}" target="_blank">PDF</a>
           <form class="w-100 w-md-auto" method="post" action="{{ url_for('sales.print_thermal_ticket', sale_id=sale.id) }}">
@@ -49,7 +52,7 @@
         </div>
       </div>
 
-      {% if sale.requiere_comprobante and not sale.comprobante_emitido and current_user.role in ['admin', 'superadmin'] %}
+      {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.tipo_comprobante != 'factura_e' and current_user.role == 'admin' %}
       <div class="alert alert-info mt-3 mb-4">
         <div class="fw-semibold mb-1">Cliente y datos fiscales del receptor</div>
         <p class="small mb-2">
@@ -70,6 +73,71 @@
           <button class="btn btn-sm btn-outline-primary" type="submit">Actualizar cliente y datos fiscales</button>
         </form>
       </div>
+      {% endif %}
+
+
+      {% if sale.requiere_comprobante and sale.tipo_comprobante == 'factura_e' and current_user.role == 'admin' %}
+      {% if issuer_iva_condition_id == 6 and not authorized_export_fiscal_document %}
+      <div class="alert alert-info mt-3 mb-4">
+        <h3 class="h6 fw-bold">Factura E para monotributistas: emisión en ARCA</h3>
+        <p class="small mb-2">ARCA indica emitir esta factura desde <strong>Comprobantes en línea</strong> y habilitar un punto de venta de tipo <strong>Comprobantes de exportación - Comprobante en línea</strong>. Ese punto no es el punto FEEWS que usa la integración WSFEX de StockArMobile, por eso no se enviará esta factura por WSFEX.</p>
+        <p class="small mb-2">Para una factura en moneda extranjera, ARCA informa el tipo de cambio <strong>comprador</strong> del Banco Nación del día anterior a la emisión. Verificá los datos directamente en ARCA antes de emitir.</p>
+        <a class="btn btn-outline-primary btn-sm" href="https://www.arca.gob.ar/monotributo/exportacion-servicios/" target="_blank" rel="noopener">Ver instrucciones oficiales de ARCA</a>
+        {% if not sale.comprobante_emitido %}
+        <form method="post" action="{{ url_for('sales.mark_comprobante_issued', sale_id=sale.id) }}" class="d-inline ms-2" onsubmit="return confirm('¿Ya emitiste y autorizaste esta Factura E en ARCA Comprobantes en línea?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-success btn-sm" type="submit">Ya la emití en ARCA · Marcar como emitida</button>
+        </form>
+        {% else %}
+        <span class="badge text-bg-success ms-2">Marcada como emitida</span>
+        {% endif %}
+      </div>
+      {% elif authorized_export_fiscal_document %}
+      <div class="alert alert-success mt-3 mb-4">
+        Ya existe un comprobante fiscal autorizado para esta venta (tipo {{ authorized_export_fiscal_document.cbte_tipo }}). No se puede emitir otro comprobante asociado a la misma operación.
+        <a class="alert-link ms-1" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=authorized_export_fiscal_document.id) }}">Descargar PDF fiscal</a>
+      </div>
+      {% elif sale.comprobante_emitido %}
+      <div class="alert alert-warning mt-3 mb-4">La venta ya figura como comprobante emitido manualmente en el registro comercial. Por seguridad, no se iniciará una nueva Factura E con esa marca.</div>
+      {% else %}
+      <section class="card border-primary-subtle shadow-sm mt-3 mb-4" id="factura-e-export-panel">
+        <div class="card-body">
+          <span class="badge text-bg-primary mb-2">ARCA · WSFEXv1</span>
+          <h2 class="h5 fw-bold mb-1">Completar Factura E · Exportación de servicios</h2>
+          <p class="text-muted small">Esta etapa admite exportación de servicios (Tipo de exportación 2). No emite Factura E de bienes ni notas de exportación.</p>
+          <div class="alert alert-info small">
+            La venta está expresada en pesos. Para moneda extranjera, ingresá el tipo vendedor divisa del Banco Nación del día hábil anterior a la fecha del comprobante. La cotización de referencia de ARCA sirve para controlar el rango, no reemplaza la cotización del Banco Nación. Verificá feriados y días no laborables.
+          </div>
+          <form id="factura-e-form"
+                data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_export_sale', sale_id=sale.id) }}"
+                data-params-url="{{ url_for('company_billing.arca_fiscal_export_parameters') }}"
+                data-csrf="{{ csrf_token() }}"
+                data-sale-date="{{ sale.date.strftime('%Y-%m-%d') if sale.date else '' }}">
+            <div class="row g-3">
+              <div class="col-md-6"><label class="form-label" for="factura-e-buyer-name">Nombre / razón social del comprador exterior</label><input class="form-control" id="factura-e-buyer-name" maxlength="200" required></div>
+              <div class="col-md-6"><label class="form-label" for="factura-e-buyer-tax-id">Identificación fiscal extranjera</label><input class="form-control" id="factura-e-buyer-tax-id" maxlength="50" required></div>
+              <div class="col-md-8"><label class="form-label" for="factura-e-buyer-address">Domicilio del comprador exterior</label><input class="form-control" id="factura-e-buyer-address" maxlength="300" required></div>
+              <div class="col-md-4"><label class="form-label" for="factura-e-country">País de destino (ARCA)</label><select class="form-select" id="factura-e-country" required><option value="">Consultá catálogos ARCA…</option></select></div>
+              <div class="col-md-4"><label class="form-label" for="factura-e-currency">Moneda (ARCA)</label><select class="form-select" id="factura-e-currency" required><option value="">Consultá catálogos ARCA…</option></select></div>
+              <div class="col-md-4"><label class="form-label" for="factura-e-quote-date">Fecha de consulta de cotización ARCA</label><input class="form-control" id="factura-e-quote-date" type="date" required><div class="form-text">Seleccioná el día hábil anterior al comprobante.</div></div>
+              <div class="col-md-4"><label class="form-label" for="factura-e-exchange-rate">Tipo vendedor divisa Banco Nación</label><input class="form-control" id="factura-e-exchange-rate" type="number" min="0.000001" step="0.000001" required><div class="form-text">Pesos argentinos por unidad de moneda extranjera.</div><div class="small text-muted mt-1" id="factura-e-reference-rate"></div></div>
+              <div class="col-md-4"><label class="form-label" for="factura-e-payment-method">Forma de pago</label><input class="form-control" id="factura-e-payment-method" maxlength="50" required></div>
+              <div class="col-md-4"><label class="form-label" for="factura-e-payment-date">Fecha de pago</label><input class="form-control" id="factura-e-payment-date" type="date" required></div>
+              <div class="col-md-6"><label class="form-label" for="factura-e-language">Idioma</label><select class="form-select" id="factura-e-language" required><option value="">Consultá catálogos…</option></select></div>
+              <div class="col-md-6"><label class="form-label" for="factura-e-unit">Unidad ARCA de los renglones</label><select class="form-select" id="factura-e-unit" required><option value="">Consultá catálogos…</option></select><div class="form-text">En esta etapa se aplica una unidad común a todos los renglones del servicio.</div></div>
+              <div class="col-12"><label class="form-label" for="factura-e-observation">Observaciones (opcional)</label><textarea class="form-control" id="factura-e-observation" rows="2" maxlength="1000"></textarea></div>
+              <div class="col-12"><div class="form-check border rounded p-3"><input class="form-check-input" type="checkbox" id="factura-e-service-confirm" required><label class="form-check-label fw-semibold" for="factura-e-service-confirm">Confirmo que esta operación es una exportación de servicios y que los datos del comprador, país, moneda, pago y cotización son correctos.</label></div></div>
+              <div class="col-12 d-flex flex-wrap gap-2 align-items-center">
+                <button class="btn btn-outline-secondary" type="button" id="factura-e-load-parameters">Consultar catálogos WSFEX en ARCA</button>
+                <button class="btn btn-primary" type="submit" id="factura-e-submit">Validar y solicitar CAE de Factura E</button>
+                <span class="small text-muted" id="factura-e-feedback" role="status" aria-live="polite"></span>
+              </div>
+              <div class="col-12 d-none" id="factura-e-pdf-container"><a class="btn btn-success" id="factura-e-pdf-link" href="#" target="_blank" rel="noopener">Descargar PDF fiscal autorizado</a></div>
+            </div>
+          </form>
+        </div>
+      </section>
+      {% endif %}
       {% endif %}
 
       <div class="table-responsive">
@@ -101,7 +169,7 @@
         </div>
       </div>
 
-      {% if current_user.role in ['admin', 'superadmin'] and modification_history %}
+      {% if current_user.role == 'admin' and modification_history %}
       <div class="card app-card mt-4">
         <div class="card-body">
           <div class="d-flex justify-content-between align-items-center mb-3">
@@ -145,4 +213,10 @@
     max-width: 100%;
   }
 </style>
+{% endblock %}
+
+{% block extra_js %}
+{% if sale.requiere_comprobante and sale.tipo_comprobante == 'factura_e' and not sale.comprobante_emitido and current_user.role == 'admin' %}
+<script src="{{ url_for('static', filename='assets/js/fiscal-export-invoice.js') }}" defer></script>
+{% endif %}
 {% endblock %}
