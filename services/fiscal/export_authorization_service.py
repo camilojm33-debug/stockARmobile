@@ -166,7 +166,7 @@ def _validate_export_parameter_catalogs(client, *, auth: dict, cmp: dict, payloa
         )
         if invoice_rate < lower_bound or invoice_rate > upper_bound:
             raise FiscalAuthorizationError(
-                "La cotización indicada no cumple los controles ARCA: debe quedar entre el 2% y el 400% de FEXGetPARAM_Ctz y no superar en más de 1 la cotización oficial. "
+                "La cotización indicada está fuera del rango admitido por los controles ARCA: debe quedar entre el 2% y el 400% de FEXGetPARAM_Ctz y no superar en más de 1 la cotización oficial. "
                 "Para Factura E de servicios informá el tipo vendedor divisa del Banco Nación correspondiente al día hábil aplicable."
             )
 
