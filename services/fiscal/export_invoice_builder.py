@@ -146,8 +146,8 @@ class FiscalExportInvoiceBuilder:
             raise FiscalAuthorizationError("El nombre/razón social del comprador no puede superar 200 caracteres.")
         if len(buyer_address) > 300:
             raise FiscalAuthorizationError("El domicilio del comprador no puede superar 300 caracteres.")
-        if len(foreign_tax_id) > 20:
-            raise FiscalAuthorizationError("La identificación fiscal extranjera no puede superar los 20 caracteres admitidos por WSFEX.")
+        if len(foreign_tax_id) > 50:
+            raise FiscalAuthorizationError("La identificación fiscal extranjera no puede superar los 50 caracteres admitidos por WSFEX.")
         country_code = export_data.get("destination_country_code")
         try:
             country_code = int(country_code)
