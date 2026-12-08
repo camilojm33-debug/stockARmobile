@@ -120,7 +120,7 @@ def test_wsfex_validator_accepts_service_export_and_requires_sequences_at_author
         ({"Moneda_Id": "USDD"}, "tres caracteres"),
         ({"Moneda_ctz": 0}, "Moneda_ctz"),
         ({"Moneda_ctz": Decimal("10000.000000")}, "máximo de 4 enteros"),
-        ({"Id_impositivo": "X" * 21}, "supera el máximo de 20 caracteres"),
+        ({"Id_impositivo": "X" * 51}, "supera el máximo de 50 caracteres"),
         ({"Imp_total": Decimal("100000000000.00")}, "máximo N13,2"),
         ({"Items": {"Item": []}}, "entre 1 y 9999"),
         ({"Imp_total": Decimal("101.00")}, "suma de Pro_total_item"),
