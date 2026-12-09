@@ -716,7 +716,7 @@ class FiscalAuthorizationService:
         # A sale/source can only be invoiced once for the same tenant CUIT
         # and ARCA environment, regardless of which credential profile is used.
         source_document = None
-        if source_id is not None:
+        if source_id is not None and (source_type or "sale") == "sale":
             source_document = FiscalDocument.query.filter(
                 FiscalDocument.company_id == company_id,
                 FiscalDocument.issuer_cuit == issuer_cuit,
