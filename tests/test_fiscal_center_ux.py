@@ -201,3 +201,15 @@ def test_profile_switch_is_blocked_while_documents_are_unresolved():
     assert 'FiscalDocument.status.in_({"pending", "unknown"})' in route
     assert "target.is_selected = True" in route
     assert "profile.is_selected = False" in route
+
+
+
+def test_fiscal_center_guides_delegated_profiles_without_asking_the_tenant_to_upload_operator_keys():
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+
+    assert 'const delegationPending = delegated && !connection.delegation_confirmed;' in template
+    assert 'nextTitle.textContent = "Completá la delegación formal";' in template
+    assert 'nextLink.href = credentialValid ? "#arca-confirm-delegation" : "#arca-delegated-credential-notice";' in template
+    assert "El comercio no debe cargarla." in template
+    assert "el certificado central del operador está validado y vigente" in template.lower()
+    assert template.count('modeSelect.addEventListener("change"') == 1
