@@ -7171,8 +7171,8 @@ def arca_fiscal_issue_sale(sale_id):
         pending_document = (
             FiscalDocument.query.filter(
                 FiscalDocument.company_id == company.id,
-                FiscalDocument.issuer_cuit == connection.issuer_cuit,
-                FiscalDocument.environment == connection.environment,
+                FiscalDocument.issuer_cuit == selected_profile.issuer_cuit,
+                FiscalDocument.environment == selected_profile.environment,
                 FiscalDocument.source_type == "sale",
                 FiscalDocument.source_id == sale.id,
                 FiscalDocument.status.in_({"pending", "unknown"}),
