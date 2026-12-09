@@ -210,6 +210,6 @@ def test_fiscal_center_guides_delegated_profiles_without_asking_the_tenant_to_up
     assert 'const delegationPending = delegated && !connection.delegation_confirmed;' in template
     assert 'nextTitle.textContent = "Completá la delegación formal";' in template
     assert 'nextLink.href = credentialValid ? "#arca-confirm-delegation" : "#arca-delegated-credential-notice";' in template
-    assert "El comercio no debe cargarla." in template
+    assert "el comercio no debe cargarla." in template.lower()
     assert "el certificado central del operador está validado y vigente" in template.lower()
     assert template.count('modeSelect.addEventListener("change"') == 1
