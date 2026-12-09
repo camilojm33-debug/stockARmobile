@@ -279,17 +279,20 @@ class FiscalExportAuthorizationService:
         source_type: str = "sale",
         source_id: int | None = None,
         branch_id: int | None = None,
+        connection_id: int | None = None,
         wsaa_client=None,
         wsfex_client_factory=None,
     ):
         from app import FiscalConnection
-        _company, selected = resolve_connection(company_id=company_id, require_ready=False)
+        _company, selected = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=False
+        )
         connection = FiscalConnection.query.filter_by(
             id=selected.id, company_id=company_id
         ).populate_existing().with_for_update().first()
         if connection is None:
             raise FiscalTenantError("El perfil fiscal dejó de pertenecer a esta empresa.")
-        if not connection.is_selected:
+        if connection_id is None and not connection.is_selected:
             current_selected = FiscalConnection.query.filter_by(
                 company_id=company_id, is_selected=True
             ).first()
@@ -347,7 +350,26 @@ class FiscalExportAuthorizationService:
         if connection.environment not in {"homologacion", "produccion"}:
             raise FiscalConfigurationError("El ambiente WSFEXv1 no es válido.")
 
+        source_document = FiscalDocument.query.filter(
+            FiscalDocument.company_id == company_id,
+            FiscalDocument.issuer_cuit == connection.issuer_cuit,
+            FiscalDocument.environment == connection.environment,
+            FiscalDocument.source_type == (source_type or "sale")[:24],
+            FiscalDocument.source_id == source_id,
+            FiscalDocument.cbte_tipo == 19,
+            FiscalDocument.status.in_({"authorized", "pending", "unknown"}),
+        ).order_by(FiscalDocument.id.desc()).first()
         existing = FiscalDocument.query.filter_by(company_id=company_id, idempotency_key=key).first()
+        if source_document is not None and (
+            source_document.connection_id != connection.id
+            or source_document.idempotency_key != key
+        ):
+            if source_document.status == "authorized":
+                return source_document
+            raise FiscalAuthorizationUnknown(
+                "Esta exportación ya tiene un intento pendiente o indeterminado en otro perfil. "
+                "Conciliá el intento con el perfil original antes de continuar."
+            )
         if existing is not None and (
             existing.connection_id != connection.id
             or existing.environment != connection.environment
