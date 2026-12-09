@@ -290,9 +290,13 @@ class FiscalExportAuthorizationService:
         if connection is None:
             raise FiscalTenantError("El perfil fiscal dejó de pertenecer a esta empresa.")
         if not connection.is_selected:
-            raise FiscalConfigurationError(
-                "El perfil de emisión cambió antes de iniciar la Factura E. Reintentá con el perfil seleccionado."
-            )
+            current_selected = FiscalConnection.query.filter_by(
+                company_id=company_id, is_selected=True
+            ).first()
+            if current_selected is not None and current_selected.id != connection.id:
+                raise FiscalConfigurationError(
+                    "El perfil de emisión cambió antes de iniciar la Factura E. Reintentá con el perfil seleccionado."
+                )
         identity = (connection.issuer_cuit, connection.environment, int(pos_number), 19, "wsfex")
         with _postgres_issuance_process_guard(
             db_session, connection.id, identity=identity
