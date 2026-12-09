@@ -865,7 +865,10 @@
         select.type = "button";
         select.className = "btn btn-sm btn-primary";
         select.textContent = profile.is_selected ? "Perfil de emisión actual" : "Usar para emitir";
-        select.disabled = profile.is_selected || profile.status !== "ready" || profile.issuance_locked || profile.has_unresolved_attempt;
+        select.disabled = profile.is_selected || profile.status !== "ready" || !profile.wsaa_authenticated || profile.issuance_locked || profile.has_unresolved_attempt;
+        if (!profile.is_selected && !profile.wsaa_authenticated) {
+          select.title = "Probá primero la conexión WSAA/WSFEv1 de este perfil.";
+        }
         if (!profile.is_selected) {
           select.addEventListener("click", async () => {
             const oldLabel = select.textContent;
