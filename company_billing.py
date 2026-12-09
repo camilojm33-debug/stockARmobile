@@ -8287,7 +8287,6 @@ def arca_fiscal_issue_export_sale(sale_id):
             environment=selected_profile.environment,
             source_type="sale",
             source_id=sale.id,
-            cbte_tipo=19,
             status="authorized",
         ).order_by(FiscalDocument.id.desc()).first()
         if authorized_document is not None:
