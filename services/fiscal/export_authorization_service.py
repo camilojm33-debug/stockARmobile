@@ -356,7 +356,6 @@ class FiscalExportAuthorizationService:
             FiscalDocument.environment == connection.environment,
             FiscalDocument.source_type == (source_type or "sale")[:24],
             FiscalDocument.source_id == source_id,
-            FiscalDocument.cbte_tipo == 19,
             FiscalDocument.status.in_({"authorized", "pending", "unknown"}),
         ).order_by(FiscalDocument.id.desc()).first()
         existing = FiscalDocument.query.filter_by(company_id=company_id, idempotency_key=key).first()
