@@ -7126,7 +7126,7 @@ def arca_fiscal_refresh_sale_receiver_snapshot(sale_id):
 def arca_fiscal_issue_sale(sale_id):
     import hashlib
     from decimal import Decimal
-    from app import Company, FiscalDocument, FiscalPointOfSale, Sale, db
+    from app import Company, FiscalConnection, FiscalDocument, FiscalPointOfSale, Sale, db
     from services.fiscal.authorization_service import FiscalAuthorizationService
     from services.fiscal.connection_service import resolve_connection
     from services.fiscal.exceptions import FiscalAuthorizationUnknown, FiscalError
@@ -7145,11 +7145,11 @@ def arca_fiscal_issue_sale(sale_id):
     )
 
     try:
-        _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
+        _tenant, selected_profile = resolve_connection(company_id=company.id, require_ready=False)
         previous_authorized = FiscalDocument.query.filter_by(
             company_id=company.id,
-            issuer_cuit=connection.issuer_cuit,
-            environment=connection.environment,
+            issuer_cuit=selected_profile.issuer_cuit,
+            environment=selected_profile.environment,
             source_type="sale",
             source_id=sale.id,
             status="authorized",
@@ -7166,6 +7166,7 @@ def arca_fiscal_issue_sale(sale_id):
                 "cbte_number": previous_authorized.cbte_number,
                 "cae": previous_authorized.cae,
                 "cae_due_date": previous_authorized.cae_due_date.isoformat() if previous_authorized.cae_due_date else None,
+                "message": "Esta venta ya tiene un comprobante autorizado en el mismo CUIT y ambiente; no se emitió otro.",
             })
         pending_document = (
             FiscalDocument.query.filter(
@@ -7180,8 +7181,18 @@ def arca_fiscal_issue_sale(sale_id):
             .first()
         )
         if pending_document is not None:
-            if pending_document.environment != connection.environment or pending_document.issuer_cuit != connection.issuer_cuit:
+            if pending_document.environment != selected_profile.environment or pending_document.issuer_cuit != selected_profile.issuer_cuit:
                 raise FiscalError("El intento pendiente pertenece a otra CUIT o ambiente. No se puede reintentar desde esta configuración.")
+            original_profile = FiscalConnection.query.filter_by(
+                id=pending_document.connection_id, company_id=company.id
+            ).first()
+            if original_profile is None:
+                raise FiscalError("No se encontró el perfil fiscal que inició el intento pendiente. Se requiere conciliación manual.")
+            resolve_connection(
+                company_id=company.id,
+                connection_id=original_profile.id,
+                require_ready=True,
+            )
             original_payload = json.loads(pending_document.request_payload_json or "{}")
             if not isinstance(original_payload, dict) or not original_payload:
                 raise FiscalError("El intento pendiente no tiene una solicitud fiscal recuperable. Se requiere conciliación manual antes de continuar.")
@@ -7216,6 +7227,11 @@ def arca_fiscal_issue_sale(sale_id):
                 ),
             }), (200 if document.status == "authorized" else 202)
 
+        _tenant, connection = resolve_connection(
+            company_id=company.id,
+            connection_id=selected_profile.id,
+            require_ready=True,
+        )
         point_candidates = FiscalPointOfSale.query.filter_by(
             company_id=company.id,
             connection_id=connection.id,
