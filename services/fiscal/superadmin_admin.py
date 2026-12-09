@@ -160,6 +160,7 @@ def _render_panel(company_id=None):
         profile_cards=profile_cards,
         branches=branches,
         iva_conditions=IVA_CONDITIONS,
+        document_types=BusinessBillingService.DOCUMENT_TYPES,
     )
 
 
@@ -208,6 +209,8 @@ def save_company(company_id):
             "gross_income": fiscal.get("gross_income") or "",
             "jurisdiction": fiscal.get("jurisdiction") or "",
             "branch_name": fiscal.get("branch_name") or "Casa central",
+            "additional_data": fiscal.get("additional_data") or "",
+            "documents_enabled": dict(config.get("documents_enabled") or {}),
         }
         raw_cuit = (request.form.get("tax_id") or "").strip()
         normalized_cuit = normalize_cuit(raw_cuit) if raw_cuit else ""
@@ -240,6 +243,11 @@ def save_company(company_id):
             "gross_income": (request.form.get("gross_income") or "").strip()[:80],
             "jurisdiction": (request.form.get("jurisdiction") or "").strip()[:120],
             "branch_name": (request.form.get("branch_name") or "").strip()[:80] or "Casa central",
+            "additional_data": (request.form.get("additional_data") or "").strip()[:2000],
+            "documents_enabled": {
+                key: bool(request.form.get("doc_" + key))
+                for key, _label in BusinessBillingService.DOCUMENT_TYPES
+            },
         }
         company.name = new["trade_name"]
         company.tax_id = new["tax_id"] or None
@@ -262,8 +270,10 @@ def save_company(company_id):
             "province": new["province"],
             "city": new["city"],
             "postal_code": new["postal_code"],
+            "additional_data": new["additional_data"],
         })
         config["fiscal"] = fiscal
+        config["documents_enabled"] = new["documents_enabled"]
         BusinessBillingService.save_config(company, config)
 
         # CUIT changes go through the existing fiscal lifecycle service.
