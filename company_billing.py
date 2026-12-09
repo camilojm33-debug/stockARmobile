@@ -7147,9 +7147,13 @@ def arca_fiscal_issue_sale(sale_id):
     try:
         _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
         previous_authorized = FiscalDocument.query.filter_by(
-            company_id=company.id, connection_id=connection.id, issuer_cuit=connection.issuer_cuit,
-            environment=connection.environment, source_type="sale", source_id=sale.id, status="authorized",
-        ).first()
+            company_id=company.id,
+            issuer_cuit=connection.issuer_cuit,
+            environment=connection.environment,
+            source_type="sale",
+            source_id=sale.id,
+            status="authorized",
+        ).order_by(FiscalDocument.id.desc()).first()
         if previous_authorized is not None:
             return jsonify({
                 "success": True,
@@ -7166,7 +7170,6 @@ def arca_fiscal_issue_sale(sale_id):
         pending_document = (
             FiscalDocument.query.filter(
                 FiscalDocument.company_id == company.id,
-                FiscalDocument.connection_id == connection.id,
                 FiscalDocument.issuer_cuit == connection.issuer_cuit,
                 FiscalDocument.environment == connection.environment,
                 FiscalDocument.source_type == "sale",
@@ -7177,14 +7180,15 @@ def arca_fiscal_issue_sale(sale_id):
             .first()
         )
         if pending_document is not None:
-            if pending_document.connection_id != connection.id or pending_document.environment != connection.environment:
-                raise FiscalError("El intento pendiente pertenece a otra conexión o ambiente. No se puede reintentar desde la configuración actual.")
+            if pending_document.environment != connection.environment or pending_document.issuer_cuit != connection.issuer_cuit:
+                raise FiscalError("El intento pendiente pertenece a otra CUIT o ambiente. No se puede reintentar desde esta configuración.")
             original_payload = json.loads(pending_document.request_payload_json or "{}")
             if not isinstance(original_payload, dict) or not original_payload:
                 raise FiscalError("El intento pendiente no tiene una solicitud fiscal recuperable. Se requiere conciliación manual antes de continuar.")
             document = FiscalAuthorizationService.authorize(
                 db.session,
                 company_id=company.id,
+                connection_id=pending_document.connection_id,
                 pos_number=pending_document.pos_number,
                 cbte_tipo=pending_document.cbte_tipo,
                 payload=original_payload,
