@@ -1154,8 +1154,8 @@
             environment: document.getElementById("arca-environment").value
           })
         });
-        await finishSetupOperation("Conexión guardada. " +
-          (data.status === "pending_credentials" ? "El siguiente paso es validar el certificado y la clave privada." : "La conexión quedó actualizada."));
+        editingProfileId = data.connection_id;
+        await finishSetupOperation(data.message || "Perfil ARCA guardado. Los perfiles anteriores se conservaron.");
       } catch (error) {
         failSetupOperation(error);
       } finally {
@@ -1165,6 +1165,15 @@
 
     document.getElementById("arca-upload-credentials").addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil de certificado propio que estás configurando.", "error");
+        return;
+      }
+      if (profile.mode !== "own") {
+        setStatus("Las credenciales del operador delegado se administran centralmente en StockArMobile.", "error");
+        return;
+      }
       const certificate = document.getElementById("arca-certificate-file").files[0];
       const privateKey = document.getElementById("arca-private-key-file").files[0];
       if (!certificate || !privateKey) {
@@ -1178,7 +1187,7 @@
         const data = await api("/credenciales", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({certificate_pem: certificatePem, private_key_pem: privateKeyPem})
+          body: JSON.stringify({connection_id: profile.id, certificate_pem: certificatePem, private_key_pem: privateKeyPem})
         });
         document.getElementById("arca-certificate-file").value = "";
         document.getElementById("arca-private-key-file").value = "";
@@ -1191,14 +1200,19 @@
     });
 
     confirmButton.addEventListener("click", async () => {
-      if (!window.confirm("Confirmá solo si ya realizaste la delegación formal del servicio WSFE en ARCA para esta CUIT emisora.")) return;
+      const profile = profileForCurrentForm();
+      if (!profile || profile.mode !== "delegated") {
+        setStatus("Seleccioná y guardá primero un perfil de operador delegado.", "error");
+        return;
+      }
+      if (!window.confirm("Confirmá solo si ya realizaste y fue aceptada la delegación formal del servicio WSFE en ARCA para esta CUIT emisora.")) return;
       beginSetupOperation("connection", "Confirmando delegación…", "Registrando la confirmación de la delegación en StockArMobile…");
       setButtonBusy(confirmButton, "Confirmando…");
       try {
         await api("/delegacion/confirmar", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({confirm: true})
+          body: JSON.stringify({confirm: true, connection_id: profile.id})
         });
         await finishSetupOperation("Delegación marcada como confirmada en StockArMobile. La autorización formal debe seguir vigente en ARCA.");
       } catch (error) {
@@ -1210,10 +1224,19 @@
 
     document.getElementById("arca-test-connection").addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil que querés probar o elegilo desde la lista.", "error");
+        return;
+      }
       beginSetupOperation("authentication", "Probando WSAA y WSFEv1…", "Conectando con el ambiente de homologación: autenticación WSAA y consulta de WSFEv1…");
       setButtonBusy(button, "Consultando ARCA…");
       try {
-        const data = await api("/probar", {method: "POST"});
+        const data = await api("/probar", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({connection_id: profile.id})
+        });
         const details = data.message + " Ambiente: " + data.environment + " · Puntos detectados: " + data.available_points_count + ".";
         await finishSetupOperation(data.points_query_warning ? details + " " + data.points_query_warning : details, data.points_query_warning ? "warning" : "success");
       } catch (error) {
@@ -1225,6 +1248,11 @@
 
     document.getElementById("arca-verify-homologation-pos").addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil de homologación que querés verificar.", "error");
+        return;
+      }
       const input = document.getElementById("arca-homologation-pos-number");
       const posNumber = Number(input.value);
       verifiedHomologationPosNumber = null;
@@ -1243,7 +1271,7 @@
         const data = await api("/puntos-de-venta/verificar-homologacion", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({pos_number: posNumber})
+          body: JSON.stringify({connection_id: profile.id, pos_number: posNumber})
         });
         verifiedHomologationPosNumber = posNumber;
         registerHomologationPosButton.classList.remove("d-none");
@@ -1262,6 +1290,11 @@
 
     registerHomologationPosButton.addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil de homologación que querés registrar.", "error");
+        return;
+      }
       const input = document.getElementById("arca-homologation-pos-number");
       const posNumber = Number(input.value);
       if (verifiedHomologationPosNumber !== posNumber || environmentSelect.value !== "homologacion") {
@@ -1276,7 +1309,7 @@
         const data = await api("/puntos-de-venta/registrar-verificado-homologacion", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({pos_number: posNumber})
+          body: JSON.stringify({connection_id: profile.id, pos_number: posNumber})
         });
         verifiedHomologationPosNumber = null;
         registerHomologationPosButton.classList.add("d-none");
@@ -1290,10 +1323,19 @@
 
     document.getElementById("arca-sync-pos").addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil que querés sincronizar.", "error");
+        return;
+      }
       beginSetupOperation("points", "Sincronizando puntos…", "Consultando en ARCA los puntos de venta habilitados…");
       setButtonBusy(button, "Sincronizando…");
       try {
-        const data = await api("/puntos-de-venta/sincronizar", {method: "POST"});
+        const data = await api("/puntos-de-venta/sincronizar", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({connection_id: profile.id})
+        });
         if (data.no_points_available) {
           await finishSetupOperation(data.warning, "warning");
         } else {
@@ -1308,12 +1350,21 @@
 
     document.getElementById("arca-sync-export-pos")?.addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil que querés consultar.", "error");
+        return;
+      }
       const originalText = button.textContent;
       button.disabled = true;
       button.textContent = "Consultando WSFEXv1…";
       setStatus("Consultando en ARCA los puntos de exportación FEEWS. No se modificarán los puntos domésticos.", "info");
       try {
-        const data = await api("/exportacion/puntos-de-venta/sincronizar", {method: "POST"});
+        const data = await api("/exportacion/puntos-de-venta/sincronizar", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({connection_id: profile.id})
+        });
         await refresh();
         if (data.no_points_available) {
           setStatus(data.warning || "WSFEXv1 no devolvió puntos FEEWS; se conservaron las asignaciones locales.", "warning");
@@ -1345,7 +1396,10 @@
       }
     });
 
-    modeSelect.addEventListener("change", updateCredentialModeView);
+    modeSelect.addEventListener("change", () => {
+      updateCredentialModeView();
+      updateHomologationPosCheckView();
+    });
     environmentSelect.addEventListener("change", updateHomologationPosCheckView);
     updateCredentialModeView();
     updateHomologationPosCheckView();
