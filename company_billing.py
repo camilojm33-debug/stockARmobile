@@ -8152,6 +8152,11 @@ def arca_fiscal_export_parameters():
     from services.fiscal.wsfexv1_client import WSFEXv1Client, extract_fex_block
 
     company_id = getattr(current_user, "company_id", None)
+    raw_connection_id = request.args.get("connection_id")
+    try:
+        connection_id = int(raw_connection_id) if raw_connection_id not in (None, "") else None
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "El perfil ARCA indicado no es válido."}), 400
     quote_date = str(request.args.get("quote_date") or "").strip()
     if len(quote_date) != 8 or not quote_date.isdigit():
         return jsonify({
@@ -8159,7 +8164,9 @@ def arca_fiscal_export_parameters():
             "error": "Indicá quote_date con formato AAAAMMDD para consultar los catálogos oficiales de WSFEXv1.",
         }), 400
     try:
-        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        _company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         ticket = get_or_refresh_ticket(
             db.session, company_id=company_id, connection=connection,
