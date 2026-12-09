@@ -1,0 +1,98 @@
+"""Allow independent own/delegated ARCA profiles per tenant.
+
+Revision ID: 20261209_01_fiscal_dual_connections
+Revises: 20261206_01_wsfex_export_pos
+"""
+from alembic import op
+import sqlalchemy as sa
+
+revision = "20261209_01_fiscal_dual_connections"
+down_revision = "20261206_01_wsfex_export_pos"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    columns = {item["name"] for item in inspector.get_columns("fiscal_connections")}
+    if "is_selected" not in columns:
+        op.add_column(
+            "fiscal_connections",
+            sa.Column("is_selected", sa.Boolean(), nullable=False, server_default=sa.false()),
+        )
+    # The pre-migration design permitted one row per company. Preserve it as
+    # the selected profile before allowing additional mode/environment rows.
+    bind.execute(sa.text("UPDATE fiscal_connections SET is_selected = TRUE WHERE is_selected = FALSE"))
+
+    inspector = sa.inspect(bind)
+    unique_constraints = inspector.get_unique_constraints("fiscal_connections")
+    unique_indexes = inspector.get_indexes("fiscal_connections")
+    if bind.dialect.name == "postgresql":
+        if any(item.get("name") == "uq_fiscal_connections_company" for item in unique_constraints):
+            op.drop_constraint("uq_fiscal_connections_company", "fiscal_connections", type_="unique")
+        if not any(item.get("name") == "uq_fiscal_connection_company_mode_env" for item in sa.inspect(bind).get_unique_constraints("fiscal_connections")):
+            op.create_unique_constraint(
+                "uq_fiscal_connection_company_mode_env",
+                "fiscal_connections",
+                ["company_id", "mode", "environment"],
+            )
+        if not any(item.get("name") == "uq_fiscal_connection_selected_company" for item in sa.inspect(bind).get_indexes("fiscal_connections")):
+            op.create_index(
+                "uq_fiscal_connection_selected_company",
+                "fiscal_connections",
+                ["company_id"],
+                unique=True,
+                postgresql_where=sa.text("is_selected IS TRUE"),
+            )
+    elif bind.dialect.name == "sqlite":
+        with op.batch_alter_table("fiscal_connections") as batch:
+            if any(item.get("name") == "uq_fiscal_connections_company" for item in unique_constraints):
+                batch.drop_constraint("uq_fiscal_connections_company", type_="unique")
+            if not any(item.get("name") == "uq_fiscal_connection_company_mode_env" for item in unique_constraints):
+                batch.create_unique_constraint(
+                    "uq_fiscal_connection_company_mode_env",
+                    ["company_id", "mode", "environment"],
+                )
+        if not any(item.get("name") == "uq_fiscal_connection_selected_company" for item in sa.inspect(bind).get_indexes("fiscal_connections")):
+            op.create_index(
+                "uq_fiscal_connection_selected_company",
+                "fiscal_connections",
+                ["company_id"],
+                unique=True,
+                sqlite_where=sa.text("is_selected = 1"),
+            )
+    else:
+        raise RuntimeError(f"El motor {bind.dialect.name} no admite perfiles fiscales múltiples.")
+
+
+def downgrade():
+    bind = op.get_bind()
+    duplicate_companies = bind.execute(sa.text(
+        "SELECT COUNT(*) FROM (SELECT company_id FROM fiscal_connections "
+        "GROUP BY company_id HAVING COUNT(*) > 1) AS duplicates"
+    )).scalar_one()
+    if duplicate_companies:
+        raise RuntimeError(
+            "No se puede revertir a una conexión fiscal por empresa mientras existan perfiles adicionales. "
+            "No se eliminó ni fusionó ningún perfil."
+        )
+    if bind.dialect.name == "postgresql":
+        indexes = {item.get("name") for item in sa.inspect(bind).get_indexes("fiscal_connections")}
+        if "uq_fiscal_connection_selected_company" in indexes:
+            op.drop_index("uq_fiscal_connection_selected_company", table_name="fiscal_connections")
+        constraints = sa.inspect(bind).get_unique_constraints("fiscal_connections")
+        if any(item.get("name") == "uq_fiscal_connection_company_mode_env" for item in constraints):
+            op.drop_constraint("uq_fiscal_connection_company_mode_env", "fiscal_connections", type_="unique")
+        op.create_unique_constraint("uq_fiscal_connections_company", "fiscal_connections", ["company_id"])
+        op.drop_column("fiscal_connections", "is_selected")
+    elif bind.dialect.name == "sqlite":
+        indexes = {item.get("name") for item in sa.inspect(bind).get_indexes("fiscal_connections")}
+        if "uq_fiscal_connection_selected_company" in indexes:
+            op.drop_index("uq_fiscal_connection_selected_company", table_name="fiscal_connections")
+        with op.batch_alter_table("fiscal_connections") as batch:
+            batch.drop_constraint("uq_fiscal_connection_company_mode_env", type_="unique")
+            batch.create_unique_constraint("uq_fiscal_connections_company", ["company_id"])
+            batch.drop_column("is_selected")
+    else:
+        raise RuntimeError(f"El motor {bind.dialect.name} no admite esta reversión.")
