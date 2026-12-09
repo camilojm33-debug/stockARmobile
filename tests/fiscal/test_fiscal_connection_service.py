@@ -16,6 +16,7 @@ from services.fiscal.connection_service import (
     expected_certificate_cuit,
     load_credentials,
     resolve_connection,
+    select_connection,
     store_credentials,
 )
 from services.fiscal.exceptions import (
@@ -96,28 +97,41 @@ def test_existing_production_connection_cannot_be_used_when_flag_is_disabled(app
         resolve_connection(company_id=company.id, require_ready=True)
 
 
-def test_preflight_lock_blocks_connection_and_credential_changes(app, monkeypatch):
+def test_preflight_lock_preserves_existing_profile_and_blocks_profile_switch(app, monkeypatch):
     monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
     company = _company("Conexión en emisión", "20-12345678-6")
-    connection = configure_connection(
+    own = configure_connection(
         db.session, company=company, user_id=None, mode="own", environment="homologacion"
     )
-    connection.issuance_lock_key = "in-flight"
-    connection.issuance_lock_acquired_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    own.issuance_lock_key = "in-flight"
+    own.issuance_lock_acquired_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.session.commit()
 
     monkeypatch.setenv("ARCA_OPERATOR_CUIT", "30-76543210-9")
-    with pytest.raises(FiscalConfigurationError, match="emisión"):
-        configure_connection(
-            db.session, company=company, user_id=None, mode="delegated",
-            environment="homologacion",
-        )
+    operator_certificate, operator_key = _set_operator_secret_env(monkeypatch, "30-76543210-9")
+    delegated = configure_connection(
+        db.session, company=company, user_id=None, mode="delegated",
+        environment="homologacion",
+    )
+    db.session.commit()
+
+    assert delegated.id != own.id
+    assert own.is_selected is True
+    assert delegated.is_selected is False
+    assert own.issuance_lock_key == "in-flight"
+    confirm_delegation(db.session, company_id=company.id, connection_id=delegated.id)
+    db.session.commit()
+
+    with pytest.raises(FiscalConfigurationError, match="emisión en curso"):
+        select_connection(db.session, company_id=company.id, connection_id=delegated.id)
+
     certificate, private_key = _make_certificate("20-12345678-6")
     with pytest.raises(FiscalConfigurationError, match="emisión"):
         store_credentials(
-            db.session, company_id=company.id, connection_id=connection.id,
+            db.session, company_id=company.id, connection_id=own.id,
             certificate_pem=certificate, private_key_pem=private_key,
         )
+    assert operator_certificate and operator_key
 
 
 def test_own_connection_uses_company_cuit_as_issuer(app):
@@ -285,24 +299,24 @@ def test_delegated_connection_rejects_certificate_with_tenant_cuit_instead_of_op
         load_credentials(company_id=company.id, connection_id=connection.id)
 
 
-def test_changing_environment_invalidates_old_certificate_and_ticket(app, monkeypatch):
+def test_configuring_another_environment_creates_a_separate_profile_and_preserves_credentials(app, monkeypatch):
     monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
     monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
-    company = _company("Comercio cambio ambiente", "20-12345678-6")
-    connection = configure_connection(
+    company = _company("Comercio con perfiles separados", "20-12345678-6")
+    homologation = configure_connection(
         db.session, company=company, user_id=None, mode="own", environment="homologacion"
     )
     certificate, private_key = _make_certificate("20-12345678-6")
     store_credentials(
         db.session,
         company_id=company.id,
-        connection_id=connection.id,
+        connection_id=homologation.id,
         certificate_pem=certificate,
         private_key_pem=private_key,
     )
     db.session.add(FiscalAuthTicket(
         company_id=company.id,
-        connection_id=connection.id,
+        connection_id=homologation.id,
         environment="homologacion",
         service_name="wsfe",
         encrypted_token=b"token",
@@ -312,13 +326,103 @@ def test_changing_environment_invalidates_old_certificate_and_ticket(app, monkey
     ))
     db.session.commit()
 
-    updated = configure_connection(
+    production = configure_connection(
         db.session, company=company, user_id=None, mode="own", environment="produccion"
     )
     db.session.commit()
 
-    assert updated.environment == "produccion"
-    assert updated.status == "pending_credentials"
-    assert updated.delegation_confirmed_at is None
-    assert FiscalCredential.query.filter_by(company_id=company.id, connection_id=connection.id).count() == 0
-    assert FiscalAuthTicket.query.filter_by(company_id=company.id, connection_id=connection.id).count() == 0
+    assert production.id != homologation.id
+    assert production.environment == "produccion"
+    assert production.status == "pending_credentials"
+    assert production.is_selected is False
+    assert homologation.is_selected is True
+    assert FiscalCredential.query.filter_by(company_id=company.id, connection_id=homologation.id).count() == 1
+    assert FiscalAuthTicket.query.filter_by(company_id=company.id, connection_id=homologation.id).count() == 1
+
+
+
+def test_own_and_delegated_profiles_coexist_without_sharing_credentials_or_tickets(app, monkeypatch):
+    monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
+    company = _company("Comercio con ambos perfiles", "20-12345678-6")
+    own = configure_connection(
+        db.session, company=company, user_id=None, mode="own", environment="homologacion"
+    )
+    own_certificate, own_key = _make_certificate("20-12345678-6")
+    own_credential = store_credentials(
+        db.session,
+        company_id=company.id,
+        connection_id=own.id,
+        certificate_pem=own_certificate,
+        private_key_pem=own_key,
+    )
+    db.session.commit()
+
+    operator_certificate, operator_key = _set_operator_secret_env(monkeypatch, "30-76543210-9")
+    delegated = configure_connection(
+        db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
+    )
+    db.session.commit()
+    assert own.is_selected is True
+    assert delegated.is_selected is False
+    assert own.id != delegated.id
+
+    confirm_delegation(db.session, company_id=company.id, connection_id=delegated.id)
+    db.session.commit()
+
+    own_loaded = load_credentials(company_id=company.id, connection_id=own.id)
+    delegated_loaded = load_credentials(company_id=company.id, connection_id=delegated.id)
+    assert own_loaded["certificate_pem"] == own_certificate.encode("ascii")
+    assert own_loaded["private_key_pem"] == own_key.encode("ascii")
+    assert delegated_loaded["certificate_pem"] == operator_certificate.encode("ascii")
+    assert delegated_loaded["private_key_pem"] == operator_key.encode("ascii")
+    assert FiscalCredential.query.filter_by(company_id=company.id, connection_id=own.id).count() == 1
+    assert FiscalCredential.query.filter_by(company_id=company.id, connection_id=delegated.id).count() == 0
+    assert own_credential.certificate_cuit == own.issuer_cuit
+    assert own.issuer_cuit == delegated.issuer_cuit
+    assert own.operator_cuit is None
+    assert delegated.operator_cuit == "30765432109"
+
+    selected = select_connection(db.session, company_id=company.id, connection_id=delegated.id)
+    db.session.commit()
+    assert selected.id == delegated.id
+    assert delegated.is_selected is True
+    assert own.is_selected is False
+    assert load_credentials(company_id=company.id, connection_id=own.id)["certificate_cuit"] if "certificate_cuit" in load_credentials(company_id=company.id, connection_id=own.id) else own_loaded["fingerprint"]
+
+
+def test_selecting_another_profile_is_blocked_while_an_unresolved_attempt_exists(app, monkeypatch):
+    from app import FiscalDocument
+
+    monkeypatch.setenv("ARCA_OPERATOR_CUIT", "30-76543210-9")
+    certificate, private_key = _set_operator_secret_env(monkeypatch, "30-76543210-9")
+    company = _company("Comercio con intento sin conciliar", "20-12345678-6")
+    own = configure_connection(
+        db.session, company=company, user_id=None, mode="own", environment="homologacion"
+    )
+    delegated = configure_connection(
+        db.session, company=company, user_id=None, mode="delegated", environment="homologacion"
+    )
+    confirm_delegation(db.session, company_id=company.id, connection_id=delegated.id)
+    db.session.add(FiscalDocument(
+        company_id=company.id,
+        connection_id=own.id,
+        source_type="sale",
+        source_id=321,
+        idempotency_key="own-pending-123",
+        issuer_cuit=own.issuer_cuit,
+        environment="homologacion",
+        cbte_tipo=11,
+        pos_number=3,
+        cbte_number=2,
+        status="unknown",
+        total_amount=100,
+        request_fingerprint="b" * 64,
+    ))
+    db.session.commit()
+    with pytest.raises(FiscalConfigurationError, match="pendiente o indeterminado"):
+        select_connection(db.session, company_id=company.id, connection_id=delegated.id)
+    assert own.is_selected is True
+    assert delegated.is_selected is False
+    assert certificate and private_key
+    assert FiscalCredential.query.filter_by(company_id=company.id, connection_id=production.id).count() == 0
+    assert resolve_connection(company_id=company.id, require_ready=False)[1].id == homologation.id
