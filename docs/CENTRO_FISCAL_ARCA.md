@@ -40,4 +40,4 @@ Solamente un perfil puede quedar **seleccionado para emitir** nuevas operaciones
 
 El cambio entre certificado propio y operador delegado no elimina credenciales, tickets ni puntos de venta del perfil anterior. Las autorizaciones y notas históricas permanecen ligadas al perfil que realizó la operación original.
 
-La migración `20261209_01_fiscal_dual_connections` conserva como seleccionado el perfil único que ya existía. La numeración activa se protege por identidad fiscal (CUIT, ambiente, tipo, punto de venta y número), no por el certificado utilizado, para evitar duplicados al alternar modalidades.
+La migración `20261209_01_fiscal_dual` conserva como seleccionado el perfil único que ya existía. La numeración activa se protege por identidad fiscal (CUIT, ambiente, tipo, punto de venta y número), no por el certificado utilizado, para evitar duplicados al alternar modalidades.
