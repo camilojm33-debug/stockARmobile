@@ -6,7 +6,7 @@ Revises: 20261206_01_wsfex_export_pos
 from alembic import op
 import sqlalchemy as sa
 
-revision = "20261209_01_fiscal_dual_connections"
+revision = "20261209_01_fiscal_dual"
 down_revision = "20261206_01_wsfex_export_pos"
 branch_labels = None
 depends_on = None
