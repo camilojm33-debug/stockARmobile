@@ -496,10 +496,12 @@ class BusinessBillingService:
         # Fiscal documents belong to the issuer, not to the currently selected
         # credential profile. Keep dashboard totals and duplicate suppression
         # correct when an administrator switches between own/delegated profiles.
+        # Any ARCA authorization closes the sale's pending state, including
+        # homologation test invoices. Homologation documents still do not count
+        # as production revenue below.
         authorized_fiscal_sale_query = (
             FiscalDocument.query.filter_by(
                 company_id=company_id,
-                environment="produccion",
                 source_type="sale",
                 status="authorized",
             ).with_entities(FiscalDocument.source_id)
