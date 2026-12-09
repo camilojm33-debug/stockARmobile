@@ -68,7 +68,7 @@ El estado devuelve todos los perfiles sin exponer tokens, firmas o claves privad
 
 La modalidad delegada sigue consumiendo el certificado y la clave del operador desde secretos de Render. La confirmación de delegación en StockArMobile es un registro administrativo posterior a la delegación y aceptación formal en ARCA; la aplicación no consulta automáticamente el Administrador de Relaciones.
 
-La migración `20261209_01_fiscal_dual_connections` conserva el perfil existente como seleccionado, añade perfiles adicionales sin eliminar el certificado propio y cambia la defensa de numeración activa a una clave global por CUIT emisora, ambiente, tipo, punto de venta y número. La migración aborta si detecta números no rechazados duplicados; no reescribe ni elimina intentos.
+La migración `20261209_01_fiscal_dual` conserva el perfil existente como seleccionado, añade perfiles adicionales sin eliminar el certificado propio y cambia la defensa de numeración activa a una clave global por CUIT emisora, ambiente, tipo, punto de venta y número. La migración aborta si detecta números no rechazados duplicados; no reescribe ni elimina intentos.
 
 Para alternar perfiles, el Centro fiscal ofrece **Probar conexión** en cada tarjeta y **Usar para emitir** solo para perfiles listos. Facturas y ajustes históricos siguen ligados al perfil de origen. La emisión real de producción continúa sujeta a su bloqueo y habilitación independiente.
 
