@@ -83,6 +83,21 @@
           <div class="col-md-4"><label class="form-label">Ingresos Brutos</label><input class="form-control" name="gross_income" maxlength="80" value="{{ fiscal.gross_income or '' }}"></div>
           <div class="col-md-4"><label class="form-label">Jurisdicción</label><input class="form-control" name="jurisdiction" maxlength="120" value="{{ fiscal.jurisdiction or '' }}"></div>
           <div class="col-md-4"><label class="form-label">Sucursal emisora predeterminada</label><input class="form-control" name="branch_name" maxlength="80" value="{{ fiscal.branch_name or 'Casa central' }}"></div>
+          <div class="col-12"><label class="form-label">Datos fiscales complementarios</label><textarea class="form-control" name="additional_data" rows="2" maxlength="2000">{{ fiscal.additional_data or '' }}</textarea></div>
+          <div class="col-12">
+            <label class="form-label fw-semibold">Tipos de documentos habilitados</label>
+            <div class="row g-2">
+              {% for doc_key, doc_label in document_types %}
+              <div class="col-md-4 col-lg-3">
+                <label class="form-check border rounded p-2 ps-5 h-100">
+                  <input class="form-check-input" type="checkbox" name="doc_{{ doc_key }}" value="1" {% if billing_config.documents_enabled.get(doc_key) %}checked{% endif %}>
+                  <span class="form-check-label">{{ doc_label }}</span>
+                </label>
+              </div>
+              {% endfor %}
+            </div>
+            <div class="form-text">Estas preferencias se comparten con el módulo de facturación del comercio. No modifican documentos ya emitidos ni numeraciones fiscales históricas.</div>
+          </div>
           <div class="col-12"><label class="form-label">Motivo del cambio</label><input class="form-control" name="reason" maxlength="500" minlength="5" required placeholder="Ej.: actualización según constancia de inscripción vigente"></div>
           <div class="col-12 d-flex flex-wrap justify-content-between align-items-center gap-2">
             <small class="text-muted">Cambiar el CUIT actualiza los perfiles existentes, invalida credenciales/tickets y se bloquea si hay comprobantes sin conciliar.</small>
