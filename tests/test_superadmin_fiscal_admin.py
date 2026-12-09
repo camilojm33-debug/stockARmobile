@@ -63,6 +63,8 @@ def test_superadmin_fiscal_editor_updates_shared_company_billing_data_and_audit(
             "gross_income": "123-456789-0",
             "jurisdiction": "Chaco",
             "branch_name": "Casa central",
+            "additional_data": "Datos tributarios adicionales verificados.",
+            "doc_factura_b": "1",
         },
     )
     assert response.status_code == 302
@@ -80,6 +82,8 @@ def test_superadmin_fiscal_editor_updates_shared_company_billing_data_and_audit(
         assert fiscal["activity_start"] == "2024-01-10"
         assert fiscal["gross_income"] == "123-456789-0"
         assert fiscal["jurisdiction"] == "Chaco"
+        assert fiscal["additional_data"] == "Datos tributarios adicionales verificados."
+        assert BusinessBillingService.load_config(company)["documents_enabled"]["factura_b"] is True
         row = AuditLog.query.filter_by(action="superadmin_fiscal_profile_updated", company_id=company_id).first()
         assert row is not None
         changes = json.loads(row.detail)["changes"]
