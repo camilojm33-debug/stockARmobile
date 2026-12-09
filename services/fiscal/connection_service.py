@@ -334,6 +334,17 @@ def select_connection(db_session, *, company_id: int, connection_id: int):
         raise FiscalConfigurationError(
             "No se puede cambiar el perfil activo mientras exista un comprobante pendiente o indeterminado para esta CUIT y ambiente. Primero conciliá ese intento con ARCA."
         )
+    from app import FiscalAuthTicket
+    active_ticket = FiscalAuthTicket.query.filter_by(
+        company_id=company.id,
+        connection_id=target.id,
+        environment=target.environment,
+        service_name=target.service_name,
+    ).filter(FiscalAuthTicket.expires_at > _utcnow_naive()).first()
+    if active_ticket is None:
+        raise FiscalConfigurationError(
+            "Antes de seleccionar este perfil, probá su conexión WSAA/WSFEv1 y verificá que ARCA devuelva un ticket vigente."
+        )
     # Drop the previous partial-unique-index entry before setting the new
     # selected profile. Flushing both phases avoids transient unique violations
     # when the target row sorts before the previously selected row by primary key.
