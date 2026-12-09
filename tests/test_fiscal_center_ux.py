@@ -172,3 +172,31 @@ def test_pending_sale_receiver_refresh_can_relink_to_selected_active_client_and_
     assert 'name="client_id"' in template
     assert "Actualizar cliente y datos fiscales" in template
     assert "No se modificarán productos, cantidades, importes, caja ni stock" in template
+
+
+
+def test_fiscal_center_exposes_independent_own_and_delegated_profiles():
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+    source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
+
+    assert 'id="arca-connection-profiles"' in template
+    assert "renderProfiles(data.connections || [])" in template
+    assert 'api("/conexion/seleccionar"' in template
+    assert 'body: JSON.stringify({connection_id: profile.id})' in template
+    assert 'mode: document.getElementById("arca-mode").value' in template
+    assert "Los perfiles anteriores se conservaron" in template
+    assert '@bp.post("/facturacion/arca/api/conexion/seleccionar")' in source
+    assert "connection_id=connection_id" in source
+    assert '"connections": profiles' in source
+    assert '"is_selected": bool(profile.is_selected)' in source
+
+
+def test_profile_switch_is_blocked_while_documents_are_unresolved():
+    source = (ROOT / "services/fiscal/connection_service.py").read_text(encoding="utf-8")
+    start = source.index("def select_connection(")
+    end = source.index("\n\ndef load_credentials", start)
+    route = source[start:end]
+
+    assert "issuance_lock_key" in route
+    assert 'FiscalDocument.status.in_({"pending", "unknown"})' in route
+    assert "profile.is_selected = profile.id == target.id" in route
