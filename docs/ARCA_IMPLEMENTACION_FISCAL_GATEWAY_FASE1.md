@@ -60,6 +60,18 @@ No se mostró ni copió el CAE completo. Luego se ejecutó desde Render Shell un
 
 ARCA está implementado y desplegado. La venta 819 quedó conciliada de extremo a extremo en homologación: documento persistido `authorized` y consulta independiente `FECompConsultar` coincidente con ARCA. El commit funcional y la documentación operativa previa tienen despliegues live y sus suites asociadas finalizaron correctamente. La homologación integral todavía requiere completar la matriz de comprobantes/casos A/B/C aplicables y revisar resultados con el responsable fiscal. Para producción siguen pendientes la confirmación del valor efectivo de `ARCA_PRODUCTION_ENABLED`, las credenciales y habilitaciones productivas y la aprobación tributaria independiente. Mantener producción deshabilitada hasta cumplirlos.
 
+## Perfiles propios y delegados — actualización 9 de diciembre de 2026
+
+La arquitectura ahora permite mantener perfiles ARCA separados por empresa, modalidad y ambiente: certificado propio y certificado de operador delegado. Cada perfil mantiene identidad de conexión, credenciales/tickets, estado de autenticación, puntos de venta domésticos y puntos FEEWS independientes. Solo un perfil puede estar seleccionado para nuevas emisiones.
+
+El estado devuelve todos los perfiles sin exponer tokens, firmas o claves privadas. Se puede ejecutar una prueba WSAA/WSFEv1 con un `connection_id` concreto sin cambiar el perfil seleccionado. La selección exige que el perfil esté listo y se bloquea si hay una emisión activa o un comprobante pendiente/indeterminado para la misma CUIT y ambiente.
+
+La modalidad delegada sigue consumiendo el certificado y la clave del operador desde secretos de Render. La confirmación de delegación en StockArMobile es un registro administrativo posterior a la delegación y aceptación formal en ARCA; la aplicación no consulta automáticamente el Administrador de Relaciones.
+
+La migración `20261209_01_fiscal_dual_connections` conserva el perfil existente como seleccionado, añade perfiles adicionales sin eliminar el certificado propio y cambia la defensa de numeración activa a una clave global por CUIT emisora, ambiente, tipo, punto de venta y número. La migración aborta si detecta números no rechazados duplicados; no reescribe ni elimina intentos.
+
+Para alternar perfiles, el Centro fiscal ofrece **Probar conexión** en cada tarjeta y **Usar para emitir** solo para perfiles listos. Facturas y ajustes históricos siguen ligados al perfil de origen. La emisión real de producción continúa sujeta a su bloqueo y habilitación independiente.
+
 ## Identidad fiscal y modalidades
 
 Cada conexión pertenece a una única empresa StockArMobile (`company_id`). El CUIT emisor se obtiene del CUIT fiscal del comercio y se vuelve a validar antes de cada operación.
