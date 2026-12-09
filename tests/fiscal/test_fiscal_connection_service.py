@@ -367,6 +367,19 @@ def test_own_and_delegated_profiles_coexist_without_sharing_credentials_or_ticke
     assert own.id != delegated.id
 
     confirm_delegation(db.session, company_id=company.id, connection_id=delegated.id)
+    expiry = datetime.utcnow() + timedelta(minutes=10)
+    db.session.add_all([
+        FiscalAuthTicket(
+            company_id=company.id, connection_id=own.id, environment="homologacion",
+            service_name="wsfe", encrypted_token=b"own-token", encrypted_sign=b"own-sign",
+            key_version="v1", expires_at=expiry,
+        ),
+        FiscalAuthTicket(
+            company_id=company.id, connection_id=delegated.id, environment="homologacion",
+            service_name="wsfe", encrypted_token=b"delegated-token", encrypted_sign=b"delegated-sign",
+            key_version="render-secret", expires_at=expiry,
+        ),
+    ])
     db.session.commit()
 
     own_loaded = load_credentials(company_id=company.id, connection_id=own.id)
@@ -388,6 +401,13 @@ def test_own_and_delegated_profiles_coexist_without_sharing_credentials_or_ticke
     assert delegated.is_selected is True
     assert own.is_selected is False
     assert own_loaded["fingerprint"] == own_credential.certificate_fingerprint
+
+    selected_back = select_connection(db.session, company_id=company.id, connection_id=own.id)
+    db.session.commit()
+    assert selected_back.id == own.id
+    assert own.is_selected is True
+    assert delegated.is_selected is False
+    assert load_credentials(company_id=company.id, connection_id=delegated.id)["certificate_pem"] == operator_certificate.encode("ascii")
 
 
 def test_selecting_another_profile_is_blocked_while_an_unresolved_attempt_exists(app, monkeypatch):
