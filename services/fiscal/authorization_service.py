@@ -427,7 +427,15 @@ class FiscalAuthorizationService:
         wsaa_client=None,
         wsfe_client_factory=None,
     ):
-        _, connection = resolve_connection(company_id=company_id, require_ready=False)
+        from app import FiscalConnection
+        _, selected = resolve_connection(company_id=company_id, require_ready=False)
+        # Hold the selected profile row through the preflight phase. A profile
+        # switch takes the same row locks and cannot race a pending authorization.
+        connection = FiscalConnection.query.filter_by(
+            id=selected.id, company_id=company_id
+        ).populate_existing().with_for_update().first()
+        if connection is None:
+            raise FiscalTenantError("El perfil fiscal dejó de pertenecer a esta empresa.")
         identity = (connection.issuer_cuit, connection.environment, int(pos_number), int(cbte_tipo))
         with _postgres_issuance_process_guard(db_session, connection.id, identity=identity) as acquired:
             if not acquired:
@@ -437,6 +445,7 @@ class FiscalAuthorizationService:
             return FiscalAuthorizationService._authorize_locked(
                 db_session,
                 company_id=company_id,
+                connection_id=connection.id,
                 pos_number=pos_number,
                 cbte_tipo=cbte_tipo,
                 payload=payload,
@@ -679,6 +688,7 @@ class FiscalAuthorizationService:
         source_id: int | None = None,
         branch_id: int | None = None,
         total_amount: Decimal | str | int,
+        connection_id: int | None = None,
         wsaa_client=None,
         wsfe_client_factory=None,
     ):
@@ -687,7 +697,9 @@ class FiscalAuthorizationService:
         key = (idempotency_key or "").strip()
         if not key or len(key) > 128:
             raise FiscalAuthorizationError("Se requiere una clave de idempotencia de hasta 128 caracteres.")
-        company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
         issuer_cuit = connection.issuer_cuit
         connection_identity = (connection.mode, connection.environment, connection.issuer_cuit, connection.operator_cuit, connection.status)
         existing = FiscalDocument.query.filter_by(company_id=company_id, idempotency_key=key).first()
@@ -748,6 +760,22 @@ class FiscalAuthorizationService:
                 return existing
             raise FiscalAuthorizationUnknown(
                 "ARCA todavía no confirma el comprobante. Se conservó el intento y no se enviará otra vez automáticamente."
+            )
+
+        # Own and delegated profiles share ARCA's numbering sequence. An unresolved
+        # attempt through either profile (or another tenant with the same issuer CUIT)
+        # blocks a new number until it is reconciled.
+        unresolved_identity_attempt = FiscalDocument.query.filter(
+            FiscalDocument.issuer_cuit == issuer_cuit,
+            FiscalDocument.environment == connection.environment,
+            FiscalDocument.pos_number == int(pos_number),
+            FiscalDocument.cbte_tipo == int(cbte_tipo),
+            FiscalDocument.status.in_({"pending", "unknown"}),
+        ).first()
+        if unresolved_identity_attempt is not None:
+            raise FiscalAuthorizationUnknown(
+                "Existe un comprobante pendiente o indeterminado para esta CUIT, ambiente, punto de venta y tipo. "
+                "Conciliá ese intento antes de emitir desde otro perfil."
             )
 
         if branch_id is not None:
