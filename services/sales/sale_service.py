@@ -89,8 +89,10 @@ class SaleService:
         if company_id is None or sale_id is None:
             return
 
-        connection = FiscalConnection.query.filter_by(company_id=company_id).first()
-        if connection is not None and connection.issuance_lock_key:
+        connections = FiscalConnection.query.filter_by(company_id=company_id).all()
+        for connection in connections:
+            if not connection.issuance_lock_key:
+                continue
             acquired_at = connection.issuance_lock_acquired_at
             lock_age = datetime.now(timezone.utc).replace(tzinfo=None) - acquired_at if acquired_at else timedelta.max
             lock_document = FiscalDocument.query.filter_by(
