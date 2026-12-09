@@ -8263,7 +8263,7 @@ def arca_fiscal_issue_export_sale(sale_id):
     import hashlib
     import json
     from decimal import Decimal
-    from app import Company, FiscalDocument, FiscalExportPointOfSale, Sale, db
+    from app import Company, FiscalConnection, FiscalDocument, FiscalExportPointOfSale, Sale, db
     from services.fiscal.connection_service import resolve_connection
     from services.fiscal.exceptions import FiscalAuthorizationUnknown, FiscalError
     from services.fiscal.export_authorization_service import FiscalExportAuthorizationService
@@ -8280,9 +8280,15 @@ def arca_fiscal_issue_export_sale(sale_id):
     payload_in = request.get_json(silent=True) or {}
 
     try:
-        _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
+        _tenant, selected_profile = resolve_connection(company_id=company.id, require_ready=False)
         authorized_document = FiscalDocument.query.filter_by(
-            company_id=company.id, source_type="sale", source_id=sale.id, status="authorized"
+            company_id=company.id,
+            issuer_cuit=selected_profile.issuer_cuit,
+            environment=selected_profile.environment,
+            source_type="sale",
+            source_id=sale.id,
+            cbte_tipo=19,
+            status="authorized",
         ).order_by(FiscalDocument.id.desc()).first()
         if authorized_document is not None:
             return jsonify({
@@ -8296,6 +8302,8 @@ def arca_fiscal_issue_export_sale(sale_id):
         pending_document = (
             FiscalDocument.query.filter(
                 FiscalDocument.company_id == company.id,
+                FiscalDocument.issuer_cuit == selected_profile.issuer_cuit,
+                FiscalDocument.environment == selected_profile.environment,
                 FiscalDocument.source_type == "sale",
                 FiscalDocument.source_id == sale.id,
                 FiscalDocument.status.in_({"pending", "unknown"}),
@@ -8309,20 +8317,23 @@ def arca_fiscal_issue_export_sale(sale_id):
                     "La venta tiene un intento fiscal doméstico pendiente o indeterminado. "
                     "Primero conciliá ese intento con WSFEv1; no se inició una Factura E."
                 )
-            if (
-                pending_document.connection_id != connection.id
-                or pending_document.environment != connection.environment
-            ):
-                raise FiscalError(
-                    "La Factura E pendiente pertenece a otra conexión o ambiente. "
-                    "Restaurá esa conexión para conciliar el intento original."
-                )
+            original_connection = FiscalConnection.query.filter_by(
+                id=pending_document.connection_id, company_id=company.id
+            ).first()
+            if original_connection is None:
+                raise FiscalError("No se encontró el perfil que originó la Factura E pendiente.")
+            resolve_connection(
+                company_id=company.id,
+                connection_id=original_connection.id,
+                require_ready=True,
+            )
             stored_payload = json.loads(pending_document.request_payload_json or "{}")
             if not isinstance(stored_payload, dict) or not stored_payload:
                 raise FiscalError("El intento pendiente no conserva la solicitud WSFEX original.")
             document = FiscalExportAuthorizationService.authorize(
                 db.session,
                 company_id=company.id,
+                connection_id=pending_document.connection_id,
                 pos_number=pending_document.pos_number,
                 payload=stored_payload,
                 idempotency_key=pending_document.idempotency_key,
@@ -8331,6 +8342,11 @@ def arca_fiscal_issue_export_sale(sale_id):
                 branch_id=pending_document.branch_id,
             )
         else:
+            _tenant, connection = resolve_connection(
+                company_id=company.id,
+                connection_id=selected_profile.id,
+                require_ready=True,
+            )
             if sale.comprobante_emitido:
                 raise FiscalError("La venta ya figura como comprobante emitido manualmente. No se generará una Factura E duplicada.")
             if not sale.requiere_comprobante:
