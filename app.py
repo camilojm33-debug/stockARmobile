@@ -1423,9 +1423,16 @@ class FiscalConnection(db.Model):
     """Tenant-scoped ARCA connection. The issuer is always the tenant CUIT."""
     __tablename__ = "fiscal_connections"
     __table_args__ = (
-        UniqueConstraint("company_id", name="uq_fiscal_connections_company"),
+        UniqueConstraint("company_id", "mode", "environment", name="uq_fiscal_connection_company_mode_env"),
         UniqueConstraint("id", "company_id", name="uq_fiscal_connection_tenant"),
         Index("ix_fiscal_connections_status", "status"),
+        Index(
+            "uq_fiscal_connection_selected_company",
+            "company_id",
+            unique=True,
+            sqlite_where=text("is_selected = 1"),
+            postgresql_where=text("is_selected IS TRUE"),
+        ),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -1436,6 +1443,7 @@ class FiscalConnection(db.Model):
     operator_cuit = db.Column(db.String(11))
     service_name = db.Column(db.String(40), nullable=False, default="wsfe")
     status = db.Column(db.String(24), nullable=False, default="pending_credentials")
+    is_selected = db.Column(db.Boolean, nullable=False, default=False)
     delegation_confirmed_at = db.Column(db.DateTime)
     issuance_lock_key = db.Column(db.String(128))
     issuance_lock_acquired_at = db.Column(db.DateTime)
@@ -1542,7 +1550,7 @@ class FiscalDocument(db.Model):
         ForeignKeyConstraint(["connection_id", "company_id"], ["fiscal_connections.id", "fiscal_connections.company_id"], name="fk_fiscal_document_tenant", ondelete="RESTRICT"),
         ForeignKeyConstraint(["branch_id", "company_id"], ["branches.id", "branches.company_id"], name="fk_fiscal_document_branch_tenant"),
         Index(
-            "uq_fiscal_document_active_number", "connection_id", "environment",
+            "uq_fiscal_document_active_number", "issuer_cuit", "environment",
             "cbte_tipo", "pos_number", "cbte_number", unique=True,
             sqlite_where=text("status <> 'rejected'"),
             postgresql_where=text("status <> 'rejected'"),
