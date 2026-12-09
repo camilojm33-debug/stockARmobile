@@ -122,7 +122,7 @@ def test_preflight_lock_preserves_existing_profile_and_blocks_profile_switch(app
     confirm_delegation(db.session, company_id=company.id, connection_id=delegated.id)
     db.session.commit()
 
-    with pytest.raises(FiscalConfigurationError, match="emisión en curso"):
+    with pytest.raises(FiscalConfigurationError, match="emisión fiscal en curso"):
         select_connection(db.session, company_id=company.id, connection_id=delegated.id)
 
     certificate, private_key = _make_certificate("20-12345678-6")
