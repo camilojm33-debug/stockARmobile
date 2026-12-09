@@ -65,6 +65,7 @@
     <div class="card-body">
       <form method="post" action="{{ url_for('fiscal_admin.save_company', company_id=selected_company.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input class="form-control form-control-sm mb-2" style="max-width:320px" type="password" name="step_up_password" autocomplete="current-password" aria-label="Contraseña de Super Admin si venció la reautenticación" placeholder="Contraseña si venció la reautenticación">
         <div class="row g-3">
           <div class="col-md-6"><label class="form-label">Nombre comercial</label><input class="form-control" name="trade_name" maxlength="160" value="{{ selected_company.name }}" required></div>
           <div class="col-md-6"><label class="form-label">Razón social</label><input class="form-control" name="legal_name" maxlength="160" value="{{ selected_company.legal_name or fiscal.legal_name or '' }}"></div>
@@ -98,6 +99,7 @@
     <div class="card-body">
       <form method="post" action="{{ url_for('fiscal_admin.create_connection', company_id=selected_company.id) }}" class="row g-3 align-items-end">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input class="form-control form-control-sm mb-2" style="max-width:320px" type="password" name="step_up_password" autocomplete="current-password" aria-label="Contraseña de Super Admin si venció la reautenticación" placeholder="Contraseña si venció la reautenticación">
         <div class="col-md-4"><label class="form-label">Modalidad</label><select class="form-select" name="mode" required><option value="own">Certificado propio del comercio</option><option value="delegated">Operador delegado de StockArMobile</option></select></div>
         <div class="col-md-4"><label class="form-label">Ambiente</label><select class="form-select" name="environment" required><option value="homologacion">Homologación</option><option value="produccion" disabled>Producción (bloqueada)</option></select></div>
         <div class="col-md-4 d-grid"><button class="btn btn-outline-primary" type="submit">Crear perfil fiscal</button></div>
@@ -128,7 +130,8 @@
 
       {% if profile.mode == 'own' %}
       <form method="post" enctype="multipart/form-data" action="{{ url_for('fiscal_admin.upload_credentials', company_id=selected_company.id, connection_id=profile.id) }}" class="border rounded p-3 mb-3">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><h3 class="h6 fw-bold">Certificado propio</h3>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input class="form-control form-control-sm mb-2" style="max-width:320px" type="password" name="step_up_password" autocomplete="current-password" aria-label="Contraseña de Super Admin si venció la reautenticación" placeholder="Contraseña si venció la reautenticación"><h3 class="h6 fw-bold">Certificado propio</h3>
         <div class="row g-2">
           <div class="col-md-5"><label class="form-label">Certificado PEM</label><input class="form-control" type="file" name="certificate_file" accept=".pem,.crt,.cer" required></div>
           <div class="col-md-5"><label class="form-label">Clave privada PEM</label><input class="form-control" type="file" name="private_key_file" accept=".pem,.key" required></div>
@@ -139,6 +142,7 @@
       {% else %}
       <form method="post" action="{{ url_for('fiscal_admin.confirm_delegation', company_id=selected_company.id, connection_id=profile.id) }}" class="border rounded p-3 mb-3">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input class="form-control form-control-sm mb-2" style="max-width:320px" type="password" name="step_up_password" autocomplete="current-password" aria-label="Contraseña de Super Admin si venció la reautenticación" placeholder="Contraseña si venció la reautenticación">
         <div class="form-check mb-2"><input class="form-check-input" type="checkbox" value="1" name="formal_delegation_done" id="delegation-{{ profile.id }}" required><label class="form-check-label" for="delegation-{{ profile.id }}">Declaro que la delegación fue realizada y aceptada formalmente en ARCA para el CUIT emisor.</label></div>
         <p class="small text-muted">Registra una declaración administrativa y valida la disponibilidad del certificado central. No verifica automáticamente la aceptación en ARCA.</p>
         <button class="btn btn-outline-primary btn-sm" type="submit">Registrar declaración</button>
@@ -146,9 +150,12 @@
       {% endif %}
 
       <div class="d-flex flex-wrap gap-2 mb-3">
-        <form method="post" action="{{ url_for('fiscal_admin.test_connection', company_id=selected_company.id, connection_id=profile.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-outline-success btn-sm" type="submit">Probar WSAA / WSFEv1</button></form>
-        {% if profile.status == 'ready' and not profile.is_selected %}<form method="post" action="{{ url_for('fiscal_admin.select_connection', company_id=selected_company.id, connection_id=profile.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary btn-sm" type="submit">Usar para emitir</button></form>{% endif %}
-        {% if profile.status == 'ready' %}<form method="post" action="{{ url_for('fiscal_admin.sync_points', company_id=selected_company.id, connection_id=profile.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-outline-secondary btn-sm" type="submit">Sincronizar puntos de venta</button></form>{% endif %}
+        <form method="post" action="{{ url_for('fiscal_admin.test_connection', company_id=selected_company.id, connection_id=profile.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input class="form-control form-control-sm mb-2" style="max-width:320px" type="password" name="step_up_password" autocomplete="current-password" aria-label="Contraseña de Super Admin si venció la reautenticación" placeholder="Contraseña si venció la reautenticación"><button class="btn btn-outline-success btn-sm" type="submit">Probar WSAA / WSFEv1</button></form>
+        {% if profile.status == 'ready' and not profile.is_selected %}<form method="post" action="{{ url_for('fiscal_admin.select_connection', company_id=selected_company.id, connection_id=profile.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input class="form-control form-control-sm mb-2" style="max-width:320px" type="password" name="step_up_password" autocomplete="current-password" aria-label="Contraseña de Super Admin si venció la reautenticación" placeholder="Contraseña si venció la reautenticación"><button class="btn btn-primary btn-sm" type="submit">Usar para emitir</button></form>{% endif %}
+        {% if profile.status == 'ready' %}<form method="post" action="{{ url_for('fiscal_admin.sync_points', company_id=selected_company.id, connection_id=profile.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input class="form-control form-control-sm mb-2" style="max-width:320px" type="password" name="step_up_password" autocomplete="current-password" aria-label="Contraseña de Super Admin si venció la reautenticación" placeholder="Contraseña si venció la reautenticación"><button class="btn btn-outline-secondary btn-sm" type="submit">Sincronizar puntos de venta</button></form>{% endif %}
       </div>
 
       <h3 class="h6 fw-bold">Puntos de venta</h3>
@@ -158,7 +165,8 @@
         {% for point in card.points %}
           <tr><td>{{ '%05d'|format(point.pos_number) }}</td><td>{{ 'Activo' if point.active else 'Inactivo / bloqueado' }}</td><td>
             <form method="post" action="{{ url_for('fiscal_admin.assign_point_branch', company_id=selected_company.id, connection_id=profile.id, point_id=point.id) }}" class="d-flex gap-2">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select class="form-select form-select-sm" name="branch_id"><option value="">Sin asociación</option>{% for branch in branches %}<option value="{{ branch.id }}" {% if point.branch_id == branch.id %}selected{% endif %}>{{ branch.name }}</option>{% endfor %}</select>
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input class="form-control form-control-sm mb-2" style="max-width:320px" type="password" name="step_up_password" autocomplete="current-password" aria-label="Contraseña de Super Admin si venció la reautenticación" placeholder="Contraseña si venció la reautenticación"><select class="form-select form-select-sm" name="branch_id"><option value="">Sin asociación</option>{% for branch in branches %}<option value="{{ branch.id }}" {% if point.branch_id == branch.id %}selected{% endif %}>{{ branch.name }}</option>{% endfor %}</select>
               <button class="btn btn-sm btn-outline-primary" type="submit">Guardar</button>
             </form>
           </td><td></td></tr>
