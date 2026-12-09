@@ -584,12 +584,24 @@ def assign_point_branch(company_id, connection_id, point_id):
             branch = None
         if branch is None:
             abort(404)
-    point.branch_id = branch.id if branch else None
-    _audit(company, "superadmin_fiscal_point_branch_updated", {
-        "connection_id": connection.id, "point_id": point.id,
-        "point_number": point.pos_number, "branch_id": branch.id if branch else None,
-        "branch_name": branch.name if branch else None,
-    })
-    db.session.commit()
-    flash("Asociación del punto de venta actualizada.", "success")
+    try:
+        point.branch_id = branch.id if branch else None
+        _audit(company, "superadmin_fiscal_point_branch_updated", {
+            "connection_id": connection.id, "point_id": point.id,
+            "point_number": point.pos_number, "branch_id": branch.id if branch else None,
+            "branch_name": branch.name if branch else None,
+        })
+        db.session.commit()
+        flash("Asociación del punto de venta actualizada.", "success")
+    except Exception as exc:
+        db.session.rollback()
+        from sqlalchemy.exc import IntegrityError
+        if isinstance(exc, IntegrityError):
+            flash("Esa sucursal ya está asociada a otro punto de venta de este perfil.", "warning")
+        else:
+            current_app.logger.exception(
+                "No se pudo asociar punto de venta company_id=%s connection_id=%s point_id=%s",
+                company.id, connection.id, point.id,
+            )
+            flash("No se pudo guardar la asociación del punto de venta.", "danger")
     return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
