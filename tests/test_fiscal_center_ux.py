@@ -37,7 +37,7 @@ def test_arca_credentials_are_selected_as_files_and_never_reflected_back():
     assert 'id="arca-certificate-file" type="file"' in template
     assert 'id="arca-private-key-file" type="file"' in template
     assert "La clave privada no vuelve a mostrarse" in template
-    assert 'body: JSON.stringify({certificate_pem: certificatePem, private_key_pem: privateKeyPem})' in template
+    assert 'body: JSON.stringify({connection_id: profile.id, certificate_pem: certificatePem, private_key_pem: privateKeyPem})' in template
 
 
 def test_legacy_company_settings_links_to_unified_arca_center():
@@ -199,4 +199,5 @@ def test_profile_switch_is_blocked_while_documents_are_unresolved():
 
     assert "issuance_lock_key" in route
     assert 'FiscalDocument.status.in_({"pending", "unknown"})' in route
-    assert "profile.is_selected = profile.id == target.id" in route
+    assert "target.is_selected = True" in route
+    assert "profile.is_selected = False" in route
