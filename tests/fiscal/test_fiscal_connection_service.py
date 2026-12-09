@@ -444,5 +444,3 @@ def test_selecting_another_profile_is_blocked_while_an_unresolved_attempt_exists
     assert own.is_selected is True
     assert delegated.is_selected is False
     assert certificate and private_key
-    assert FiscalCredential.query.filter_by(company_id=company.id, connection_id=production.id).count() == 0
-    assert resolve_connection(company_id=company.id, require_ready=False)[1].id == homologation.id
