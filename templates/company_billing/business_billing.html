@@ -591,7 +591,7 @@
     const stepDefinitions = [
       {key:"profile", title:"Completá los datos fiscales", detail:"Ingresá CUIT, razón social y condición frente al IVA según la constancia de inscripción.", href:"{{ url_for('company_billing.business_billing_hub', tab='fiscal') }}", action:"Completar datos fiscales"},
       {key:"connection", title:"Configurá la conexión", detail:"Elegí certificado propio o modalidad delegada y mantené el ambiente de homologación para las pruebas.", href:"#arca-connection-setup", action:"Configurar conexión"},
-      {key:"certificate", title:"Validá las credenciales", detail:"Cargá el certificado y la clave privada correspondientes a la CUIT operadora.", href:"#arca-own-credential-panel", action:"Cargar credenciales"},
+      {key:"certificate", title:"Validá las credenciales", detail:"Comprobá que las credenciales correspondan a la modalidad y al ambiente elegidos.", href:"#arca-own-credential-panel", action:"Validar credenciales"},
       {key:"authentication", title:"Probá la autenticación", detail:"Ejecutá la prueba para validar WSAA y la respuesta de WSFEv1 sin emitir comprobantes.", href:"#arca-test-connection", action:"Probar conexión"},
       {key:"points", title:"Sincronizá los puntos de venta", detail:"Traé los puntos activos desde ARCA y asigná cada uno a su sucursal.", href:"#arca-points-list", action:"Sincronizar puntos"}
     ];
@@ -687,10 +687,15 @@
       const connection = data.connection || {};
       const credential = data.credentials;
       const points = data.points_of_sale || [];
+      const delegated = connection.mode === "delegated";
+      const delegationPending = delegated && !connection.delegation_confirmed;
+      const credentialValid = Boolean(
+        credential && credential.not_after && Date.parse(credential.not_after + 'Z') > Date.now()
+      );
       const complete = {
         profile: fiscalProfileComplete,
-        connection: Boolean(data.configured),
-        certificate: Boolean(credential && credential.not_after && Date.parse(credential.not_after + 'Z') > Date.now()),
+        connection: Boolean(data.configured) && !delegationPending,
+        certificate: credentialValid,
         authentication: Boolean(data.wsaa_authenticated),
         points: points.some(point => point.active && point.branch_id)
       };
@@ -732,6 +737,21 @@
         nextDetail.textContent = next.detail;
         nextLink.textContent = next.action + " →";
         nextLink.href = next.href;
+
+        if (next.key === "connection" && delegationPending) {
+          nextTitle.textContent = "Completá la delegación formal";
+          nextDetail.textContent = credentialValid
+            ? "El certificado central del operador está disponible. Terminá y aceptá la delegación de Facturación Electrónica en ARCA; después confirmala aquí para habilitar la prueba WSAA/WSFEv1."
+            : "El perfil delegado está creado, pero StockArMobile todavía no valida el certificado central del operador para este ambiente. Esa credencial se configura en Render; el comercio no debe cargarla.";
+          nextLink.textContent = credentialValid ? "Confirmar delegación →" : "Ver estado del operador →";
+          nextLink.href = credentialValid ? "#arca-confirm-delegation" : "#arca-delegated-credential-notice";
+        } else if (next.key === "certificate" && delegated) {
+          nextDetail.textContent = credentialValid
+            ? "El certificado central del operador está validado y vigente. No tenés que cargar archivos en la cuenta del comercio."
+            : "La credencial del operador debe configurarse como secreto central de StockArMobile. No cargues ni compartas la clave privada desde tu comercio.";
+          nextLink.textContent = "Ver credencial del operador →";
+          nextLink.href = "#arca-delegated-credential-notice";
+        }
       } else {
         nextTitle.textContent = "La configuración base está completa";
         nextDetail.textContent = "Los datos básicos están completos. Esto no acredita una consulta WSFE vigente ni la homologación fiscal.";
@@ -1137,8 +1157,6 @@
       }
     }
 
-    modeSelect.addEventListener("change", updateCredentialModeView);
-    updateCredentialModeView();
     document.getElementById("arca-refresh-activity").addEventListener("click", async () => {
       const refreshed = await refresh();
       if (refreshed) setProgressFeedback("Estado y actividad fiscal actualizados desde el servidor.", "success");
