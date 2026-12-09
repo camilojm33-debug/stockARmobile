@@ -4,6 +4,7 @@ Run directly with pytest against a disposable localhost database whose name
 contains 'test'; the normal SQLite suite does not collect this module.
 """
 import multiprocessing
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -295,7 +296,8 @@ def test_own_and_delegated_profiles_share_one_issuer_number_sequence(app):
         issuer_cuit=company.tax_id, environment="homologacion",
         cbte_tipo=11, pos_number=3, cbte_number=1,
         status="authorized", total_amount=100,
-        cae="12345678901234", request_fingerprint="a" * 64,
+        cae="12345678901234", cae_due_date=date(2026, 12, 15),
+        result_code="A", request_fingerprint="a" * 64,
     ))
     db.session.commit()
 
