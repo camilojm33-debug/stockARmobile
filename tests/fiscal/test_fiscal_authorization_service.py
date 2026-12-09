@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 import json
 from types import SimpleNamespace
@@ -333,6 +333,51 @@ def _authorize_for_test(company, client, key, payload=None):
         source_id=123, total_amount=Decimal("121"),
         wsfe_client_factory=lambda env: client,
     )
+
+
+def test_authorized_sale_from_other_credential_profile_is_not_issued_again(app, monkeypatch):
+    from app import FiscalDocument, FiscalConnection
+
+    company, own = _setup_issuance(monkeypatch)
+    delegated = FiscalConnection(
+        company_id=company.id,
+        mode="delegated",
+        environment="homologacion",
+        issuer_cuit=company.tax_id,
+        operator_cuit="30765432109",
+        status="ready",
+        is_selected=False,
+        delegation_confirmed_at=datetime.utcnow(),
+    )
+    db.session.add(delegated)
+    db.session.flush()
+    original = FiscalDocument(
+        company_id=company.id,
+        connection_id=delegated.id,
+        source_type="sale",
+        source_id=123,
+        idempotency_key="sale:homologacion:123:original-profile",
+        issuer_cuit=company.tax_id,
+        environment="homologacion",
+        cbte_tipo=6,
+        pos_number=1,
+        cbte_number=1,
+        status="authorized",
+        total_amount=Decimal("121.00"),
+        cae="12345678901234",
+        cae_due_date=date(2026, 12, 15),
+        result_code="A",
+        request_fingerprint="c" * 64,
+    )
+    db.session.add(original)
+    db.session.commit()
+
+    client = _FakeWSFE(response=_direct_response("A"))
+    result = _authorize_for_test(company, client, "sale:homologacion:123:new-profile")
+
+    assert result.id == original.id
+    assert result.connection_id == delegated.id
+    assert client.requests == 0
 
 
 def _direct_response(result, *, doc_type=99, doc_number=0):

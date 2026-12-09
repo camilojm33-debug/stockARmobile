@@ -26,3 +26,18 @@ El progreso de UI es una guía operativa, no una certificación oficial ni una h
 
 ## Pruebas
 tests/test_fiscal_center_ux.py protege los textos/contratos principales de navegación, pasos, formularios y la respuesta de estado sin secretos. Debe ejecutarse junto con las suites fiscales completas y CI del repositorio antes de integrar o desplegar.
+
+
+## Perfiles fiscales independientes
+
+Una empresa puede conservar simultáneamente más de un perfil de conexión por ambiente:
+- Certificado propio del comercio.
+- Certificado de operador delegado de StockArMobile.
+
+Cada perfil tiene su propia conexión, credencial, ticket WSAA, estado, puntos domésticos y puntos FEEWS. Las claves privadas del operador siguen siendo secretos centrales de Render; nunca se almacenan en las tablas de credenciales del comercio.
+
+Solamente un perfil puede quedar **seleccionado para emitir** nuevas operaciones. Los perfiles disponibles se pueden consultar y probar individualmente sin cambiar el perfil principal. La selección valida que el perfil esté listo y bloquea el cambio si existe una emisión en curso o un intento fiscal pendiente/indeterminado para la misma CUIT y ambiente.
+
+El cambio entre certificado propio y operador delegado no elimina credenciales, tickets ni puntos de venta del perfil anterior. Las autorizaciones y notas históricas permanecen ligadas al perfil que realizó la operación original.
+
+La migración `20261209_01_fiscal_dual` conserva como seleccionado el perfil único que ya existía. La numeración activa se protege por identidad fiscal (CUIT, ambiente, tipo, punto de venta y número), no por el certificado utilizado, para evitar duplicados al alternar modalidades.

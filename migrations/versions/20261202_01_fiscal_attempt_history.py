@@ -27,12 +27,18 @@ def upgrade():
     if not inspector.has_table("fiscal_documents"):
         raise RuntimeError("No se puede habilitar el historial fiscal sin la tabla fiscal_documents.")
 
-    number_columns = ["connection_id", "environment", "cbte_tipo", "pos_number", "cbte_number"]
+    # Older installs created the connection-scoped index. A database whose
+    # current SQLAlchemy metadata already reflects dual profiles may have the
+    # newer issuer-scoped index before this historical migration is replayed.
+    # Both preserve the required partial uniqueness invariant; migration
+    # 20261209 later converges older indexes to issuer scope.
+    connection_number_columns = ["connection_id", "environment", "cbte_tipo", "pos_number", "cbte_number"]
+    issuer_number_columns = ["issuer_cuit", "environment", "cbte_tipo", "pos_number", "cbte_number"]
     constraints = inspector.get_unique_constraints("fiscal_documents")
     indexes = inspector.get_indexes("fiscal_documents")
     target = next((index for index in indexes if index.get("name") == "uq_fiscal_document_active_number"), None)
     if target is not None:
-        if target.get("column_names") != number_columns or not target.get("unique"):
+        if target.get("column_names") not in (connection_number_columns, issuer_number_columns) or not target.get("unique"):
             raise RuntimeError("El índice uq_fiscal_document_active_number existe con una definición incompatible.")
         dialect_options = target.get("dialect_options", {})
         predicate = dialect_options.get("postgresql_where")
@@ -46,7 +52,7 @@ def upgrade():
         None,
     )
     legacy_constraint_by_columns = next(
-        (constraint for constraint in constraints if constraint.get("column_names") == number_columns),
+        (constraint for constraint in constraints if constraint.get("column_names") == connection_number_columns),
         None,
     )
     for constraint in (legacy_constraint, legacy_constraint_by_columns):
@@ -60,7 +66,7 @@ def upgrade():
                 index for index in indexes
                 if index.get("name") != "uq_fiscal_document_active_number"
                 and index.get("unique")
-                and index.get("column_names") == number_columns
+                and index.get("column_names") == connection_number_columns
             ),
             None,
         )
@@ -70,7 +76,7 @@ def upgrade():
     if target is None:
         op.create_index(
             "uq_fiscal_document_active_number", "fiscal_documents",
-            number_columns,
+            connection_number_columns,
             unique=True,
             sqlite_where=sa.text("status <> 'rejected'"),
             postgresql_where=sa.text("status <> 'rejected'"),

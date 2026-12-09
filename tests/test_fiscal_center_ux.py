@@ -37,7 +37,7 @@ def test_arca_credentials_are_selected_as_files_and_never_reflected_back():
     assert 'id="arca-certificate-file" type="file"' in template
     assert 'id="arca-private-key-file" type="file"' in template
     assert "La clave privada no vuelve a mostrarse" in template
-    assert 'body: JSON.stringify({certificate_pem: certificatePem, private_key_pem: privateKeyPem})' in template
+    assert 'body: JSON.stringify({connection_id: profile.id, certificate_pem: certificatePem, private_key_pem: privateKeyPem})' in template
 
 
 def test_legacy_company_settings_links_to_unified_arca_center():
@@ -172,3 +172,44 @@ def test_pending_sale_receiver_refresh_can_relink_to_selected_active_client_and_
     assert 'name="client_id"' in template
     assert "Actualizar cliente y datos fiscales" in template
     assert "No se modificarán productos, cantidades, importes, caja ni stock" in template
+
+
+
+def test_fiscal_center_exposes_independent_own_and_delegated_profiles():
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+    source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
+
+    assert 'id="arca-connection-profiles"' in template
+    assert "renderProfiles(data.connections || [])" in template
+    assert 'api("/conexion/seleccionar"' in template
+    assert 'body: JSON.stringify({connection_id: profile.id})' in template
+    assert 'mode: document.getElementById("arca-mode").value' in template
+    assert "Los perfiles anteriores se conservaron" in template
+    assert '@bp.post("/facturacion/arca/api/conexion/seleccionar")' in source
+    assert "connection_id=connection_id" in source
+    assert '"connections": profiles' in source
+    assert '"is_selected": bool(profile.is_selected)' in source
+
+
+def test_profile_switch_is_blocked_while_documents_are_unresolved():
+    source = (ROOT / "services/fiscal/connection_service.py").read_text(encoding="utf-8")
+    start = source.index("def select_connection(")
+    end = source.index("\n\ndef load_credentials", start)
+    route = source[start:end]
+
+    assert "issuance_lock_key" in route
+    assert 'FiscalDocument.status.in_({"pending", "unknown"})' in route
+    assert "target.is_selected = True" in route
+    assert "profile.is_selected = False" in route
+
+
+
+def test_fiscal_center_guides_delegated_profiles_without_asking_the_tenant_to_upload_operator_keys():
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+
+    assert 'const delegationPending = delegated && !connection.delegation_confirmed;' in template
+    assert 'nextTitle.textContent = "Completá la delegación formal";' in template
+    assert 'nextLink.href = credentialValid ? "#arca-confirm-delegation" : "#arca-delegated-credential-notice";' in template
+    assert "el comercio no debe cargarla." in template.lower()
+    assert "el certificado central del operador está validado y vigente" in template.lower()
+    assert template.count('modeSelect.addEventListener("change"') == 1

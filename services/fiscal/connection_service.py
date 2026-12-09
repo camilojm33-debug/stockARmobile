@@ -18,16 +18,26 @@ def _production_enabled():
 
 
 def configure_connection(db_session, *, company, user_id: int | None, mode: str, environment: str):
-    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential, FiscalDocument, FiscalPointOfSale
+    """Create or update one independent profile without replacing other profiles."""
+    from app import (
+        Company, FiscalAuthTicket, FiscalConnection, FiscalCredential,
+        FiscalDocument, FiscalPointOfSale, FiscalExportPointOfSale,
+    )
+
+    locked_company = db_session.query(Company).filter_by(id=company.id).with_for_update().first()
+    if locked_company is None:
+        raise FiscalTenantError("Empresa inexistente.")
+    company = locked_company
 
     normalized_mode = (mode or "").strip().lower()
     normalized_environment = (environment or "").strip().lower()
     if normalized_mode not in {"own", "delegated"}:
         raise FiscalConfigurationError("El modo fiscal debe ser own o delegated.")
     if normalized_environment not in {"homologacion", "produccion"}:
-        raise FiscalConfigurationError("El ambiente debe ser homologacion o produccion.")
+        raise FiscalConfigurationError("El ambiente ARCA debe ser homologacion o produccion.")
     if normalized_environment == "produccion" and not _production_enabled():
         raise FiscalConfigurationError("La emisión fiscal en producción está bloqueada hasta completar y aprobar la homologación.")
+
     issuer_cuit = normalize_cuit(getattr(company, "tax_id", None))
     operator_cuit = None
     if normalized_mode == "delegated":
@@ -38,52 +48,75 @@ def configure_connection(db_session, *, company, user_id: int | None, mode: str,
         if operator_cuit == issuer_cuit:
             raise FiscalConfigurationError("La CUIT operadora debe ser distinta de la CUIT emisora.")
 
-    connection = FiscalConnection.query.filter_by(company_id=company.id).populate_existing().with_for_update().first()
+    connection = (
+        FiscalConnection.query.filter_by(
+            company_id=company.id,
+            mode=normalized_mode,
+            environment=normalized_environment,
+        )
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
     if connection is None:
-        connection = FiscalConnection(company_id=company.id)
+        selected_exists = FiscalConnection.query.filter_by(
+            company_id=company.id, is_selected=True
+        ).first() is not None
+        connection = FiscalConnection(
+            company_id=company.id,
+            mode=normalized_mode,
+            environment=normalized_environment,
+            issuer_cuit=issuer_cuit,
+            operator_cuit=operator_cuit,
+            service_name="wsfe",
+            status="pending_credentials" if normalized_mode == "own" else "pending_delegation",
+            is_selected=not selected_exists,
+            created_by_user_id=user_id,
+        )
         db_session.add(connection)
-        configuration_changed = True
-    else:
-        configuration_changed = any((
-            connection.mode != normalized_mode,
-            connection.environment != normalized_environment,
-            connection.issuer_cuit != issuer_cuit,
-            connection.operator_cuit != operator_cuit,
-        ))
-        if configuration_changed:
-            if connection.issuance_lock_key:
-                raise FiscalConfigurationError("No se puede cambiar la conexión durante una emisión fiscal en curso.")
-            pending_document = FiscalDocument.query.filter(
-                FiscalDocument.company_id == company.id,
-                FiscalDocument.connection_id == connection.id,
-                FiscalDocument.status.in_({"pending", "unknown"}),
-            ).first()
-            if pending_document is not None:
-                raise FiscalConfigurationError(
-                    "No se puede cambiar CUIT, modalidad o ambiente mientras haya un comprobante pendiente/indeterminado. Primero conciliá el resultado con ARCA."
-                )
-            # Credentials and WSAA tickets are bound to the prior issuer/operator/environment.
-            db_session.query(FiscalAuthTicket).filter_by(company_id=company.id, connection_id=connection.id).delete(synchronize_session=False)
-            db_session.query(FiscalCredential).filter_by(company_id=company.id, connection_id=connection.id).delete(synchronize_session=False)
-            db_session.query(FiscalPointOfSale).filter_by(company_id=company.id, connection_id=connection.id).update(
-                {"active": False, "branch_id": None}, synchronize_session=False
-            )
-            connection.delegation_confirmed_at = None
-            connection.issuance_lock_key = None
-            connection.issuance_lock_acquired_at = None
+        db_session.flush()
+        return connection
 
-    connection.mode = normalized_mode
-    connection.environment = normalized_environment
+    identity_changed = (
+        connection.issuer_cuit != issuer_cuit
+        or connection.operator_cuit != operator_cuit
+    )
+    if identity_changed:
+        if connection.issuance_lock_key:
+            raise FiscalConfigurationError("No se puede actualizar este perfil durante una emisión fiscal en curso.")
+        pending_document = FiscalDocument.query.filter(
+            FiscalDocument.company_id == company.id,
+            FiscalDocument.connection_id == connection.id,
+            FiscalDocument.status.in_({"pending", "unknown"}),
+        ).first()
+        if pending_document is not None:
+            raise FiscalConfigurationError(
+                "No se puede cambiar la identidad fiscal del perfil mientras tenga un comprobante pendiente o indeterminado. Primero conciliá el resultado con ARCA."
+            )
+        db_session.query(FiscalAuthTicket).filter_by(
+            company_id=company.id, connection_id=connection.id
+        ).delete(synchronize_session=False)
+        db_session.query(FiscalCredential).filter_by(
+            company_id=company.id, connection_id=connection.id
+        ).delete(synchronize_session=False)
+        FiscalPointOfSale.query.filter_by(
+            company_id=company.id, connection_id=connection.id
+        ).update({"active": False, "branch_id": None}, synchronize_session=False)
+        FiscalExportPointOfSale.query.filter_by(
+            company_id=company.id, connection_id=connection.id
+        ).update({"active": False, "branch_id": None}, synchronize_session=False)
+        connection.delegation_confirmed_at = None
+        connection.issuance_lock_key = None
+        connection.issuance_lock_acquired_at = None
+        connection.status = "pending_credentials" if normalized_mode == "own" else "pending_delegation"
+
     connection.issuer_cuit = issuer_cuit
     connection.operator_cuit = operator_cuit
     connection.service_name = "wsfe"
-    if configuration_changed:
-        connection.status = "pending_credentials"
     connection.created_by_user_id = user_id
     connection.updated_at = _utcnow_naive()
     db_session.flush()
     return connection
-
 
 def expected_certificate_cuit(connection) -> str:
     if connection.mode == "own":
@@ -240,31 +273,107 @@ def confirm_delegation(db_session, *, company_id: int, connection_id: int):
     return connection
 
 
-def resolve_connection(*, company_id: int, require_ready: bool = True):
+def resolve_connection(*, company_id: int, connection_id: int | None = None, require_ready: bool = True):
+    """Resolve a tenant-owned fiscal profile, defaulting to its selected profile."""
     from app import Company, FiscalConnection, FiscalCredential
 
     company = Company.query.filter_by(id=company_id).first()
     if company is None:
         raise FiscalTenantError("Empresa inexistente.")
-    connection = FiscalConnection.query.filter_by(company_id=company.id).first()
-    if connection is None:
-        raise FiscalConfigurationError("La empresa todavía no configuró una conexión ARCA.")
+
+    if connection_id is not None:
+        connection = FiscalConnection.query.filter_by(
+            id=int(connection_id), company_id=company.id
+        ).first()
+        if connection is None:
+            raise FiscalTenantError("El perfil fiscal indicado no pertenece a esta empresa.")
+    else:
+        connection = FiscalConnection.query.filter_by(
+            company_id=company.id, is_selected=True
+        ).first()
+        if connection is None:
+            profiles = FiscalConnection.query.filter_by(company_id=company.id).order_by(FiscalConnection.id.asc()).all()
+            if len(profiles) == 1:
+                connection = profiles[0]
+            elif len(profiles) > 1:
+                raise FiscalConfigurationError("Hay varios perfiles ARCA configurados, pero ninguno está seleccionado para emitir.")
+            else:
+                raise FiscalConfigurationError("La empresa todavía no configuró una conexión ARCA.")
+
     if require_ready and connection.environment == "produccion" and not _production_enabled():
         raise FiscalConfigurationError("La emisión fiscal en producción está bloqueada hasta completar y aprobar la homologación.")
     issuer_cuit = normalize_cuit(getattr(company, "tax_id", None))
     if issuer_cuit != connection.issuer_cuit:
-        raise FiscalConfigurationError("La CUIT fiscal de la empresa cambió. Revisá la conexión antes de emitir.")
+        raise FiscalConfigurationError("La CUIT fiscal de la empresa cambió. Revisá este perfil antes de usarlo.")
     if connection.mode == "delegated" and not connection.delegation_confirmed_at:
-        raise FiscalConfigurationError("La delegación formal todavía no fue confirmada.")
+        raise FiscalConfigurationError("La delegación formal todavía no fue confirmada para este perfil.")
     if require_ready and connection.status != "ready":
-        raise FiscalConfigurationError("La conexión ARCA todavía no está lista.")
+        raise FiscalConfigurationError("El perfil ARCA todavía no está listo.")
     if require_ready:
         if connection.mode == "delegated":
             _operator_credentials_from_environment(connection.operator_cuit, connection.environment)
-        elif not FiscalCredential.query.filter_by(company_id=company.id, connection_id=connection.id).first():
-            raise FiscalConfigurationError("La conexión ARCA no tiene credenciales cargadas.")
+        elif not FiscalCredential.query.filter_by(
+            company_id=company.id, connection_id=connection.id
+        ).first():
+            raise FiscalConfigurationError("El perfil ARCA propio no tiene credenciales cargadas.")
     return company, connection
 
+
+def select_connection(db_session, *, company_id: int, connection_id: int):
+    """Select the ready profile used for new fiscal operations without deleting any profile."""
+    from app import Company, FiscalConnection, FiscalDocument
+
+    locked_company = (
+        db_session.query(Company)
+        .filter_by(id=company_id)
+        .with_for_update()
+        .first()
+    )
+    if locked_company is None:
+        raise FiscalTenantError("Empresa inexistente.")
+    company, target = resolve_connection(
+        company_id=company_id, connection_id=connection_id, require_ready=True
+    )
+    profiles = (
+        FiscalConnection.query.filter_by(company_id=company.id)
+        .populate_existing()
+        .with_for_update()
+        .all()
+    )
+    if any(profile.issuance_lock_key for profile in profiles):
+        raise FiscalConfigurationError(
+            "No se puede cambiar el perfil activo mientras haya una emisión fiscal en curso."
+        )
+    unresolved = FiscalDocument.query.filter(
+        FiscalDocument.issuer_cuit == target.issuer_cuit,
+        FiscalDocument.environment == target.environment,
+        FiscalDocument.status.in_({"pending", "unknown"}),
+    ).first()
+    if unresolved is not None:
+        raise FiscalConfigurationError(
+            "No se puede cambiar el perfil activo mientras exista un comprobante pendiente o indeterminado para esta CUIT y ambiente. Primero conciliá ese intento con ARCA."
+        )
+    from app import FiscalAuthTicket
+    active_ticket = FiscalAuthTicket.query.filter_by(
+        company_id=company.id,
+        connection_id=target.id,
+        environment=target.environment,
+        service_name=target.service_name,
+    ).filter(FiscalAuthTicket.expires_at > _utcnow_naive()).first()
+    if active_ticket is None:
+        raise FiscalConfigurationError(
+            "Antes de seleccionar este perfil, probá su conexión WSAA/WSFEv1 y verificá que ARCA devuelva un ticket vigente."
+        )
+    # Drop the previous partial-unique-index entry before setting the new
+    # selected profile. Flushing both phases avoids transient unique violations
+    # when the target row sorts before the previously selected row by primary key.
+    for profile in profiles:
+        if profile.is_selected and profile.id != target.id:
+            profile.is_selected = False
+    db_session.flush()
+    target.is_selected = True
+    db_session.flush()
+    return target
 
 def load_credentials(*, company_id: int, connection_id: int):
     from app import FiscalConnection, FiscalCredential

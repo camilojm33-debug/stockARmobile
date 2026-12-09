@@ -279,10 +279,27 @@ class FiscalExportAuthorizationService:
         source_type: str = "sale",
         source_id: int | None = None,
         branch_id: int | None = None,
+        connection_id: int | None = None,
         wsaa_client=None,
         wsfex_client_factory=None,
     ):
-        _company, connection = resolve_connection(company_id=company_id, require_ready=False)
+        from app import FiscalConnection
+        _company, selected = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=False
+        )
+        connection = FiscalConnection.query.filter_by(
+            id=selected.id, company_id=company_id
+        ).populate_existing().with_for_update().first()
+        if connection is None:
+            raise FiscalTenantError("El perfil fiscal dejó de pertenecer a esta empresa.")
+        if connection_id is None and not connection.is_selected:
+            current_selected = FiscalConnection.query.filter_by(
+                company_id=company_id, is_selected=True
+            ).first()
+            if current_selected is not None and current_selected.id != connection.id:
+                raise FiscalConfigurationError(
+                    "El perfil de emisión cambió antes de iniciar la Factura E. Reintentá con el perfil seleccionado."
+                )
         identity = (connection.issuer_cuit, connection.environment, int(pos_number), 19, "wsfex")
         with _postgres_issuance_process_guard(
             db_session, connection.id, identity=identity
@@ -294,6 +311,7 @@ class FiscalExportAuthorizationService:
             return FiscalExportAuthorizationService._authorize_locked(
                 db_session,
                 company_id=company_id,
+                connection_id=connection.id,
                 pos_number=pos_number,
                 payload=payload,
                 idempotency_key=idempotency_key,
@@ -315,6 +333,7 @@ class FiscalExportAuthorizationService:
         source_type: str,
         source_id: int | None,
         branch_id: int | None,
+        connection_id: int | None = None,
         wsaa_client=None,
         wsfex_client_factory=None,
     ):
@@ -325,11 +344,31 @@ class FiscalExportAuthorizationService:
             raise FiscalAuthorizationError("Se requiere una clave de idempotencia de hasta 128 caracteres.")
         if not source_type or source_id is None:
             raise FiscalAuthorizationError("La Factura E debe quedar vinculada a una operación de origen.")
-        company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
         if connection.environment not in {"homologacion", "produccion"}:
             raise FiscalConfigurationError("El ambiente WSFEXv1 no es válido.")
 
+        source_document = FiscalDocument.query.filter(
+            FiscalDocument.company_id == company_id,
+            FiscalDocument.issuer_cuit == connection.issuer_cuit,
+            FiscalDocument.environment == connection.environment,
+            FiscalDocument.source_type == (source_type or "sale")[:24],
+            FiscalDocument.source_id == source_id,
+            FiscalDocument.status.in_({"authorized", "pending", "unknown"}),
+        ).order_by(FiscalDocument.id.desc()).first()
         existing = FiscalDocument.query.filter_by(company_id=company_id, idempotency_key=key).first()
+        if source_document is not None and (
+            source_document.connection_id != connection.id
+            or source_document.idempotency_key != key
+        ):
+            if source_document.status == "authorized":
+                return source_document
+            raise FiscalAuthorizationUnknown(
+                "Esta exportación ya tiene un intento pendiente o indeterminado en otro perfil. "
+                "Conciliá el intento con el perfil original antes de continuar."
+            )
         if existing is not None and (
             existing.connection_id != connection.id
             or existing.environment != connection.environment

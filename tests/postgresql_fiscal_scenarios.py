@@ -4,6 +4,7 @@ Run directly with pytest against a disposable localhost database whose name
 contains 'test'; the normal SQLite suite does not collect this module.
 """
 import multiprocessing
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -267,6 +268,52 @@ def test_same_issuer_does_not_reuse_another_tenants_unresolved_number(app):
         if process.is_alive():
             process.terminate()
             process.join(5)
+
+
+
+def test_own_and_delegated_profiles_share_one_issuer_number_sequence(app):
+    from sqlalchemy.exc import IntegrityError
+
+    assert db.engine.dialect.name == "postgresql"
+    company = Company(name="Dual profile issuer sequence", tax_id="20123456786", active=True)
+    db.session.add(company)
+    db.session.flush()
+    own = FiscalConnection(
+        company_id=company.id, mode="own", environment="homologacion",
+        issuer_cuit=company.tax_id, status="ready", is_selected=True,
+    )
+    delegated = FiscalConnection(
+        company_id=company.id, mode="delegated", environment="homologacion",
+        issuer_cuit=company.tax_id, operator_cuit="30765432109",
+        status="ready", is_selected=False,
+        delegation_confirmed_at=__import__("datetime").datetime.utcnow(),
+    )
+    db.session.add_all([own, delegated])
+    db.session.flush()
+    db.session.add(FiscalDocument(
+        company_id=company.id, connection_id=own.id,
+        source_type="sale", source_id=1001, idempotency_key="own-profile-issued",
+        issuer_cuit=company.tax_id, environment="homologacion",
+        cbte_tipo=11, pos_number=3, cbte_number=1,
+        status="authorized", total_amount=100,
+        cae="12345678901234", cae_due_date=date(2026, 12, 15),
+        result_code="A", request_fingerprint="a" * 64,
+    ))
+    db.session.commit()
+
+    db.session.add(FiscalDocument(
+        company_id=company.id, connection_id=delegated.id,
+        source_type="sale", source_id=1002, idempotency_key="delegated-profile-duplicate",
+        issuer_cuit=company.tax_id, environment="homologacion",
+        cbte_tipo=11, pos_number=3, cbte_number=1,
+        status="pending", total_amount=200,
+        request_fingerprint="b" * 64,
+    ))
+    with pytest.raises(IntegrityError):
+        db.session.flush()
+    db.session.rollback()
+    db.session.expire_all()
+    assert FiscalDocument.query.filter_by(company_id=company.id).count() == 1
 
 
 def test_concurrent_first_wsaa_ticket_uses_one_login(app, monkeypatch):

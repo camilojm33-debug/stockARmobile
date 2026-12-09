@@ -502,6 +502,16 @@
           <div class="col-md-4"><label class="form-label fw-semibold" for="arca-environment">Ambiente ARCA</label><select class="form-select form-select-lg" id="arca-environment"><option value="homologacion">Homologación · pruebas</option><option value="produccion">Producción</option></select><div class="form-text">Homologación y producción usan certificados separados.</div></div>
           <div class="col-md-3 d-flex align-items-end"><button class="btn btn-primary btn-lg w-100" id="arca-save-connection" type="button"><i class="bi bi-cloud-check me-1"></i>Guardar conexión</button></div>
         </div>
+        <div class="arca-profile-manager mb-4">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div><span class="arca-eyebrow">PERFILES INDEPENDIENTES</span><h4 class="h6 fw-bold mb-0">Conexiones ARCA guardadas</h4></div>
+            <span class="small text-muted">Podés conservar certificado propio y operador delegado sin reemplazarlos.</span>
+          </div>
+          <div id="arca-connection-profiles" class="row g-2">
+            <div class="col-12 text-muted small">Consultando perfiles configurados…</div>
+          </div>
+          <div class="form-text mt-2">Solo un perfil queda seleccionado para nuevas emisiones. Los demás siguen guardados y se pueden probar por separado. No se permite cambiar de perfil mientras exista un comprobante sin conciliar.</div>
+        </div>
         <div class="arca-status-panel mb-4" aria-live="polite">
           <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start"><div><span class="arca-eyebrow">ESTADO ACTUAL</span><h4 class="h6 fw-bold mb-1">Diagnóstico de conexión</h4><div id="arca-status" class="text-muted">Consultando estado…</div></div><span class="arca-status-indicator" id="arca-status-indicator">Verificando</span></div>
           <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-outline-primary" id="arca-test-connection" type="button"><i class="bi bi-activity me-1"></i>Probar conexión con ARCA</button><button class="btn btn-outline-secondary" id="arca-sync-pos" type="button"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar puntos de venta</button><button class="btn btn-outline-secondary" id="arca-recover-lock" type="button"><i class="bi bi-shield-check me-1"></i>Conciliar bloqueo fiscal</button><button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button></div>
@@ -560,6 +570,7 @@
     const exportPointsNode = document.getElementById("arca-export-points-list");
     const exportPosCountNode = document.getElementById("arca-export-pos-count");
     const confirmButton = document.getElementById("arca-confirm-delegation");
+    const profilesNode = document.getElementById("arca-connection-profiles");
     const credentialPanel = document.getElementById("arca-own-credential-panel");
     const delegatedCredentialNotice = document.getElementById("arca-delegated-credential-notice");
     const modeSelect = document.getElementById("arca-mode");
@@ -569,6 +580,7 @@
       {% endfor %}
     ];
     let currentState = null;
+    let editingProfileId = null;
     let activeSetupOperation = null;
     const progressFeedbackNode = document.getElementById("arca-progress-feedback");
     const environmentSelect = document.getElementById("arca-environment");
@@ -579,7 +591,7 @@
     const stepDefinitions = [
       {key:"profile", title:"Completá los datos fiscales", detail:"Ingresá CUIT, razón social y condición frente al IVA según la constancia de inscripción.", href:"{{ url_for('company_billing.business_billing_hub', tab='fiscal') }}", action:"Completar datos fiscales"},
       {key:"connection", title:"Configurá la conexión", detail:"Elegí certificado propio o modalidad delegada y mantené el ambiente de homologación para las pruebas.", href:"#arca-connection-setup", action:"Configurar conexión"},
-      {key:"certificate", title:"Validá las credenciales", detail:"Cargá el certificado y la clave privada correspondientes a la CUIT operadora.", href:"#arca-own-credential-panel", action:"Cargar credenciales"},
+      {key:"certificate", title:"Validá las credenciales", detail:"Comprobá que las credenciales correspondan a la modalidad y al ambiente elegidos.", href:"#arca-own-credential-panel", action:"Validar credenciales"},
       {key:"authentication", title:"Probá la autenticación", detail:"Ejecutá la prueba para validar WSAA y la respuesta de WSFEv1 sin emitir comprobantes.", href:"#arca-test-connection", action:"Probar conexión"},
       {key:"points", title:"Sincronizá los puntos de venta", detail:"Traé los puntos activos desde ARCA y asigná cada uno a su sucursal.", href:"#arca-points-list", action:"Sincronizar puntos"}
     ];
@@ -675,10 +687,15 @@
       const connection = data.connection || {};
       const credential = data.credentials;
       const points = data.points_of_sale || [];
+      const delegated = connection.mode === "delegated";
+      const delegationPending = delegated && !connection.delegation_confirmed;
+      const credentialValid = Boolean(
+        credential && credential.not_after && Date.parse(credential.not_after + 'Z') > Date.now()
+      );
       const complete = {
         profile: fiscalProfileComplete,
-        connection: Boolean(data.configured),
-        certificate: Boolean(credential && credential.not_after && Date.parse(credential.not_after + 'Z') > Date.now()),
+        connection: Boolean(data.configured) && !delegationPending,
+        certificate: credentialValid,
         authentication: Boolean(data.wsaa_authenticated),
         points: points.some(point => point.active && point.branch_id)
       };
@@ -720,6 +737,21 @@
         nextDetail.textContent = next.detail;
         nextLink.textContent = next.action + " →";
         nextLink.href = next.href;
+
+        if (next.key === "connection" && delegationPending) {
+          nextTitle.textContent = "Completá la delegación formal";
+          nextDetail.textContent = credentialValid
+            ? "El certificado central del operador está disponible. Terminá y aceptá la delegación de Facturación Electrónica en ARCA; después confirmala aquí para habilitar la prueba WSAA/WSFEv1."
+            : "El perfil delegado está creado, pero StockArMobile todavía no valida el certificado central del operador para este ambiente. Esa credencial se configura en Render; el comercio no debe cargarla.";
+          nextLink.textContent = credentialValid ? "Confirmar delegación →" : "Ver estado del operador →";
+          nextLink.href = credentialValid ? "#arca-confirm-delegation" : "#arca-delegated-credential-notice";
+        } else if (next.key === "certificate" && delegated) {
+          nextDetail.textContent = credentialValid
+            ? "El certificado central del operador está validado y vigente. No tenés que cargar archivos en la cuenta del comercio."
+            : "La credencial del operador debe configurarse como secreto central de StockArMobile. No cargues ni compartas la clave privada desde tu comercio.";
+          nextLink.textContent = "Ver credencial del operador →";
+          nextLink.href = "#arca-delegated-credential-notice";
+        }
       } else {
         nextTitle.textContent = "La configuración base está completa";
         nextDetail.textContent = "Los datos básicos están completos. Esto no acredita una consulta WSFE vigente ni la homologación fiscal.";
@@ -750,41 +782,199 @@
       }
     }
 
+    function profileForCurrentForm() {
+      if (!currentState || !Array.isArray(currentState.connections)) return null;
+      const profile = currentState.connections.find(item => Number(item.id) === Number(editingProfileId));
+      if (!profile || profile.mode !== modeSelect.value || profile.environment !== environmentSelect.value) return null;
+      return profile;
+    }
+
+    function renderProfiles(profiles) {
+      if (!profilesNode) return;
+      profilesNode.replaceChildren();
+      if (!profiles.length) {
+        const empty = document.createElement("div");
+        empty.className = "col-12 text-muted small";
+        empty.textContent = "Todavía no hay perfiles ARCA guardados. Guardá primero uno propio o delegado.";
+        profilesNode.appendChild(empty);
+        return;
+      }
+      profiles.forEach(profile => {
+        const col = document.createElement("div");
+        col.className = "col-xl-6";
+        const card = document.createElement("div");
+        card.className = "border rounded p-3 h-100" + (profile.is_selected ? " border-primary bg-light" : "");
+        const header = document.createElement("div");
+        header.className = "d-flex flex-wrap justify-content-between align-items-start gap-2";
+        const titleWrap = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = (profile.mode === "delegated" ? "Operador delegado" : "Certificado propio") + " · " + profile.environment;
+        const subtitle = document.createElement("div");
+        subtitle.className = "small text-muted";
+        subtitle.textContent = "CUIT emisor " + profile.issuer_cuit + (profile.operator_cuit ? " · operador " + profile.operator_cuit : "");
+        titleWrap.append(title, subtitle);
+        const badge = document.createElement("span");
+        badge.className = "badge rounded-pill " + (profile.is_selected ? "text-bg-primary" : profile.status === "ready" ? "text-bg-success" : "text-bg-warning");
+        badge.textContent = profile.is_selected ? "Seleccionado para emitir" : profile.status === "ready" ? "Disponible" : "Pendiente";
+        header.append(titleWrap, badge);
+
+        const credential = profile.credentials;
+        const meta = document.createElement("div");
+        meta.className = "small text-muted mt-2";
+        meta.textContent = credential
+          ? "Certificado " + (credential.source === "platform" ? "de plataforma" : "del comercio") + " · vence " + credential.not_after
+          : "Certificado/credencial aún no validado";
+        const state = document.createElement("div");
+        state.className = "small mt-1";
+        state.textContent = [
+          profile.wsaa_authenticated ? "WSAA vigente" : "WSAA pendiente",
+          (profile.points_of_sale || []).length + " puntos",
+          profile.delegation_confirmed ? "delegación confirmada" : (profile.mode === "delegated" ? "delegación pendiente" : null),
+          profile.has_unresolved_attempt ? "tiene comprobante pendiente de conciliar" : null,
+          profile.issuance_locked ? "emisión en curso" : null
+        ].filter(Boolean).join(" · ");
+
+        const actions = document.createElement("div");
+        actions.className = "d-flex flex-wrap gap-2 mt-3";
+        const configure = document.createElement("button");
+        configure.type = "button";
+        configure.className = "btn btn-sm btn-outline-secondary";
+        configure.textContent = "Configurar / ver";
+        configure.addEventListener("click", () => {
+          editingProfileId = profile.id;
+          modeSelect.value = profile.mode;
+          environmentSelect.value = profile.environment;
+          updateCredentialModeView();
+          updateHomologationPosCheckView();
+          renderStatus(currentState);
+          renderActivity(profile.recent_activity || []);
+          setStatus("Perfil seleccionado para configurar y probar. No se modificaron los otros perfiles.");
+        });
+        actions.appendChild(configure);
+
+        const test = document.createElement("button");
+        test.type = "button";
+        test.className = "btn btn-sm btn-outline-primary";
+        test.textContent = "Probar conexión";
+        test.disabled = profile.status !== "ready" || profile.issuance_locked;
+        test.addEventListener("click", async () => {
+          const oldLabel = test.textContent;
+          test.disabled = true;
+          test.textContent = "Consultando…";
+          try {
+            const result = await api("/probar", {
+              method: "POST",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({connection_id: profile.id})
+            });
+            editingProfileId = profile.id;
+            modeSelect.value = profile.mode;
+            environmentSelect.value = profile.environment;
+            await refresh();
+            setStatus(result.message + " Ambiente: " + result.environment + " · Puntos detectados: " + result.available_points_count + ".", result.points_query_warning ? "warning" : "success");
+          } catch (error) {
+            setStatus(error.message || "No se pudo probar este perfil.", "error");
+          } finally {
+            test.disabled = false;
+            test.textContent = oldLabel;
+          }
+        });
+        actions.appendChild(test);
+
+        const select = document.createElement("button");
+        select.type = "button";
+        select.className = "btn btn-sm btn-primary";
+        select.textContent = profile.is_selected ? "Perfil de emisión actual" : "Usar para emitir";
+        select.disabled = profile.is_selected || profile.status !== "ready" || !profile.wsaa_authenticated || profile.issuance_locked || profile.has_unresolved_attempt;
+        if (!profile.is_selected && !profile.wsaa_authenticated) {
+          select.title = "Probá primero la conexión WSAA/WSFEv1 de este perfil.";
+        }
+        if (!profile.is_selected) {
+          select.addEventListener("click", async () => {
+            const oldLabel = select.textContent;
+            select.disabled = true;
+            select.textContent = "Cambiando…";
+            try {
+              await api("/conexion/seleccionar", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({connection_id: profile.id})
+              });
+              editingProfileId = profile.id;
+              await refresh();
+              setStatus("Perfil de emisión actualizado. Los certificados y puntos de los dos perfiles se conservaron.", "success");
+            } catch (error) {
+              setStatus(error.message || "No se pudo cambiar el perfil de emisión.", "error");
+              select.disabled = false;
+              select.textContent = oldLabel;
+            }
+          });
+        }
+        actions.appendChild(select);
+        card.append(header, meta, state, actions);
+        col.appendChild(card);
+        profilesNode.appendChild(col);
+      });
+    }
+
     function renderStatus(data) {
-      currentState = data;
-      const connection = data.connection || {};
-      const credential = data.credentials;
-      if (!data.configured) {
-        setStatus("La empresa todavía no configuró una conexión ARCA. Primero completá los datos fiscales y guardá la modalidad de conexión.");
+      renderProfiles(data.connections || []);
+      let profile = (data.connections || []).find(item => Number(item.id) === Number(editingProfileId));
+      if (!profile) {
+        profile = (data.connections || []).find(item => item.is_selected) || ((data.connections || []).length === 1 ? data.connections[0] : null);
+        editingProfileId = profile ? profile.id : null;
+      }
+      if (profile) {
+        modeSelect.value = profile.mode;
+        environmentSelect.value = profile.environment;
+      }
+      updateCredentialModeView();
+      updateHomologationPosCheckView();
+      const scopedData = {
+        ...data,
+        configured: Boolean(profile),
+        connection: profile,
+        credentials: profile ? profile.credentials : null,
+        wsaa_authenticated: profile ? profile.wsaa_authenticated : false,
+        wsfex_authenticated: profile ? profile.wsfex_authenticated : false,
+        points_of_sale: profile ? profile.points_of_sale : [],
+        export_points_of_sale: profile ? profile.export_points_of_sale : [],
+        recent_activity: profile ? profile.recent_activity : []
+      };
+      currentState = {...scopedData, connections: data.connections || []};
+      if (!profile) {
+        setStatus(
+          data.connections && data.connections.length
+            ? "Hay perfiles guardados, pero ninguno está seleccionado. Elegí uno listo para emitir o configurá el que falta."
+            : "La empresa todavía no configuró una conexión ARCA. Guardá primero un perfil propio o delegado."
+        );
         confirmButton.classList.add("d-none");
       } else {
-        document.getElementById("arca-mode").value = connection.mode;
-        document.getElementById("arca-environment").value = connection.environment;
-        updateCredentialModeView();
+        const credential = profile.credentials;
         const labels = {
           pending_credentials: "Pendiente de credenciales",
           pending_delegation: "Pendiente de confirmar delegación",
           ready: "Credenciales configuradas",
           error: "Requiere revisión"
         };
-        const mode = connection.mode === "delegated" ? "Delegada" : "Propia";
+        const mode = profile.mode === "delegated" ? "Delegada" : "Propia";
         const details = [
-          "Estado: " + (labels[connection.status] || connection.status),
+          "Estado: " + (labels[profile.status] || profile.status),
           "Modalidad: " + mode,
-          "Ambiente: " + connection.environment,
-          "CUIT emisor: " + connection.issuer_cuit,
-          connection.operator_cuit ? "CUIT operadora: " + connection.operator_cuit : null,
-          credential ? "Certificado: " + credential.fingerprint + " · vence " + credential.not_after : "Certificado: no cargado",
-          connection.delegation_confirmed ? "Delegación: confirmada en el sistema" : null,
-          data.wsaa_authenticated ? "Autenticación WSAA/WSFEv1: vigente" : null,
-          data.wsfex_authenticated ? "Autenticación WSFEXv1: vigente" : null
+          "Ambiente: " + profile.environment,
+          "CUIT emisor: " + profile.issuer_cuit,
+          profile.operator_cuit ? "CUIT operadora: " + profile.operator_cuit : null,
+          credential ? "Certificado: " + credential.fingerprint + " · vence " + credential.not_after : "Certificado: no cargado o no validado",
+          profile.delegation_confirmed ? "Delegación: confirmada en el sistema" : null,
+          profile.wsaa_authenticated ? "Autenticación WSAA/WSFEv1: vigente" : null,
+          profile.wsfex_authenticated ? "Autenticación WSFEXv1: vigente" : null
         ].filter(Boolean);
-        setStatus(details.join(" | "), connection.status === "ready" && data.wsaa_authenticated ? "success" : "info");
-        confirmButton.classList.toggle("d-none", !(connection.mode === "delegated" && credential && !connection.delegation_confirmed));
+        setStatus(details.join(" | "), profile.status === "ready" && profile.wsaa_authenticated ? "success" : "info");
+        confirmButton.classList.toggle("d-none", !(profile.mode === "delegated" && credential && !profile.delegation_confirmed));
       }
-      renderPoints(data.points_of_sale || []);
-      renderExportPoints(data.export_points_of_sale || []);
-      updateSetupWizard(data);
+      renderPoints(scopedData.points_of_sale);
+      renderExportPoints(scopedData.export_points_of_sale);
+      updateSetupWizard(scopedData);
     }
 
     function renderPoints(points) {
@@ -967,8 +1157,6 @@
       }
     }
 
-    modeSelect.addEventListener("change", updateCredentialModeView);
-    updateCredentialModeView();
     document.getElementById("arca-refresh-activity").addEventListener("click", async () => {
       const refreshed = await refresh();
       if (refreshed) setProgressFeedback("Estado y actividad fiscal actualizados desde el servidor.", "success");
@@ -987,8 +1175,8 @@
             environment: document.getElementById("arca-environment").value
           })
         });
-        await finishSetupOperation("Conexión guardada. " +
-          (data.status === "pending_credentials" ? "El siguiente paso es validar el certificado y la clave privada." : "La conexión quedó actualizada."));
+        editingProfileId = data.connection_id;
+        await finishSetupOperation(data.message || "Perfil ARCA guardado. Los perfiles anteriores se conservaron.");
       } catch (error) {
         failSetupOperation(error);
       } finally {
@@ -998,6 +1186,15 @@
 
     document.getElementById("arca-upload-credentials").addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil de certificado propio que estás configurando.", "error");
+        return;
+      }
+      if (profile.mode !== "own") {
+        setStatus("Las credenciales del operador delegado se administran centralmente en StockArMobile.", "error");
+        return;
+      }
       const certificate = document.getElementById("arca-certificate-file").files[0];
       const privateKey = document.getElementById("arca-private-key-file").files[0];
       if (!certificate || !privateKey) {
@@ -1011,7 +1208,7 @@
         const data = await api("/credenciales", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({certificate_pem: certificatePem, private_key_pem: privateKeyPem})
+          body: JSON.stringify({connection_id: profile.id, certificate_pem: certificatePem, private_key_pem: privateKeyPem})
         });
         document.getElementById("arca-certificate-file").value = "";
         document.getElementById("arca-private-key-file").value = "";
@@ -1024,14 +1221,19 @@
     });
 
     confirmButton.addEventListener("click", async () => {
-      if (!window.confirm("Confirmá solo si ya realizaste la delegación formal del servicio WSFE en ARCA para esta CUIT emisora.")) return;
+      const profile = profileForCurrentForm();
+      if (!profile || profile.mode !== "delegated") {
+        setStatus("Seleccioná y guardá primero un perfil de operador delegado.", "error");
+        return;
+      }
+      if (!window.confirm("Confirmá solo si ya realizaste y fue aceptada la delegación formal del servicio WSFE en ARCA para esta CUIT emisora.")) return;
       beginSetupOperation("connection", "Confirmando delegación…", "Registrando la confirmación de la delegación en StockArMobile…");
       setButtonBusy(confirmButton, "Confirmando…");
       try {
         await api("/delegacion/confirmar", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({confirm: true})
+          body: JSON.stringify({confirm: true, connection_id: profile.id})
         });
         await finishSetupOperation("Delegación marcada como confirmada en StockArMobile. La autorización formal debe seguir vigente en ARCA.");
       } catch (error) {
@@ -1043,10 +1245,19 @@
 
     document.getElementById("arca-test-connection").addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil que querés probar o elegilo desde la lista.", "error");
+        return;
+      }
       beginSetupOperation("authentication", "Probando WSAA y WSFEv1…", "Conectando con el ambiente de homologación: autenticación WSAA y consulta de WSFEv1…");
       setButtonBusy(button, "Consultando ARCA…");
       try {
-        const data = await api("/probar", {method: "POST"});
+        const data = await api("/probar", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({connection_id: profile.id})
+        });
         const details = data.message + " Ambiente: " + data.environment + " · Puntos detectados: " + data.available_points_count + ".";
         await finishSetupOperation(data.points_query_warning ? details + " " + data.points_query_warning : details, data.points_query_warning ? "warning" : "success");
       } catch (error) {
@@ -1058,6 +1269,11 @@
 
     document.getElementById("arca-verify-homologation-pos").addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil de homologación que querés verificar.", "error");
+        return;
+      }
       const input = document.getElementById("arca-homologation-pos-number");
       const posNumber = Number(input.value);
       verifiedHomologationPosNumber = null;
@@ -1076,7 +1292,7 @@
         const data = await api("/puntos-de-venta/verificar-homologacion", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({pos_number: posNumber})
+          body: JSON.stringify({connection_id: profile.id, pos_number: posNumber})
         });
         verifiedHomologationPosNumber = posNumber;
         registerHomologationPosButton.classList.remove("d-none");
@@ -1095,6 +1311,11 @@
 
     registerHomologationPosButton.addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil de homologación que querés registrar.", "error");
+        return;
+      }
       const input = document.getElementById("arca-homologation-pos-number");
       const posNumber = Number(input.value);
       if (verifiedHomologationPosNumber !== posNumber || environmentSelect.value !== "homologacion") {
@@ -1109,7 +1330,7 @@
         const data = await api("/puntos-de-venta/registrar-verificado-homologacion", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({pos_number: posNumber})
+          body: JSON.stringify({connection_id: profile.id, pos_number: posNumber})
         });
         verifiedHomologationPosNumber = null;
         registerHomologationPosButton.classList.add("d-none");
@@ -1123,10 +1344,19 @@
 
     document.getElementById("arca-sync-pos").addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil que querés sincronizar.", "error");
+        return;
+      }
       beginSetupOperation("points", "Sincronizando puntos…", "Consultando en ARCA los puntos de venta habilitados…");
       setButtonBusy(button, "Sincronizando…");
       try {
-        const data = await api("/puntos-de-venta/sincronizar", {method: "POST"});
+        const data = await api("/puntos-de-venta/sincronizar", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({connection_id: profile.id})
+        });
         if (data.no_points_available) {
           await finishSetupOperation(data.warning, "warning");
         } else {
@@ -1141,12 +1371,21 @@
 
     document.getElementById("arca-sync-export-pos")?.addEventListener("click", async event => {
       const button = event.currentTarget;
+      const profile = profileForCurrentForm();
+      if (!profile) {
+        setStatus("Guardá primero el perfil que querés consultar.", "error");
+        return;
+      }
       const originalText = button.textContent;
       button.disabled = true;
       button.textContent = "Consultando WSFEXv1…";
       setStatus("Consultando en ARCA los puntos de exportación FEEWS. No se modificarán los puntos domésticos.", "info");
       try {
-        const data = await api("/exportacion/puntos-de-venta/sincronizar", {method: "POST"});
+        const data = await api("/exportacion/puntos-de-venta/sincronizar", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({connection_id: profile.id})
+        });
         await refresh();
         if (data.no_points_available) {
           setStatus(data.warning || "WSFEXv1 no devolvió puntos FEEWS; se conservaron las asignaciones locales.", "warning");
@@ -1163,12 +1402,18 @@
 
     document.getElementById("arca-recover-lock").addEventListener("click", async event => {
       const reason = document.getElementById("arca-recovery-reason").value;
+      const profile = profileForCurrentForm();
+      if (!profile) { setStatus("Elegí el perfil fiscal cuyo bloqueo querés conciliar.", "error"); return; }
       if (!reason) { setStatus("Seleccioná un motivo para la conciliación.", "error"); return; }
-      if (!window.confirm("Se consultará el estado del bloqueo fiscal. Los resultados indeterminados no se liberan automáticamente. ¿Continuar?")) return;
+      if (!window.confirm("Se consultará el estado del bloqueo del perfil " + (profile.mode === "delegated" ? "delegado" : "propio") + ". Los resultados indeterminados no se liberan automáticamente. ¿Continuar?")) return;
       const button = event.currentTarget;
       button.disabled = true;
       try {
-        const data = await api("/recuperar-bloqueo", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({reason})});
+        const data = await api("/recuperar-bloqueo", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({reason, connection_id: profile.id})
+        });
         await refresh();
         setStatus("Resultado de conciliación: " + data.status + (data.environment ? " · " + data.environment : ""), data.success ? "success" : "error");
       } catch (error) {
@@ -1178,7 +1423,10 @@
       }
     });
 
-    modeSelect.addEventListener("change", updateCredentialModeView);
+    modeSelect.addEventListener("change", () => {
+      updateCredentialModeView();
+      updateHomologationPosCheckView();
+    });
     environmentSelect.addEventListener("change", updateHomologationPosCheckView);
     updateCredentialModeView();
     updateHomologationPosCheckView();

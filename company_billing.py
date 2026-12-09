@@ -6856,9 +6856,14 @@ def arca_fiscal_sync_points_of_sale():
     from services.fiscal.wsfev1_client import WSFEv1Client
 
     company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    raw_connection_id = payload.get("connection_id")
     connection = None
     try:
-        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        connection_id = int(raw_connection_id) if raw_connection_id not in (None, "") else None
+        _company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         ticket = get_or_refresh_ticket(
             db.session, company_id=company_id, connection=connection,
@@ -6898,7 +6903,7 @@ def arca_fiscal_sync_points_of_sale():
             row.description = row.description or f"Punto de venta {number}"
             synced.append({"number": number, "active": bool(row.active), "branch_id": row.branch_id})
         db.session.commit()
-        return jsonify({"success": True, "synced_count": len(synced), "points_of_sale": synced})
+        return jsonify({"success": True, "connection_id": connection.id, "synced_count": len(synced), "points_of_sale": synced})
     except FiscalError as exc:
         if (
             connection is not None
@@ -7121,7 +7126,7 @@ def arca_fiscal_refresh_sale_receiver_snapshot(sale_id):
 def arca_fiscal_issue_sale(sale_id):
     import hashlib
     from decimal import Decimal
-    from app import Company, FiscalDocument, FiscalPointOfSale, Sale, db
+    from app import Company, FiscalConnection, FiscalDocument, FiscalPointOfSale, Sale, db
     from services.fiscal.authorization_service import FiscalAuthorizationService
     from services.fiscal.connection_service import resolve_connection
     from services.fiscal.exceptions import FiscalAuthorizationUnknown, FiscalError
@@ -7140,11 +7145,15 @@ def arca_fiscal_issue_sale(sale_id):
     )
 
     try:
-        _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
+        _tenant, selected_profile = resolve_connection(company_id=company.id, require_ready=False)
         previous_authorized = FiscalDocument.query.filter_by(
-            company_id=company.id, connection_id=connection.id, issuer_cuit=connection.issuer_cuit,
-            environment=connection.environment, source_type="sale", source_id=sale.id, status="authorized",
-        ).first()
+            company_id=company.id,
+            issuer_cuit=selected_profile.issuer_cuit,
+            environment=selected_profile.environment,
+            source_type="sale",
+            source_id=sale.id,
+            status="authorized",
+        ).order_by(FiscalDocument.id.desc()).first()
         if previous_authorized is not None:
             return jsonify({
                 "success": True,
@@ -7157,13 +7166,13 @@ def arca_fiscal_issue_sale(sale_id):
                 "cbte_number": previous_authorized.cbte_number,
                 "cae": previous_authorized.cae,
                 "cae_due_date": previous_authorized.cae_due_date.isoformat() if previous_authorized.cae_due_date else None,
+                "message": "Esta venta ya tiene un comprobante autorizado en el mismo CUIT y ambiente; no se emitió otro.",
             })
         pending_document = (
             FiscalDocument.query.filter(
                 FiscalDocument.company_id == company.id,
-                FiscalDocument.connection_id == connection.id,
-                FiscalDocument.issuer_cuit == connection.issuer_cuit,
-                FiscalDocument.environment == connection.environment,
+                FiscalDocument.issuer_cuit == selected_profile.issuer_cuit,
+                FiscalDocument.environment == selected_profile.environment,
                 FiscalDocument.source_type == "sale",
                 FiscalDocument.source_id == sale.id,
                 FiscalDocument.status.in_({"pending", "unknown"}),
@@ -7172,14 +7181,25 @@ def arca_fiscal_issue_sale(sale_id):
             .first()
         )
         if pending_document is not None:
-            if pending_document.connection_id != connection.id or pending_document.environment != connection.environment:
-                raise FiscalError("El intento pendiente pertenece a otra conexión o ambiente. No se puede reintentar desde la configuración actual.")
+            if pending_document.environment != selected_profile.environment or pending_document.issuer_cuit != selected_profile.issuer_cuit:
+                raise FiscalError("El intento pendiente pertenece a otra CUIT o ambiente. No se puede reintentar desde esta configuración.")
+            original_profile = FiscalConnection.query.filter_by(
+                id=pending_document.connection_id, company_id=company.id
+            ).first()
+            if original_profile is None:
+                raise FiscalError("No se encontró el perfil fiscal que inició el intento pendiente. Se requiere conciliación manual.")
+            resolve_connection(
+                company_id=company.id,
+                connection_id=original_profile.id,
+                require_ready=True,
+            )
             original_payload = json.loads(pending_document.request_payload_json or "{}")
             if not isinstance(original_payload, dict) or not original_payload:
                 raise FiscalError("El intento pendiente no tiene una solicitud fiscal recuperable. Se requiere conciliación manual antes de continuar.")
             document = FiscalAuthorizationService.authorize(
                 db.session,
                 company_id=company.id,
+                connection_id=pending_document.connection_id,
                 pos_number=pending_document.pos_number,
                 cbte_tipo=pending_document.cbte_tipo,
                 payload=original_payload,
@@ -7207,6 +7227,11 @@ def arca_fiscal_issue_sale(sale_id):
                 ),
             }), (200 if document.status == "authorized" else 202)
 
+        _tenant, connection = resolve_connection(
+            company_id=company.id,
+            connection_id=selected_profile.id,
+            require_ready=True,
+        )
         point_candidates = FiscalPointOfSale.query.filter_by(
             company_id=company.id,
             connection_id=connection.id,
@@ -7381,80 +7406,132 @@ def arca_fiscal_issue_adjustment_note(original_document_id):
 @business_billing_admin_required
 def arca_fiscal_connection_status():
     from datetime import datetime, timezone
-    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential, FiscalDocumentEvent, FiscalPointOfSale, FiscalExportPointOfSale
+    from app import (
+        FiscalAuthTicket, FiscalConnection, FiscalCredential,
+        FiscalDocument, FiscalDocumentEvent, FiscalPointOfSale, FiscalExportPointOfSale,
+    )
+    from services.fiscal.connection_service import operator_credential_summary
 
     company_id = getattr(current_user, "company_id", None)
-    connection = FiscalConnection.query.filter_by(company_id=company_id).first()
-    if connection is None:
-        return jsonify({"configured": False, "status": "not_configured", "wsaa_authenticated": False})
-    credential = FiscalCredential.query.filter_by(company_id=company_id, connection_id=connection.id).first()
-    credential_summary = None
-    if connection.mode == "delegated":
-        from services.fiscal.connection_service import operator_credential_summary
-        credential_summary = operator_credential_summary(connection.operator_cuit, connection.environment)
-    elif credential is not None:
-        credential_summary = {
-            "fingerprint": credential.certificate_fingerprint,
-            "certificate_cuit": credential.certificate_cuit,
-            "not_after": credential.certificate_not_after.isoformat(),
-            "source": "company",
-        }
-    points = FiscalPointOfSale.query.filter_by(company_id=company_id, connection_id=connection.id).order_by(FiscalPointOfSale.pos_number.asc()).all()
-    activity = FiscalDocumentEvent.query.filter_by(
-        company_id=company_id, connection_id=connection.id
-    ).order_by(FiscalDocumentEvent.created_at.desc(), FiscalDocumentEvent.id.desc()).limit(12).all()
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    active_ticket = FiscalAuthTicket.query.filter_by(
-        company_id=company_id,
-        connection_id=connection.id,
-        environment=connection.environment,
-        service_name=connection.service_name,
-    ).filter(FiscalAuthTicket.expires_at > now).first()
-    active_wsfex_ticket = FiscalAuthTicket.query.filter_by(
-        company_id=company_id,
-        connection_id=connection.id,
-        environment=connection.environment,
-        service_name="wsfex",
-    ).filter(FiscalAuthTicket.expires_at > now).first()
-    export_points = FiscalExportPointOfSale.query.filter_by(
-        company_id=company_id, connection_id=connection.id
-    ).order_by(FiscalExportPointOfSale.pos_number.asc()).all()
-    return jsonify({
-        "configured": True,
-        "wsaa_authenticated": active_ticket is not None,
-        "wsfex_authenticated": active_wsfex_ticket is not None,
-        "connection": {
-            "id": connection.id,
-            "mode": connection.mode,
-            "environment": connection.environment,
-            "issuer_cuit": connection.issuer_cuit,
-            "operator_cuit": connection.operator_cuit,
-            "status": connection.status,
-            "delegation_confirmed": bool(connection.delegation_confirmed_at),
-            "service_name": connection.service_name,
-        },
-        "credentials": credential_summary,
-        "points_of_sale": [{
-            "id": point.id,
-            "number": point.pos_number,
-            "description": point.description,
-            "branch_id": point.branch_id,
-            "active": point.active,
-        } for point in points],
-        "export_points_of_sale": [{
-            "id": point.id,
-            "number": point.pos_number,
-            "description": point.description,
-            "branch_id": point.branch_id,
-            "active": point.active,
-        } for point in export_points],
-        "recent_activity": [{
-            "event_type": event.event_type,
-            "summary": event.summary,
-            "occurred_at": event.created_at.isoformat() if event.created_at else None,
-        } for event in activity],
-    })
+    connections = (
+        FiscalConnection.query.filter_by(company_id=company_id)
+        .order_by(FiscalConnection.is_selected.desc(), FiscalConnection.environment.asc(), FiscalConnection.mode.asc())
+        .all()
+    )
+    if not connections:
+        return jsonify({
+            "configured": False,
+            "status": "not_configured",
+            "wsaa_authenticated": False,
+            "connections": [],
+            "connection": None,
+            "active_connection_id": None,
+        })
 
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    profiles = []
+    for profile in connections:
+        credential = FiscalCredential.query.filter_by(
+            company_id=company_id, connection_id=profile.id
+        ).first()
+        credential_summary = None
+        if profile.mode == "delegated":
+            credential_summary = operator_credential_summary(
+                profile.operator_cuit, profile.environment
+            )
+        elif credential is not None:
+            credential_summary = {
+                "fingerprint": credential.certificate_fingerprint,
+                "certificate_cuit": credential.certificate_cuit,
+                "not_after": credential.certificate_not_after.isoformat(),
+                "source": "company",
+            }
+
+        points = FiscalPointOfSale.query.filter_by(
+            company_id=company_id, connection_id=profile.id
+        ).order_by(FiscalPointOfSale.pos_number.asc()).all()
+        export_points = FiscalExportPointOfSale.query.filter_by(
+            company_id=company_id, connection_id=profile.id
+        ).order_by(FiscalExportPointOfSale.pos_number.asc()).all()
+        activity = FiscalDocumentEvent.query.filter_by(
+            company_id=company_id, connection_id=profile.id
+        ).order_by(
+            FiscalDocumentEvent.created_at.desc(), FiscalDocumentEvent.id.desc()
+        ).limit(12).all()
+        active_ticket = FiscalAuthTicket.query.filter_by(
+            company_id=company_id,
+            connection_id=profile.id,
+            environment=profile.environment,
+            service_name=profile.service_name,
+        ).filter(FiscalAuthTicket.expires_at > now).first()
+        active_wsfex_ticket = FiscalAuthTicket.query.filter_by(
+            company_id=company_id,
+            connection_id=profile.id,
+            environment=profile.environment,
+            service_name="wsfex",
+        ).filter(FiscalAuthTicket.expires_at > now).first()
+        unresolved = FiscalDocument.query.filter(
+            FiscalDocument.company_id == company_id,
+            FiscalDocument.connection_id == profile.id,
+            FiscalDocument.status.in_({"pending", "unknown"}),
+        ).order_by(FiscalDocument.id.desc()).first()
+
+        profiles.append({
+            "id": profile.id,
+            "mode": profile.mode,
+            "environment": profile.environment,
+            "issuer_cuit": profile.issuer_cuit,
+            "operator_cuit": profile.operator_cuit,
+            "status": profile.status,
+            "delegation_confirmed": bool(profile.delegation_confirmed_at),
+            "service_name": profile.service_name,
+            "is_selected": bool(profile.is_selected),
+            "issuance_locked": bool(profile.issuance_lock_key),
+            "has_unresolved_attempt": unresolved is not None,
+            "unresolved_document_id": unresolved.id if unresolved else None,
+            "credentials": credential_summary,
+            "wsaa_authenticated": active_ticket is not None,
+            "wsfex_authenticated": active_wsfex_ticket is not None,
+            "points_of_sale": [{
+                "id": point.id,
+                "number": point.pos_number,
+                "description": point.description,
+                "branch_id": point.branch_id,
+                "active": point.active,
+            } for point in points],
+            "export_points_of_sale": [{
+                "id": point.id,
+                "number": point.pos_number,
+                "description": point.description,
+                "branch_id": point.branch_id,
+                "active": point.active,
+            } for point in export_points],
+            "recent_activity": [{
+                "event_type": event.event_type,
+                "summary": event.summary,
+                "occurred_at": event.created_at.isoformat() if event.created_at else None,
+            } for event in activity],
+        })
+
+    selected = next((profile for profile in profiles if profile["is_selected"]), None)
+    return jsonify({
+        "configured": bool(profiles),
+        "active_connection_id": selected["id"] if selected else None,
+        "connections": profiles,
+        # Keep the original single-profile response shape for older front ends.
+        "connection": {
+            key: selected[key] for key in (
+                "id", "mode", "environment", "issuer_cuit", "operator_cuit",
+                "status", "delegation_confirmed", "service_name",
+            )
+        } if selected else None,
+        "credentials": selected["credentials"] if selected else None,
+        "wsaa_authenticated": selected["wsaa_authenticated"] if selected else False,
+        "wsfex_authenticated": selected["wsfex_authenticated"] if selected else False,
+        "points_of_sale": selected["points_of_sale"] if selected else [],
+        "export_points_of_sale": selected["export_points_of_sale"] if selected else [],
+        "recent_activity": selected["recent_activity"] if selected else [],
+    })
 
 @bp.post("/facturacion/arca/api/conexion")
 @business_billing_admin_required
@@ -7486,8 +7563,46 @@ def arca_fiscal_configure_connection():
         "issuer_cuit": connection.issuer_cuit,
         "operator_cuit": connection.operator_cuit,
         "status": connection.status,
+        "is_selected": bool(connection.is_selected),
+        "message": (
+            "Perfil guardado y seleccionado para emitir."
+            if connection.is_selected
+            else "Perfil guardado sin reemplazar el perfil que actualmente se utiliza para emitir."
+        ),
     })
 
+
+@bp.post("/facturacion/arca/api/conexion/seleccionar")
+@business_billing_admin_required
+def arca_fiscal_select_connection():
+    from app import db
+    from services.fiscal.connection_service import select_connection
+    from services.fiscal.exceptions import FiscalError
+
+    company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    try:
+        connection_id = int(payload.get("connection_id"))
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "Seleccioná un perfil ARCA válido."}), 400
+    try:
+        connection = select_connection(
+            db.session,
+            company_id=company_id,
+            connection_id=connection_id,
+        )
+        db.session.commit()
+    except FiscalError as exc:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(exc)}), 409
+    return jsonify({
+        "success": True,
+        "connection_id": connection.id,
+        "mode": connection.mode,
+        "environment": connection.environment,
+        "is_selected": True,
+        "message": "El perfil quedó seleccionado para las próximas emisiones. Los demás perfiles y certificados se conservaron.",
+    })
 
 @bp.post("/facturacion/arca/api/credenciales")
 @business_billing_admin_required
@@ -7500,9 +7615,18 @@ def arca_fiscal_store_credentials():
     payload = request.get_json(silent=True) or {}
     certificate_pem = payload.get("certificate_pem")
     private_key_pem = payload.get("private_key_pem")
-    connection = FiscalConnection.query.filter_by(company_id=company_id).first()
+    raw_connection_id = payload.get("connection_id")
+    query = FiscalConnection.query.filter_by(company_id=company_id)
+    if raw_connection_id not in (None, ""):
+        try:
+            query = query.filter_by(id=int(raw_connection_id))
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "El perfil ARCA indicado no es válido."}), 400
+    else:
+        query = query.filter_by(is_selected=True)
+    connection = query.first()
     if connection is None:
-        return jsonify({"success": False, "error": "Configurá primero la conexión ARCA."}), 400
+        return jsonify({"success": False, "error": "Guardá primero el perfil ARCA que recibirá estas credenciales."}), 400
     if not isinstance(certificate_pem, str) or not isinstance(private_key_pem, str):
         return jsonify({"success": False, "error": "Se requieren certificate_pem y private_key_pem."}), 400
     try:
@@ -7524,12 +7648,12 @@ def arca_fiscal_store_credentials():
         return jsonify({"success": False, "error": "No se pudieron guardar las credenciales fiscales."}), 500
     return jsonify({
         "success": True,
+        "connection_id": connection.id,
         "status": connection.status,
         "certificate_fingerprint": credential.certificate_fingerprint,
         "certificate_cuit": credential.certificate_cuit,
         "certificate_not_after": credential.certificate_not_after.isoformat(),
     })
-
 
 @bp.post("/facturacion/arca/api/delegacion/confirmar")
 @business_billing_admin_required
@@ -7542,17 +7666,26 @@ def arca_fiscal_confirm_delegation():
     payload = request.get_json(silent=True) or {}
     if payload.get("confirm") is not True:
         return jsonify({"success": False, "error": "Se requiere confirm=true después de completar la delegación formal en ARCA."}), 400
-    connection = FiscalConnection.query.filter_by(company_id=company_id).first()
-    if connection is None:
-        return jsonify({"success": False, "error": "No existe una conexión ARCA configurada."}), 404
     try:
-        result = confirm_delegation(db.session, company_id=company_id, connection_id=connection.id)
+        connection_id = int(payload.get("connection_id"))
+    except (TypeError, ValueError):
+        connection = FiscalConnection.query.filter_by(company_id=company_id, is_selected=True).first()
+        if connection is None:
+            return jsonify({"success": False, "error": "Indicá el perfil delegado que debe confirmarse."}), 400
+        connection_id = connection.id
+    try:
+        result = confirm_delegation(db.session, company_id=company_id, connection_id=connection_id)
         db.session.commit()
     except FiscalError as exc:
         db.session.rollback()
         return jsonify({"success": False, "error": str(exc)}), 400
-    return jsonify({"success": True, "status": result.status, "issuer_cuit": result.issuer_cuit, "operator_cuit": result.operator_cuit})
-
+    return jsonify({
+        "success": True,
+        "connection_id": result.id,
+        "status": result.status,
+        "issuer_cuit": result.issuer_cuit,
+        "operator_cuit": result.operator_cuit,
+    })
 
 @bp.post("/facturacion/arca/api/probar")
 @business_billing_admin_required
@@ -7562,8 +7695,15 @@ def arca_fiscal_test_connection():
     from services.fiscal.exceptions import FiscalAuthorizationError, FiscalError
 
     company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    raw_connection_id = payload.get("connection_id")
     try:
-        company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        connection_id = int(raw_connection_id) if raw_connection_id not in (None, "") else None
+        company, connection = resolve_connection(
+            company_id=company_id,
+            connection_id=connection_id,
+            require_ready=True,
+        )
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         ticket = get_or_refresh_ticket(
             db.session,
@@ -7575,8 +7715,7 @@ def arca_fiscal_test_connection():
         auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
         client = __import__("services.fiscal.wsfev1_client", fromlist=["WSFEv1Client"]).WSFEv1Client(environment=connection.environment)
 
-        # Validate the authenticated WSFEv1 service using a catalogue method. Do not
-        # make successful authentication depend on a populated POS catalogue.
+        # Validate the authenticated WSFEv1 service without issuing a document.
         client.available_invoice_types(auth=auth)
 
         points_warning = None
@@ -7599,11 +7738,18 @@ def arca_fiscal_test_connection():
         db.session.commit()
         return jsonify({
             "success": True,
+            "connection_id": connection.id,
+            "mode": connection.mode,
             "environment": connection.environment,
             "issuer_cuit": connection.issuer_cuit,
+            "operator_cuit": connection.operator_cuit,
             "available_points_count": len(points),
             "points_query_warning": points_warning,
-            "message": "WSAA autenticó y WSFEv1 respondió correctamente mediante la consulta de tipos de comprobante.",
+            "message": (
+                "WSAA autenticó con el certificado "
+                + ("del operador delegado" if connection.mode == "delegated" else "propio del comercio")
+                + " y WSFEv1 respondió correctamente utilizando la CUIT emisora del comercio."
+            ),
         })
     except FiscalError as exc:
         db.session.rollback()
@@ -7612,7 +7758,6 @@ def arca_fiscal_test_connection():
         db.session.rollback()
         current_app.logger.exception("Falló prueba de conexión ARCA para company_id=%s", company_id)
         return jsonify({"success": False, "error": "No se pudo completar la prueba de conexión ARCA."}), 502
-
 
 @bp.post("/facturacion/arca/api/puntos-de-venta/verificar-homologacion")
 @business_billing_admin_required
@@ -7627,6 +7772,7 @@ def arca_fiscal_verify_homologation_point():
     company_id = getattr(current_user, "company_id", None)
     payload = request.get_json(silent=True) or {}
     try:
+        connection_id = int(payload.get("connection_id")) if payload.get("connection_id") not in (None, "") else None
         pos_number = int(payload.get("pos_number"))
     except (TypeError, ValueError):
         return jsonify({"success": False, "error": "Ingresá un número de punto de venta válido."}), 400
@@ -7634,7 +7780,9 @@ def arca_fiscal_verify_homologation_point():
         return jsonify({"success": False, "error": "El punto de venta debe estar entre 1 y 99998."}), 400
 
     try:
-        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        _company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
         if connection.environment != "homologacion":
             return jsonify({
                 "success": False,
@@ -7669,6 +7817,7 @@ def arca_fiscal_verify_homologation_point():
         db.session.commit()
         return jsonify({
             "success": True,
+            "connection_id": connection.id,
             "environment": "homologacion",
             "pos_number": pos_number,
             "cbte_tipo": 11,
@@ -7703,6 +7852,7 @@ def arca_fiscal_register_verified_homologation_point():
     company_id = getattr(current_user, "company_id", None)
     payload = request.get_json(silent=True) or {}
     try:
+        connection_id = int(payload.get("connection_id")) if payload.get("connection_id") not in (None, "") else None
         pos_number = int(payload.get("pos_number"))
     except (TypeError, ValueError):
         return jsonify({"success": False, "error": "Ingresá un número de punto de venta válido."}), 400
@@ -7710,7 +7860,9 @@ def arca_fiscal_register_verified_homologation_point():
         return jsonify({"success": False, "error": "El punto de venta debe estar entre 1 y 99998."}), 400
 
     try:
-        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        _company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
         if connection.environment != "homologacion":
             return jsonify({
                 "success": False,
@@ -7765,6 +7917,7 @@ def arca_fiscal_register_verified_homologation_point():
         db.session.commit()
         return jsonify({
             "success": True,
+            "connection_id": connection.id,
             "created": created,
             "point_of_sale": {
                 "id": point.id,
@@ -7800,6 +7953,10 @@ def arca_fiscal_recover_interrupted_issuance():
     company_id = getattr(current_user, "company_id", None)
     payload = request.get_json(silent=True) or {}
     reason = str(payload.get("reason") or "").strip()
+    try:
+        connection_id = int(payload.get("connection_id")) if payload.get("connection_id") not in (None, "") else None
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "El perfil ARCA indicado no es válido."}), 400
     if reason not in {"resultado_indeterminado", "proceso_interrumpido", "verificacion_manual"}:
         return jsonify({"success": False, "error": "Seleccioná un motivo válido para la conciliación."}), 400
     try:
@@ -7812,6 +7969,7 @@ def arca_fiscal_recover_interrupted_issuance():
             db.session,
             company_id=company_id,
             actor_user_id=int(current_user.id),
+            connection_id=connection_id,
         )
     except FiscalError as exc:
         db.session.rollback()
@@ -7866,9 +8024,14 @@ def arca_fiscal_sync_export_points_of_sale():
     from services.fiscal.wsfexv1_client import WSFEXv1Client, extract_fex_block
 
     company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    raw_connection_id = payload.get("connection_id")
     connection = None
     try:
-        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        connection_id = int(raw_connection_id) if raw_connection_id not in (None, "") else None
+        _company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         ticket = get_or_refresh_ticket(
             db.session, company_id=company_id, connection=connection,
@@ -7900,11 +8063,10 @@ def arca_fiscal_sync_export_points_of_sale():
             active = not blocked and baja in {"", "0", "00000000"}
             normalized.append((number, active))
         if not normalized:
-            # An empty response is not authoritative evidence that a previously
-            # configured export POS was revoked. Preserve local records.
             db.session.commit()
             return jsonify({
                 "success": True,
+                "connection_id": connection.id,
                 "no_points_available": True,
                 "synced_count": 0,
                 "export_points_of_sale": [],
@@ -7945,6 +8107,7 @@ def arca_fiscal_sync_export_points_of_sale():
         db.session.commit()
         return jsonify({
             "success": True,
+            "connection_id": connection.id,
             "synced_count": len(synced),
             "export_points_of_sale": synced,
         })
@@ -7960,7 +8123,6 @@ def arca_fiscal_sync_export_points_of_sale():
             "success": False,
             "error": "No se pudieron sincronizar los puntos de venta de exportación de ARCA.",
         }), 502
-
 
 @bp.patch("/facturacion/arca/api/exportacion/puntos-de-venta/<int:point_id>/sucursal")
 @business_billing_admin_required
@@ -8020,6 +8182,11 @@ def arca_fiscal_export_parameters():
     from services.fiscal.wsfexv1_client import WSFEXv1Client, extract_fex_block
 
     company_id = getattr(current_user, "company_id", None)
+    raw_connection_id = request.args.get("connection_id")
+    try:
+        connection_id = int(raw_connection_id) if raw_connection_id not in (None, "") else None
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "El perfil ARCA indicado no es válido."}), 400
     quote_date = str(request.args.get("quote_date") or "").strip()
     if len(quote_date) != 8 or not quote_date.isdigit():
         return jsonify({
@@ -8027,7 +8194,9 @@ def arca_fiscal_export_parameters():
             "error": "Indicá quote_date con formato AAAAMMDD para consultar los catálogos oficiales de WSFEXv1.",
         }), 400
     try:
-        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        _company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         ticket = get_or_refresh_ticket(
             db.session, company_id=company_id, connection=connection,
@@ -8094,7 +8263,7 @@ def arca_fiscal_issue_export_sale(sale_id):
     import hashlib
     import json
     from decimal import Decimal
-    from app import Company, FiscalDocument, FiscalExportPointOfSale, Sale, db
+    from app import Company, FiscalConnection, FiscalDocument, FiscalExportPointOfSale, Sale, db
     from services.fiscal.connection_service import resolve_connection
     from services.fiscal.exceptions import FiscalAuthorizationUnknown, FiscalError
     from services.fiscal.export_authorization_service import FiscalExportAuthorizationService
@@ -8111,9 +8280,14 @@ def arca_fiscal_issue_export_sale(sale_id):
     payload_in = request.get_json(silent=True) or {}
 
     try:
-        _tenant, connection = resolve_connection(company_id=company.id, require_ready=True)
+        _tenant, selected_profile = resolve_connection(company_id=company.id, require_ready=False)
         authorized_document = FiscalDocument.query.filter_by(
-            company_id=company.id, source_type="sale", source_id=sale.id, status="authorized"
+            company_id=company.id,
+            issuer_cuit=selected_profile.issuer_cuit,
+            environment=selected_profile.environment,
+            source_type="sale",
+            source_id=sale.id,
+            status="authorized",
         ).order_by(FiscalDocument.id.desc()).first()
         if authorized_document is not None:
             return jsonify({
@@ -8127,6 +8301,8 @@ def arca_fiscal_issue_export_sale(sale_id):
         pending_document = (
             FiscalDocument.query.filter(
                 FiscalDocument.company_id == company.id,
+                FiscalDocument.issuer_cuit == selected_profile.issuer_cuit,
+                FiscalDocument.environment == selected_profile.environment,
                 FiscalDocument.source_type == "sale",
                 FiscalDocument.source_id == sale.id,
                 FiscalDocument.status.in_({"pending", "unknown"}),
@@ -8140,20 +8316,23 @@ def arca_fiscal_issue_export_sale(sale_id):
                     "La venta tiene un intento fiscal doméstico pendiente o indeterminado. "
                     "Primero conciliá ese intento con WSFEv1; no se inició una Factura E."
                 )
-            if (
-                pending_document.connection_id != connection.id
-                or pending_document.environment != connection.environment
-            ):
-                raise FiscalError(
-                    "La Factura E pendiente pertenece a otra conexión o ambiente. "
-                    "Restaurá esa conexión para conciliar el intento original."
-                )
+            original_connection = FiscalConnection.query.filter_by(
+                id=pending_document.connection_id, company_id=company.id
+            ).first()
+            if original_connection is None:
+                raise FiscalError("No se encontró el perfil que originó la Factura E pendiente.")
+            resolve_connection(
+                company_id=company.id,
+                connection_id=original_connection.id,
+                require_ready=True,
+            )
             stored_payload = json.loads(pending_document.request_payload_json or "{}")
             if not isinstance(stored_payload, dict) or not stored_payload:
                 raise FiscalError("El intento pendiente no conserva la solicitud WSFEX original.")
             document = FiscalExportAuthorizationService.authorize(
                 db.session,
                 company_id=company.id,
+                connection_id=pending_document.connection_id,
                 pos_number=pending_document.pos_number,
                 payload=stored_payload,
                 idempotency_key=pending_document.idempotency_key,
@@ -8162,6 +8341,11 @@ def arca_fiscal_issue_export_sale(sale_id):
                 branch_id=pending_document.branch_id,
             )
         else:
+            _tenant, connection = resolve_connection(
+                company_id=company.id,
+                connection_id=selected_profile.id,
+                require_ready=True,
+            )
             if sale.comprobante_emitido:
                 raise FiscalError("La venta ya figura como comprobante emitido manualmente. No se generará una Factura E duplicada.")
             if not sale.requiere_comprobante:

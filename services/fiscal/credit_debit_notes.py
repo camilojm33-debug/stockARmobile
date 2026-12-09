@@ -233,23 +233,28 @@ class FiscalCreditDebitNoteService:
         if len(idempotency_key) > 128:
             raise FiscalAuthorizationError("La clave de idempotencia resultante supera el máximo admitido.")
 
-        company, connection = resolve_connection(company_id=company_id, require_ready=True)
-        if str(connection.environment or "").strip().lower() != "homologacion":
-            raise FiscalConfigurationError(
-                "La emisión de notas de crédito/débito permanece habilitada solo para homologación. "
-                "Producción requiere revisión tributaria, homologación documentada y una habilitación independiente."
-            )
         original = FiscalDocument.query.filter_by(
             id=int(original_document_id), company_id=int(company_id)
         ).with_for_update().first()
         if original is None:
             raise FiscalTenantError("El comprobante original no pertenece a esta empresa.")
+        # A note stays on the profile that issued the original document even
+        # when the tenant has since selected the other credential profile.
+        company, connection = resolve_connection(
+            company_id=company_id,
+            connection_id=original.connection_id,
+            require_ready=True,
+        )
         if (
-            original.connection_id != connection.id
-            or original.environment != connection.environment
+            original.environment != connection.environment
             or original.issuer_cuit != connection.issuer_cuit
         ):
-            raise FiscalTenantError("La nota debe emitirse desde la misma conexión, CUIT y ambiente del comprobante original.")
+            raise FiscalTenantError("La nota debe emitirse con la misma CUIT y ambiente del comprobante original.")
+        if str(connection.environment or "").strip().lower() != "homologacion":
+            raise FiscalConfigurationError(
+                "La emisión de notas de crédito/débito permanece habilitada solo para homologación. "
+                "Producción requiere revisión tributaria, homologación documentada y una habilitación independiente."
+            )
 
         timezone_name = getattr(company, "timezone", None) or "America/Argentina/Buenos_Aires"
         payload = FiscalCreditDebitNoteService.build_payload(
@@ -262,7 +267,6 @@ class FiscalCreditDebitNoteService:
 
         related_notes = FiscalDocument.query.filter_by(
             company_id=int(company_id),
-            connection_id=connection.id,
             issuer_cuit=connection.issuer_cuit,
             environment=connection.environment,
             source_type=source_type,
@@ -288,6 +292,7 @@ class FiscalCreditDebitNoteService:
         document = FiscalAuthorizationService.authorize(
             db_session,
             company_id=int(company_id),
+            connection_id=int(original.connection_id),
             pos_number=int(original.pos_number),
             cbte_tipo=int(payload["FeCabReq"]["CbteTipo"]),
             payload=payload,
