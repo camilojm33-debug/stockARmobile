@@ -267,7 +267,6 @@ class FiscalCreditDebitNoteService:
 
         related_notes = FiscalDocument.query.filter_by(
             company_id=int(company_id),
-            connection_id=connection.id,
             issuer_cuit=connection.issuer_cuit,
             environment=connection.environment,
             source_type=source_type,
@@ -293,6 +292,7 @@ class FiscalCreditDebitNoteService:
         document = FiscalAuthorizationService.authorize(
             db_session,
             company_id=int(company_id),
+            connection_id=int(original.connection_id),
             pos_number=int(original.pos_number),
             cbte_tipo=int(payload["FeCabReq"]["CbteTipo"]),
             payload=payload,
