@@ -7817,6 +7817,7 @@ def arca_fiscal_verify_homologation_point():
         db.session.commit()
         return jsonify({
             "success": True,
+            "connection_id": connection.id,
             "environment": "homologacion",
             "pos_number": pos_number,
             "cbte_tipo": 11,
@@ -7851,6 +7852,7 @@ def arca_fiscal_register_verified_homologation_point():
     company_id = getattr(current_user, "company_id", None)
     payload = request.get_json(silent=True) or {}
     try:
+        connection_id = int(payload.get("connection_id")) if payload.get("connection_id") not in (None, "") else None
         pos_number = int(payload.get("pos_number"))
     except (TypeError, ValueError):
         return jsonify({"success": False, "error": "Ingresá un número de punto de venta válido."}), 400
@@ -7858,7 +7860,9 @@ def arca_fiscal_register_verified_homologation_point():
         return jsonify({"success": False, "error": "El punto de venta debe estar entre 1 y 99998."}), 400
 
     try:
-        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        _company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
         if connection.environment != "homologacion":
             return jsonify({
                 "success": False,
@@ -7913,6 +7917,7 @@ def arca_fiscal_register_verified_homologation_point():
         db.session.commit()
         return jsonify({
             "success": True,
+            "connection_id": connection.id,
             "created": created,
             "point_of_sale": {
                 "id": point.id,
@@ -7948,6 +7953,10 @@ def arca_fiscal_recover_interrupted_issuance():
     company_id = getattr(current_user, "company_id", None)
     payload = request.get_json(silent=True) or {}
     reason = str(payload.get("reason") or "").strip()
+    try:
+        connection_id = int(payload.get("connection_id")) if payload.get("connection_id") not in (None, "") else None
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "El perfil ARCA indicado no es válido."}), 400
     if reason not in {"resultado_indeterminado", "proceso_interrumpido", "verificacion_manual"}:
         return jsonify({"success": False, "error": "Seleccioná un motivo válido para la conciliación."}), 400
     try:
@@ -7960,6 +7969,7 @@ def arca_fiscal_recover_interrupted_issuance():
             db.session,
             company_id=company_id,
             actor_user_id=int(current_user.id),
+            connection_id=connection_id,
         )
     except FiscalError as exc:
         db.session.rollback()
