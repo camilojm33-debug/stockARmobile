@@ -19,7 +19,15 @@ def _production_enabled():
 
 def configure_connection(db_session, *, company, user_id: int | None, mode: str, environment: str):
     """Create or update one independent profile without replacing other profiles."""
-    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential, FiscalDocument, FiscalPointOfSale
+    from app import (
+        Company, FiscalAuthTicket, FiscalConnection, FiscalCredential,
+        FiscalDocument, FiscalPointOfSale, FiscalExportPointOfSale,
+    )
+
+    locked_company = db_session.query(Company).filter_by(id=company.id).with_for_update().first()
+    if locked_company is None:
+        raise FiscalTenantError("Empresa inexistente.")
+    company = locked_company
 
     normalized_mode = (mode or "").strip().lower()
     normalized_environment = (environment or "").strip().lower()
@@ -92,6 +100,9 @@ def configure_connection(db_session, *, company, user_id: int | None, mode: str,
             company_id=company.id, connection_id=connection.id
         ).delete(synchronize_session=False)
         FiscalPointOfSale.query.filter_by(
+            company_id=company.id, connection_id=connection.id
+        ).update({"active": False, "branch_id": None}, synchronize_session=False)
+        FiscalExportPointOfSale.query.filter_by(
             company_id=company.id, connection_id=connection.id
         ).update({"active": False, "branch_id": None}, synchronize_session=False)
         connection.delegation_confirmed_at = None
@@ -310,8 +321,16 @@ def resolve_connection(*, company_id: int, connection_id: int | None = None, req
 
 def select_connection(db_session, *, company_id: int, connection_id: int):
     """Select the ready profile used for new fiscal operations without deleting any profile."""
-    from app import FiscalConnection, FiscalDocument
+    from app import Company, FiscalConnection, FiscalDocument
 
+    locked_company = (
+        db_session.query(Company)
+        .filter_by(id=company_id)
+        .with_for_update()
+        .first()
+    )
+    if locked_company is None:
+        raise FiscalTenantError("Empresa inexistente.")
     company, target = resolve_connection(
         company_id=company_id, connection_id=connection_id, require_ready=True
     )
