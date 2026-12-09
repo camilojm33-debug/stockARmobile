@@ -42,6 +42,7 @@ from stockarmobile.context import bind_current_tenant_context
 from stockarmobile.decorators import company_admin_required, seller_required, superadmin_required, tenant_required, trial_required
 from stockarmobile.extensions import csrf, db, login_manager, migrate
 from services.referral_network_service import network_bp, install_commission_hook
+from services.fiscal.superadmin_admin import bp as fiscal_superadmin_bp
 from maintenance import maintenance_bp
 from stockarmobile.helpers.dates import utcnow_naive
 from stockarmobile.helpers.validators import is_valid_email
@@ -3180,6 +3181,7 @@ app.register_blueprint(cash_treasury_bp, url_prefix="/caja/tesoreria")
 app.register_blueprint(expenses_bp, url_prefix="/gastos")
 app.register_blueprint(reports_bp, url_prefix="/reportes")
 app.register_blueprint(saas_bp, url_prefix="/superadmin")
+app.register_blueprint(fiscal_superadmin_bp)
 app.register_blueprint(company_billing_bp, url_prefix="/admin")
 # Public company-logo endpoint: company logos are tenant-scoped by opaque token and must remain accessible without authentication.
 app.add_url_rule("/company-logo/<token>", endpoint="company_logo_public_root", view_func=company_billing.company_logo_public)
