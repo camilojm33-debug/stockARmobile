@@ -65,6 +65,36 @@ def upgrade():
     else:
         raise RuntimeError(f"El motor {bind.dialect.name} no admite perfiles fiscales múltiples.")
 
+    # Invoice numbering belongs to the issuer/environment/POS/type identity,
+    # not to the credential profile. This prevents own and delegated profiles
+    # from reserving the same ARCA number.
+    duplicates = bind.execute(sa.text(
+        "SELECT COUNT(*) FROM (SELECT issuer_cuit, environment, cbte_tipo, pos_number, cbte_number "
+        "FROM fiscal_documents WHERE status <> 'rejected' "
+        "GROUP BY issuer_cuit, environment, cbte_tipo, pos_number, cbte_number "
+        "HAVING COUNT(*) > 1) AS duplicate_numbers"
+    )).scalar_one()
+    if duplicates:
+        raise RuntimeError(
+            "Hay números fiscales activos duplicados entre conexiones. No se modificó el índice; "
+            "conciliá esos intentos antes de habilitar perfiles múltiples."
+        )
+    doc_indexes = {item.get("name"): item for item in sa.inspect(bind).get_indexes("fiscal_documents")}
+    current_index = doc_indexes.get("uq_fiscal_document_active_number")
+    expected_columns = ["issuer_cuit", "environment", "cbte_tipo", "pos_number", "cbte_number"]
+    if current_index is not None and current_index.get("column_names") != expected_columns:
+        op.drop_index("uq_fiscal_document_active_number", table_name="fiscal_documents")
+        current_index = None
+    if current_index is None:
+        op.create_index(
+            "uq_fiscal_document_active_number",
+            "fiscal_documents",
+            expected_columns,
+            unique=True,
+            sqlite_where=sa.text("status <> 'rejected'"),
+            postgresql_where=sa.text("status <> 'rejected'"),
+        )
+
 
 def downgrade():
     bind = op.get_bind()
