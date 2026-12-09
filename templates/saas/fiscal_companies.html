@@ -1,0 +1,175 @@
+{% extends "base_master.html" %}
+
+{% block title %}Administración Fiscal ARCA - Super Admin{% endblock %}
+
+{% block content %}
+<div class="app-shell">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+      <span class="page-kicker"><i class="bi bi-receipt"></i> Super Admin · ARCA</span>
+      <h1 class="h3 fw-bold mb-1">Administración Fiscal</h1>
+      <p class="text-muted mb-0">Administrá los datos fiscales y conexiones ARCA de cada empresa sin ingresar a su cuenta.</p>
+    </div>
+    <a class="btn btn-outline-secondary" href="{{ url_for('saas.companies_panel') }}">Volver a empresas</a>
+  </div>
+  <div class="alert alert-info">
+    <strong>Fuente única:</strong> los datos generales se guardan en la empresa y los complementarios usan la configuración que comparte el Centro Fiscal del comercio.
+    Estos cambios actualizan StockArMobile; no modifican automáticamente los registros oficiales de ARCA.
+  </div>
+
+  <div class="card app-card mb-4">
+    <div class="card-body">
+      <form method="get" action="{{ url_for('fiscal_admin.companies') }}" class="row g-2">
+        <div class="col-md-9"><label class="form-label" for="fiscal-search">Buscar empresa</label><input id="fiscal-search" class="form-control" name="q" value="{{ filters.q }}" placeholder="Nombre comercial, razón social o CUIT"></div>
+        <div class="col-md-3 d-grid align-self-end"><button class="btn btn-primary" type="submit">Buscar</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card app-card mb-4">
+    <div class="card-header bg-white d-flex justify-content-between align-items-center"><strong>Empresas registradas</strong><span class="badge text-bg-secondary">{{ pagination.total }} empresas</span></div>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead><tr><th>Empresa</th><th>CUIT</th><th>Datos fiscales</th><th>Perfiles</th><th class="text-end">Acción</th></tr></thead>
+        <tbody>
+        {% for row in rows %}
+          <tr>
+            <td><div class="fw-semibold">{{ row.company.name }}</div><small class="text-muted">{{ row.company.legal_name or 'Sin razón social' }} · ID {{ row.company.id }}</small></td>
+            <td>{{ row.company.tax_id or 'Pendiente' }}</td>
+            <td>{% if row.complete %}<span class="badge text-bg-success">Datos principales completos</span>{% else %}<span class="badge text-bg-warning">Pendiente: {{ row.missing|join(', ') }}</span>{% endif %}</td>
+            <td>{{ row.profile_count }}</td>
+            <td class="text-end"><a class="btn btn-sm btn-primary" href="{{ url_for('fiscal_admin.company_detail', company_id=row.company.id) }}">Administrar</a></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="text-center text-muted py-4">No se encontraron empresas.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="card-body border-top d-flex justify-content-between align-items-center">
+      <span class="small text-muted">Página {{ pagination.page }} de {{ pagination.pages or 1 }}</span>
+      <div class="btn-group">
+        {% if pagination.has_prev %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('fiscal_admin.companies', q=filters.q, page=pagination.prev_num) }}">Anterior</a>{% endif %}
+        {% if pagination.has_next %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('fiscal_admin.companies', q=filters.q, page=pagination.next_num) }}">Siguiente</a>{% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if selected_company and billing_config %}
+  {% set fiscal = billing_config.fiscal %}
+  <div class="card app-card mb-4">
+    <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div><span class="small text-muted">Empresa ID {{ selected_company.id }}</span><h2 class="h5 fw-bold mb-0">{{ selected_company.name }}</h2></div>
+      <span class="badge text-bg-primary">Editor fiscal central</span>
+    </div>
+    <div class="card-body">
+      <form method="post" action="{{ url_for('fiscal_admin.save_company', company_id=selected_company.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="row g-3">
+          <div class="col-md-6"><label class="form-label">Nombre comercial</label><input class="form-control" name="trade_name" maxlength="160" value="{{ selected_company.name }}" required></div>
+          <div class="col-md-6"><label class="form-label">Razón social</label><input class="form-control" name="legal_name" maxlength="160" value="{{ selected_company.legal_name or fiscal.legal_name or '' }}"></div>
+          <div class="col-md-4"><label class="form-label">CUIT emisor</label><input class="form-control" name="tax_id" maxlength="13" value="{{ selected_company.tax_id or '' }}" placeholder="20-12345678-6"></div>
+          <div class="col-md-4"><label class="form-label">Condición frente al IVA</label>
+            <select class="form-select" name="iva_condition_id"><option value="">Sin configurar</option>
+              {% for code, label in iva_conditions.items() %}<option value="{{ code }}" {% if (fiscal.iva_condition_id|string) == code %}selected{% endif %}>{{ code }} · {{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4"><label class="form-label">Inicio de actividades</label><input class="form-control" type="date" name="activity_start" value="{{ fiscal.activity_start or '' }}"></div>
+          <div class="col-md-6"><label class="form-label">Domicilio fiscal</label><input class="form-control" name="fiscal_address" maxlength="255" value="{{ fiscal.fiscal_address or selected_company.address or '' }}"></div>
+          <div class="col-md-2"><label class="form-label">Provincia</label><input class="form-control" name="province" maxlength="120" value="{{ selected_company.province or fiscal.province or '' }}"></div>
+          <div class="col-md-2"><label class="form-label">Localidad</label><input class="form-control" name="city" maxlength="120" value="{{ selected_company.city or fiscal.city or '' }}"></div>
+          <div class="col-md-2"><label class="form-label">Código postal</label><input class="form-control" name="postal_code" maxlength="20" value="{{ selected_company.postal_code or fiscal.postal_code or '' }}"></div>
+          <div class="col-md-4"><label class="form-label">Ingresos Brutos</label><input class="form-control" name="gross_income" maxlength="80" value="{{ fiscal.gross_income or '' }}"></div>
+          <div class="col-md-4"><label class="form-label">Jurisdicción</label><input class="form-control" name="jurisdiction" maxlength="120" value="{{ fiscal.jurisdiction or '' }}"></div>
+          <div class="col-md-4"><label class="form-label">Sucursal emisora predeterminada</label><input class="form-control" name="branch_name" maxlength="80" value="{{ fiscal.branch_name or 'Casa central' }}"></div>
+          <div class="col-12"><label class="form-label">Motivo del cambio</label><input class="form-control" name="reason" maxlength="500" minlength="5" required placeholder="Ej.: actualización según constancia de inscripción vigente"></div>
+          <div class="col-12 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <small class="text-muted">Cambiar el CUIT actualiza los perfiles existentes, invalida credenciales/tickets y se bloquea si hay comprobantes sin conciliar.</small>
+            <button class="btn btn-primary" type="submit">Guardar datos fiscales</button>
+          </div>
+        </div>
+        <p class="form-text mt-3 mb-0">Verificá los datos contra la constancia fiscal vigente. Guardarlos aquí no modifica el registro oficial de ARCA.</p>
+      </form>
+    </div>
+  </div>
+
+  <div class="card app-card mb-4">
+    <div class="card-header bg-white"><h2 class="h5 fw-bold mb-0">Conexiones ARCA · {{ selected_company.name }}</h2></div>
+    <div class="card-body">
+      <form method="post" action="{{ url_for('fiscal_admin.create_connection', company_id=selected_company.id) }}" class="row g-3 align-items-end">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="col-md-4"><label class="form-label">Modalidad</label><select class="form-select" name="mode" required><option value="own">Certificado propio del comercio</option><option value="delegated">Operador delegado de StockArMobile</option></select></div>
+        <div class="col-md-4"><label class="form-label">Ambiente</label><select class="form-select" name="environment" required><option value="homologacion">Homologación</option><option value="produccion" disabled>Producción (bloqueada)</option></select></div>
+        <div class="col-md-4 d-grid"><button class="btn btn-outline-primary" type="submit">Crear perfil fiscal</button></div>
+      </form>
+      <p class="small text-muted mt-2 mb-0">El CUIT emisor siempre es el de la empresa seleccionada. El CUIT del operador delegado no lo reemplaza.</p>
+    </div>
+  </div>
+
+  {% for card in profile_cards %}
+  {% set profile = card.connection %}
+  <div class="card app-card mb-4">
+    <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div><strong>Perfil #{{ profile.id }} · {{ 'Certificado propio' if profile.mode == 'own' else 'Operador delegado' }}</strong><div class="small text-muted">{{ profile.environment|title }} · CUIT emisor {{ profile.issuer_cuit }}{% if profile.operator_cuit %} · CUIT operador {{ profile.operator_cuit }}{% endif %}</div></div>
+      <div class="d-flex gap-2 align-items-center">{% if profile.is_selected %}<span class="badge text-bg-primary">Seleccionado para emitir</span>{% endif %}<span class="badge {{ 'text-bg-success' if profile.status == 'ready' else 'text-bg-warning' }}">{{ profile.status }}</span></div>
+    </div>
+    <div class="card-body">
+      <div class="row g-3 mb-3">
+        <div class="col-md-4"><span class="small text-muted d-block">Certificado</span>
+          {% if card.credential %}<strong>{{ card.credential.certificate_cuit }}</strong><div class="small text-muted">Vencimiento: {{ card.credential.not_after or 'Sin fecha' }}</div>{% if card.credential_expired %}<span class="badge text-bg-danger">Vencido</span>{% else %}<span class="badge text-bg-success">Metadatos disponibles</span>{% endif %}
+          {% else %}<span class="badge text-bg-warning">Credenciales pendientes</span>{% endif %}
+        </div>
+        <div class="col-md-4"><span class="small text-muted d-block">Delegación</span>
+          {% if profile.mode == 'delegated' %}<strong>{{ 'Declaración registrada' if profile.delegation_confirmed_at else 'Pendiente' }}</strong><div class="small text-muted">No se consulta automáticamente Administrador de Relaciones ARCA.</div>
+          {% else %}<strong>No corresponde</strong>{% endif %}
+        </div>
+        <div class="col-md-4"><span class="small text-muted d-block">Bloqueo de emisión</span><strong>{{ 'En curso' if profile.issuance_lock_key else 'Sin bloqueo activo' }}</strong></div>
+      </div>
+
+      {% if profile.mode == 'own' %}
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('fiscal_admin.upload_credentials', company_id=selected_company.id, connection_id=profile.id) }}" class="border rounded p-3 mb-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><h3 class="h6 fw-bold">Certificado propio</h3>
+        <div class="row g-2">
+          <div class="col-md-5"><label class="form-label">Certificado PEM</label><input class="form-control" type="file" name="certificate_file" accept=".pem,.crt,.cer" required></div>
+          <div class="col-md-5"><label class="form-label">Clave privada PEM</label><input class="form-control" type="file" name="private_key_file" accept=".pem,.key" required></div>
+          <div class="col-md-2 d-grid align-self-end"><button class="btn btn-outline-primary" type="submit">Validar y guardar</button></div>
+        </div>
+        <div class="form-text">Se valida CUIT titular, vigencia y correspondencia de claves. La clave privada se cifra y nunca vuelve a mostrarse.</div>
+      </form>
+      {% else %}
+      <form method="post" action="{{ url_for('fiscal_admin.confirm_delegation', company_id=selected_company.id, connection_id=profile.id) }}" class="border rounded p-3 mb-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-check mb-2"><input class="form-check-input" type="checkbox" value="1" name="formal_delegation_done" id="delegation-{{ profile.id }}" required><label class="form-check-label" for="delegation-{{ profile.id }}">Declaro que la delegación fue realizada y aceptada formalmente en ARCA para el CUIT emisor.</label></div>
+        <p class="small text-muted">Registra una declaración administrativa y valida la disponibilidad del certificado central. No verifica automáticamente la aceptación en ARCA.</p>
+        <button class="btn btn-outline-primary btn-sm" type="submit">Registrar declaración</button>
+      </form>
+      {% endif %}
+
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        <form method="post" action="{{ url_for('fiscal_admin.test_connection', company_id=selected_company.id, connection_id=profile.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-outline-success btn-sm" type="submit">Probar WSAA / WSFEv1</button></form>
+        {% if profile.status == 'ready' and not profile.is_selected %}<form method="post" action="{{ url_for('fiscal_admin.select_connection', company_id=selected_company.id, connection_id=profile.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary btn-sm" type="submit">Usar para emitir</button></form>{% endif %}
+        {% if profile.status == 'ready' %}<form method="post" action="{{ url_for('fiscal_admin.sync_points', company_id=selected_company.id, connection_id=profile.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-outline-secondary btn-sm" type="submit">Sincronizar puntos de venta</button></form>{% endif %}
+      </div>
+
+      <h3 class="h6 fw-bold">Puntos de venta</h3>
+      {% if card.points %}
+      <div class="table-responsive"><table class="table table-sm align-middle">
+        <thead><tr><th>Número</th><th>Estado</th><th>Asociación a sucursal</th><th></th></tr></thead><tbody>
+        {% for point in card.points %}
+          <tr><td>{{ '%05d'|format(point.pos_number) }}</td><td>{{ 'Activo' if point.active else 'Inactivo / bloqueado' }}</td><td>
+            <form method="post" action="{{ url_for('fiscal_admin.assign_point_branch', company_id=selected_company.id, connection_id=profile.id, point_id=point.id) }}" class="d-flex gap-2">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><select class="form-select form-select-sm" name="branch_id"><option value="">Sin asociación</option>{% for branch in branches %}<option value="{{ branch.id }}" {% if point.branch_id == branch.id %}selected{% endif %}>{{ branch.name }}</option>{% endfor %}</select>
+              <button class="btn btn-sm btn-outline-primary" type="submit">Guardar</button>
+            </form>
+          </td><td></td></tr>
+        {% endfor %}
+        </tbody></table></div>
+      {% else %}<p class="small text-muted mb-0">Sin puntos sincronizados. Probá la conexión y sincronizalos desde ARCA.</p>{% endif %}
+    </div>
+  </div>
+  {% else %}
+  <div class="alert alert-warning">Esta empresa todavía no tiene perfiles ARCA configurados.</div>
+  {% endfor %}
+  {% endif %}
+</div>
+{% endblock %}
