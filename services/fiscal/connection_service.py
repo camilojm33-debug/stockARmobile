@@ -334,8 +334,14 @@ def select_connection(db_session, *, company_id: int, connection_id: int):
         raise FiscalConfigurationError(
             "No se puede cambiar el perfil activo mientras exista un comprobante pendiente o indeterminado para esta CUIT y ambiente. Primero conciliá ese intento con ARCA."
         )
+    # Drop the previous partial-unique-index entry before setting the new
+    # selected profile. Flushing both phases avoids transient unique violations
+    # when the target row sorts before the previously selected row by primary key.
     for profile in profiles:
-        profile.is_selected = profile.id == target.id
+        if profile.is_selected and profile.id != target.id:
+            profile.is_selected = False
+    db_session.flush()
+    target.is_selected = True
     db_session.flush()
     return target
 
