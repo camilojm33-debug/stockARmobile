@@ -387,7 +387,7 @@ def test_own_and_delegated_profiles_coexist_without_sharing_credentials_or_ticke
     assert selected.id == delegated.id
     assert delegated.is_selected is True
     assert own.is_selected is False
-    assert load_credentials(company_id=company.id, connection_id=own.id)["certificate_cuit"] if "certificate_cuit" in load_credentials(company_id=company.id, connection_id=own.id) else own_loaded["fingerprint"]
+    assert own_loaded["fingerprint"] == own_credential.certificate_fingerprint
 
 
 def test_selecting_another_profile_is_blocked_while_an_unresolved_attempt_exists(app, monkeypatch):
