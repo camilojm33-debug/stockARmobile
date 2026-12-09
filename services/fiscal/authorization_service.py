@@ -475,6 +475,7 @@ class FiscalAuthorizationService:
         *,
         company_id: int,
         actor_user_id: int,
+        connection_id: int | None = None,
         wsaa_client=None,
         wsfe_client_factory=None,
     ):
@@ -485,7 +486,9 @@ class FiscalAuthorizationService:
             raise FiscalConfigurationError(
                 "La recuperación segura requiere PostgreSQL y no está disponible en SQLite."
             )
-        _company, configured = resolve_connection(company_id=company_id, require_ready=False)
+        _company, configured = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=False
+        )
         pending = FiscalDocument.query.filter_by(
             company_id=company_id, connection_id=configured.id, idempotency_key=configured.issuance_lock_key,
         ).first() if configured.issuance_lock_key else None
@@ -603,7 +606,9 @@ class FiscalAuthorizationService:
             db_session.commit()
 
             try:
-                resolve_connection(company_id=company_id, require_ready=True)
+                resolve_connection(
+                    company_id=company_id, connection_id=connection.id, require_ready=True
+                )
                 credentials = load_credentials(company_id=company_id, connection_id=connection.id)
                 ticket = get_or_refresh_ticket(
                     db_session,
