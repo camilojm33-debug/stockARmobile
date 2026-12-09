@@ -649,11 +649,17 @@ class BusinessBillingService:
             for note in note_documents:
                 notes_by_original.setdefault(int(note.source_id), []).append(note)
         for fiscal_doc in fiscal_docs:
-            if connection and fiscal_doc.connection_id == connection.id and fiscal_doc.environment == connection.environment and fiscal_doc.issuer_cuit == connection.issuer_cuit:
-                if fiscal_doc.source_id not in persisted_fiscal_sale:
-                    persisted_fiscal_sale[int(fiscal_doc.source_id)] = fiscal_doc
-            elif fiscal_doc.source_id not in previous_fiscal_sale:
-                previous_fiscal_sale[int(fiscal_doc.source_id)] = fiscal_doc
+            # Credential profiles are not different issuers. When the company
+            # switches between own/delegated certificates for the same CUIT and
+            # environment, its historical authorized documents remain current.
+            same_fiscal_identity = bool(
+                connection
+                and fiscal_doc.environment == connection.environment
+                and fiscal_doc.issuer_cuit == connection.issuer_cuit
+            )
+            destination = persisted_fiscal_sale if same_fiscal_identity else previous_fiscal_sale
+            if fiscal_doc.source_id not in destination:
+                destination[int(fiscal_doc.source_id)] = fiscal_doc
 
         persisted_docs = (
             BusinessDocument.query.filter_by(company_id=company_id)
