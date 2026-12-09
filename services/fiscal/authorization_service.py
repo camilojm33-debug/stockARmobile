@@ -713,7 +713,29 @@ class FiscalAuthorizationService:
         )
         issuer_cuit = connection.issuer_cuit
         connection_identity = (connection.mode, connection.environment, connection.issuer_cuit, connection.operator_cuit, connection.status)
+        # A sale/source can only be invoiced once for the same tenant CUIT
+        # and ARCA environment, regardless of which credential profile is used.
+        source_document = None
+        if source_id is not None:
+            source_document = FiscalDocument.query.filter(
+                FiscalDocument.company_id == company_id,
+                FiscalDocument.issuer_cuit == issuer_cuit,
+                FiscalDocument.environment == connection.environment,
+                FiscalDocument.source_type == (source_type or "sale")[:24],
+                FiscalDocument.source_id == source_id,
+                FiscalDocument.status.in_({"authorized", "pending", "unknown"}),
+            ).order_by(FiscalDocument.id.desc()).first()
         existing = FiscalDocument.query.filter_by(company_id=company_id, idempotency_key=key).first()
+        if source_document is not None and (
+            source_document.connection_id != connection.id
+            or source_document.idempotency_key != key
+        ):
+            if source_document.status == "authorized":
+                return source_document
+            raise FiscalAuthorizationUnknown(
+                "Esta operación ya tiene un intento fiscal pendiente o indeterminado en otro perfil. "
+                "Conciliá el comprobante con el perfil que originó el intento antes de continuar."
+            )
         if existing is not None and (
             existing.connection_id != connection.id
             or existing.environment != connection.environment
