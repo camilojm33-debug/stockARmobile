@@ -116,6 +116,16 @@ def downgrade():
             op.drop_constraint("uq_fiscal_connection_company_mode_env", "fiscal_connections", type_="unique")
         op.create_unique_constraint("uq_fiscal_connections_company", "fiscal_connections", ["company_id"])
         op.drop_column("fiscal_connections", "is_selected")
+        document_indexes = {item.get("name"): item for item in sa.inspect(bind).get_indexes("fiscal_documents")}
+        if "uq_fiscal_document_active_number" in document_indexes:
+            op.drop_index("uq_fiscal_document_active_number", table_name="fiscal_documents")
+        op.create_index(
+            "uq_fiscal_document_active_number",
+            "fiscal_documents",
+            ["connection_id", "environment", "cbte_tipo", "pos_number", "cbte_number"],
+            unique=True,
+            postgresql_where=sa.text("status <> 'rejected'"),
+        )
     elif bind.dialect.name == "sqlite":
         indexes = {item.get("name") for item in sa.inspect(bind).get_indexes("fiscal_connections")}
         if "uq_fiscal_connection_selected_company" in indexes:
@@ -124,5 +134,15 @@ def downgrade():
             batch.drop_constraint("uq_fiscal_connection_company_mode_env", type_="unique")
             batch.create_unique_constraint("uq_fiscal_connections_company", ["company_id"])
             batch.drop_column("is_selected")
+        document_indexes = {item.get("name"): item for item in sa.inspect(bind).get_indexes("fiscal_documents")}
+        if "uq_fiscal_document_active_number" in document_indexes:
+            op.drop_index("uq_fiscal_document_active_number", table_name="fiscal_documents")
+        op.create_index(
+            "uq_fiscal_document_active_number",
+            "fiscal_documents",
+            ["connection_id", "environment", "cbte_tipo", "pos_number", "cbte_number"],
+            unique=True,
+            sqlite_where=sa.text("status <> 'rejected'"),
+        )
     else:
         raise RuntimeError(f"El motor {bind.dialect.name} no admite esta reversión.")
