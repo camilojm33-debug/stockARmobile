@@ -1384,12 +1384,18 @@
 
     document.getElementById("arca-recover-lock").addEventListener("click", async event => {
       const reason = document.getElementById("arca-recovery-reason").value;
+      const profile = profileForCurrentForm();
+      if (!profile) { setStatus("Elegí el perfil fiscal cuyo bloqueo querés conciliar.", "error"); return; }
       if (!reason) { setStatus("Seleccioná un motivo para la conciliación.", "error"); return; }
-      if (!window.confirm("Se consultará el estado del bloqueo fiscal. Los resultados indeterminados no se liberan automáticamente. ¿Continuar?")) return;
+      if (!window.confirm("Se consultará el estado del bloqueo del perfil " + (profile.mode === "delegated" ? "delegado" : "propio") + ". Los resultados indeterminados no se liberan automáticamente. ¿Continuar?")) return;
       const button = event.currentTarget;
       button.disabled = true;
       try {
-        const data = await api("/recuperar-bloqueo", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({reason})});
+        const data = await api("/recuperar-bloqueo", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({reason, connection_id: profile.id})
+        });
         await refresh();
         setStatus("Resultado de conciliación: " + data.status + (data.environment ? " · " + data.environment : ""), data.success ? "success" : "error");
       } catch (error) {
