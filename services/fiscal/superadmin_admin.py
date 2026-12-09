@@ -1,0 +1,585 @@
+"""Central ARCA administration for Super Admin.
+
+All write operations are scoped to an explicit company_id and reuse the existing
+tenant fiscal services. This module never impersonates a tenant.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
+from flask_login import current_user
+
+from stockarmobile.decorators import superadmin_required
+
+bp = Blueprint("fiscal_admin", __name__, url_prefix="/superadmin/fiscal")
+
+IVA_CONDITIONS = {
+    "1": "Responsable Inscripto",
+    "4": "Sujeto Exento",
+    "6": "Monotributo",
+    "13": "Monotributista Social",
+    "16": "Monotributista Trabajador Independiente",
+}
+
+
+def _company_or_404(company_id):
+    from app import Company
+    return Company.query.filter_by(id=int(company_id)).first_or_404()
+
+
+def _step_up():
+    # Reuse the established Super Admin 10-minute reauthentication policy.
+    from saas import _require_superadmin_step_up
+    return _require_superadmin_step_up()
+
+
+def _audit(company, action, detail):
+    from app import record_audit
+    record_audit(
+        action=action,
+        entity="company",
+        entity_id=company.id,
+        company_id=company.id,
+        user_id=current_user.id,
+        detail=json.dumps(detail, ensure_ascii=False, default=str)[:12000],
+        ip_address=request.remote_addr,
+    )
+
+
+def _profile_cards(company_id):
+    from app import FiscalConnection, FiscalCredential, FiscalPointOfSale
+    from services.fiscal.connection_service import operator_credential_summary
+
+    connections = (
+        FiscalConnection.query.filter_by(company_id=company_id)
+        .order_by(
+            FiscalConnection.is_selected.desc(),
+            FiscalConnection.environment.asc(),
+            FiscalConnection.mode.asc(),
+        )
+        .all()
+    )
+    cards = []
+    for connection in connections:
+        credential = FiscalCredential.query.filter_by(
+            company_id=company_id, connection_id=connection.id
+        ).first()
+        summary = None
+        if connection.mode == "delegated":
+            summary = operator_credential_summary(
+                connection.operator_cuit, connection.environment
+            )
+        elif credential is not None:
+            summary = {
+                "certificate_cuit": credential.certificate_cuit,
+                "not_after": credential.certificate_not_after.isoformat()
+                if credential.certificate_not_after else None,
+                "source": "company",
+            }
+        points = (
+            FiscalPointOfSale.query.filter_by(
+                company_id=company_id, connection_id=connection.id
+            )
+            .order_by(FiscalPointOfSale.pos_number.asc())
+            .all()
+        )
+        expired = False
+        if summary and summary.get("not_after"):
+            expiry = datetime.fromisoformat(summary["not_after"]).replace(tzinfo=None)
+            expired = expiry <= datetime.now(timezone.utc).replace(tzinfo=None)
+        cards.append({
+            "connection": connection,
+            "credential": summary,
+            "credential_expired": expired,
+            "points": points,
+        })
+    return cards
+
+
+def _render_panel(company_id=None):
+    from app import Branch, Company, FiscalConnection, db
+    from services.business_billing_service import BusinessBillingService
+
+    q = (request.args.get("q") or "").strip()[:120]
+    page = max(1, request.args.get("page", default=1, type=int) or 1)
+    query = Company.query
+    if q:
+        like = f"%{q}%"
+        query = query.filter(db.or_(
+            Company.name.ilike(like),
+            Company.legal_name.ilike(like),
+            Company.tax_id.ilike(like),
+        ))
+    pagination = query.order_by(Company.name.asc()).paginate(
+        page=page, per_page=25, error_out=False
+    )
+    rows = []
+    for company in pagination.items:
+        config = BusinessBillingService.load_config(company)
+        fiscal = config.get("fiscal") or {}
+        missing = []
+        if not (company.tax_id or "").strip():
+            missing.append("CUIT")
+        if not (company.legal_name or "").strip():
+            missing.append("Razón social")
+        if not str(fiscal.get("iva_condition_id") or "").strip():
+            missing.append("Condición IVA")
+        if not (fiscal.get("fiscal_address") or company.address or "").strip():
+            missing.append("Domicilio fiscal")
+        rows.append({
+            "company": company,
+            "missing": missing,
+            "complete": not missing,
+            "profile_count": FiscalConnection.query.filter_by(
+                company_id=company.id
+            ).count(),
+        })
+
+    selected_company = None
+    billing_config = None
+    profile_cards = []
+    branches = []
+    if company_id is not None:
+        selected_company = _company_or_404(company_id)
+        billing_config = BusinessBillingService.load_config(selected_company)
+        profile_cards = _profile_cards(selected_company.id)
+        branches = (
+            Branch.query.filter_by(company_id=selected_company.id)
+            .order_by(Branch.name.asc())
+            .all()
+        )
+    return render_template(
+        "saas/fiscal_companies.html",
+        rows=rows,
+        pagination=pagination,
+        filters={"q": q},
+        selected_company=selected_company,
+        billing_config=billing_config,
+        profile_cards=profile_cards,
+        branches=branches,
+        iva_conditions=IVA_CONDITIONS,
+    )
+
+
+@bp.get("/empresas")
+@superadmin_required
+def companies():
+    return _render_panel()
+
+
+@bp.get("/empresas/<int:company_id>")
+@superadmin_required
+def company_detail(company_id):
+    return _render_panel(company_id)
+
+
+@bp.post("/empresas/<int:company_id>/datos")
+@superadmin_required
+def save_company(company_id):
+    from app import FiscalConnection, db
+    from services.business_billing_service import BusinessBillingService
+    from services.fiscal.certificates import normalize_cuit
+    from services.fiscal.connection_service import configure_connection
+    from services.fiscal.exceptions import FiscalError
+
+    company = _company_or_404(company_id)
+    if not _step_up():
+        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+    reason = (request.form.get("reason") or "").strip()[:500]
+    if len(reason) < 5:
+        flash("Indicá el motivo del cambio (mínimo 5 caracteres).", "warning")
+        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+
+    try:
+        config = BusinessBillingService.load_config(company)
+        fiscal = dict(config.get("fiscal") or {})
+        old = {
+            "trade_name": company.name,
+            "tax_id": company.tax_id or "",
+            "legal_name": company.legal_name or "",
+            "fiscal_address": fiscal.get("fiscal_address") or company.address or "",
+            "province": company.province or "",
+            "city": company.city or "",
+            "postal_code": company.postal_code or "",
+            "iva_condition_id": str(fiscal.get("iva_condition_id") or ""),
+            "activity_start": fiscal.get("activity_start") or "",
+            "gross_income": fiscal.get("gross_income") or "",
+            "jurisdiction": fiscal.get("jurisdiction") or "",
+            "branch_name": fiscal.get("branch_name") or "Casa central",
+        }
+        raw_cuit = (request.form.get("tax_id") or "").strip()
+        normalized_cuit = normalize_cuit(raw_cuit) if raw_cuit else ""
+        iva_code = (request.form.get("iva_condition_id") or "").strip()
+        if iva_code and iva_code not in IVA_CONDITIONS:
+            raise ValueError("La condición frente al IVA no corresponde a un código admitido por ARCA.")
+        activity_start = (request.form.get("activity_start") or "").strip()
+        if activity_start:
+            datetime.strptime(activity_start, "%Y-%m-%d")
+        trade_name = (request.form.get("trade_name") or "").strip()[:160]
+        if not trade_name:
+            raise ValueError("El nombre comercial es obligatorio.")
+
+        profiles = FiscalConnection.query.filter_by(
+            company_id=company.id
+        ).order_by(FiscalConnection.id.asc()).all()
+        if profiles and not normalized_cuit:
+            raise ValueError("No se puede quitar el CUIT mientras existan perfiles ARCA configurados.")
+
+        new = {
+            "trade_name": trade_name,
+            "tax_id": normalized_cuit,
+            "legal_name": (request.form.get("legal_name") or "").strip()[:160],
+            "fiscal_address": (request.form.get("fiscal_address") or "").strip()[:255],
+            "province": (request.form.get("province") or "").strip()[:120],
+            "city": (request.form.get("city") or "").strip()[:120],
+            "postal_code": (request.form.get("postal_code") or "").strip()[:20],
+            "iva_condition_id": iva_code,
+            "activity_start": activity_start,
+            "gross_income": (request.form.get("gross_income") or "").strip()[:80],
+            "jurisdiction": (request.form.get("jurisdiction") or "").strip()[:120],
+            "branch_name": (request.form.get("branch_name") or "").strip()[:80] or "Casa central",
+        }
+        company.name = new["trade_name"]
+        company.tax_id = new["tax_id"] or None
+        company.legal_name = new["legal_name"] or None
+        company.address = new["fiscal_address"] or None
+        company.province = new["province"] or None
+        company.city = new["city"] or None
+        company.postal_code = new["postal_code"] or None
+        fiscal.update({
+            "tax_id": new["tax_id"],
+            "legal_name": new["legal_name"],
+            "fiscal_address": new["fiscal_address"],
+            "iva_condition_id": int(iva_code) if iva_code else None,
+            "iva_condition": IVA_CONDITIONS.get(iva_code, ""),
+            "tax_profile": IVA_CONDITIONS.get(iva_code, ""),
+            "activity_start": new["activity_start"],
+            "gross_income": new["gross_income"],
+            "jurisdiction": new["jurisdiction"],
+            "branch_name": new["branch_name"],
+            "province": new["province"],
+            "city": new["city"],
+            "postal_code": new["postal_code"],
+        })
+        config["fiscal"] = fiscal
+        BusinessBillingService.save_config(company, config)
+
+        # CUIT changes go through the existing fiscal lifecycle service.
+        # It invalidates credentials/tickets and rejects unresolved attempts.
+        if old["tax_id"] != new["tax_id"]:
+            for profile in profiles:
+                configure_connection(
+                    db.session, company=company, user_id=current_user.id,
+                    mode=profile.mode, environment=profile.environment,
+                )
+
+        changes = {
+            key: {"old": old.get(key), "new": new.get(key)}
+            for key in new if old.get(key) != new.get(key)
+        }
+        _audit(company, "superadmin_fiscal_profile_updated", {
+            "changes": changes,
+            "reason": reason,
+            "note": "Cambios internos de StockArMobile; no modifican por sí solos los registros oficiales de ARCA.",
+        })
+        db.session.commit()
+        flash("Datos fiscales de la empresa actualizados.", "success")
+    except (FiscalError, ValueError, TypeError) as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("No se pudieron guardar datos fiscales company_id=%s", company.id)
+        flash("No se pudieron guardar los datos fiscales. No se aplicaron cambios.", "danger")
+    return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+
+
+@bp.post("/empresas/<int:company_id>/perfiles")
+@superadmin_required
+def create_connection(company_id):
+    from app import db
+    from services.fiscal.connection_service import configure_connection
+    from services.fiscal.exceptions import FiscalError
+
+    company = _company_or_404(company_id)
+    if not _step_up():
+        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+    try:
+        if not (company.tax_id or "").strip():
+            raise ValueError("Primero completá y validá el CUIT emisor.")
+        connection = configure_connection(
+            db.session, company=company, user_id=current_user.id,
+            mode=(request.form.get("mode") or "").strip().lower(),
+            environment=(request.form.get("environment") or "homologacion").strip().lower(),
+        )
+        _audit(company, "superadmin_fiscal_connection_created", {
+            "connection_id": connection.id,
+            "mode": connection.mode,
+            "environment": connection.environment,
+            "issuer_cuit": connection.issuer_cuit,
+        })
+        db.session.commit()
+        flash("Perfil guardado. Completá las credenciales o la delegación y luego probá la conexión.", "success")
+    except (FiscalError, ValueError, TypeError) as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("No se pudo configurar perfil ARCA company_id=%s", company.id)
+        flash("No se pudo guardar el perfil ARCA.", "danger")
+    return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+
+
+@bp.post("/empresas/<int:company_id>/perfiles/<int:connection_id>/credenciales")
+@superadmin_required
+def upload_credentials(company_id, connection_id):
+    from app import FiscalConnection, db
+    from services.fiscal.connection_service import store_credentials
+    from services.fiscal.exceptions import FiscalError
+
+    company = _company_or_404(company_id)
+    connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company.id).first_or_404()
+    if not _step_up():
+        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+    try:
+        cert_file = request.files.get("certificate_file")
+        key_file = request.files.get("private_key_file")
+        if cert_file is None or key_file is None:
+            raise ValueError("Seleccioná el certificado y la clave privada.")
+        cert_bytes, key_bytes = cert_file.read(128 * 1024 + 1), key_file.read(128 * 1024 + 1)
+        if len(cert_bytes) > 128 * 1024 or len(key_bytes) > 128 * 1024:
+            raise ValueError("Cada archivo puede pesar como máximo 128 KiB.")
+        store_credentials(
+            db.session, company_id=company.id, connection_id=connection.id,
+            certificate_pem=cert_bytes.decode("utf-8"),
+            private_key_pem=key_bytes.decode("utf-8"),
+        )
+        _audit(company, "superadmin_fiscal_credentials_updated", {
+            "connection_id": connection.id,
+            "note": "Certificado validado y almacenado cifrado; material secreto omitido de la auditoría.",
+        })
+        db.session.commit()
+        flash("Certificado validado y almacenado cifrado. Ahora podés probar la conexión.", "success")
+    except (FiscalError, ValueError, TypeError, UnicodeDecodeError) as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("No se pudo cargar certificado company_id=%s connection_id=%s", company.id, connection.id)
+        flash("No se pudieron guardar las credenciales.", "danger")
+    return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+
+
+@bp.post("/empresas/<int:company_id>/perfiles/<int:connection_id>/delegacion")
+@superadmin_required
+def confirm_delegation(company_id, connection_id):
+    from app import FiscalConnection, db
+    from services.fiscal.connection_service import confirm_delegation as record_delegation
+    from services.fiscal.exceptions import FiscalError
+
+    company = _company_or_404(company_id)
+    connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company.id).first_or_404()
+    if not _step_up():
+        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+    try:
+        if request.form.get("formal_delegation_done") != "1":
+            raise ValueError("Confirmá que la delegación ya fue realizada y aceptada formalmente en ARCA.")
+        record_delegation(db.session, company_id=company.id, connection_id=connection.id)
+        _audit(company, "superadmin_fiscal_delegation_recorded", {
+            "connection_id": connection.id,
+            "issuer_cuit": connection.issuer_cuit,
+            "operator_cuit": connection.operator_cuit,
+            "note": "Declaración administrativa; la aplicación no consulta automáticamente el Administrador de Relaciones de ARCA.",
+        })
+        db.session.commit()
+        flash("Declaración administrativa registrada. La delegación formal debe existir y estar aceptada en ARCA.", "success")
+    except (FiscalError, ValueError, TypeError) as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("No se pudo registrar delegación company_id=%s connection_id=%s", company.id, connection.id)
+        flash("No se pudo registrar la delegación.", "danger")
+    return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+
+
+@bp.post("/empresas/<int:company_id>/perfiles/<int:connection_id>/probar")
+@superadmin_required
+def test_connection(company_id, connection_id):
+    from app import FiscalConnection, db
+    from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
+    from services.fiscal.exceptions import FiscalAuthorizationError, FiscalError
+    from services.fiscal.wsaa_client import WSAAClient
+    from services.fiscal.wsfev1_client import WSFEv1Client
+
+    company = _company_or_404(company_id)
+    connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company.id).first_or_404()
+    if not _step_up():
+        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+    try:
+        _, connection = resolve_connection(company_id=company.id, connection_id=connection.id, require_ready=True)
+        credentials = load_credentials(company_id=company.id, connection_id=connection.id)
+        ticket = get_or_refresh_ticket(
+            db.session, company_id=company.id, connection=connection,
+            credentials=credentials, wsaa_client=WSAAClient(),
+        )
+        auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
+        client = WSFEv1Client(environment=connection.environment)
+        client.available_invoice_types(auth=auth)
+        warning = None
+        try:
+            client.available_points(auth=auth)
+        except FiscalAuthorizationError as exc:
+            if connection.environment != "homologacion" or not client.is_empty_points_result_error(exc):
+                raise
+            warning = "WSAA y WSFEv1 respondieron; ARCA no devolvió puntos de venta en homologación (código 602)."
+        _audit(company, "superadmin_fiscal_connection_test", {
+            "connection_id": connection.id, "environment": connection.environment,
+            "mode": connection.mode, "result": "success", "points_warning": warning,
+        })
+        db.session.commit()
+        flash(warning or "Prueba completada: WSAA autenticó y WSFEv1 respondió correctamente.", "warning" if warning else "success")
+    except FiscalError as exc:
+        db.session.rollback()
+        _audit(company, "superadmin_fiscal_connection_test", {
+            "connection_id": connection.id, "environment": connection.environment,
+            "mode": connection.mode, "result": "failed", "error": str(exc)[:500],
+        })
+        db.session.commit()
+        flash(f"No se pudo validar la conexión: {exc}", "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Falló prueba ARCA company_id=%s connection_id=%s", company.id, connection.id)
+        flash("No se pudo completar la prueba ARCA. Revisá el estado del perfil.", "danger")
+    return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+
+
+@bp.post("/empresas/<int:company_id>/perfiles/<int:connection_id>/seleccionar")
+@superadmin_required
+def select_connection(company_id, connection_id):
+    from app import FiscalConnection, db
+    from services.fiscal.connection_service import select_connection as select_ready_profile
+    from services.fiscal.exceptions import FiscalError
+
+    company = _company_or_404(company_id)
+    connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company.id).first_or_404()
+    if not _step_up():
+        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+    try:
+        selected = select_ready_profile(db.session, company_id=company.id, connection_id=connection.id)
+        _audit(company, "superadmin_fiscal_connection_selected", {
+            "connection_id": selected.id, "mode": selected.mode,
+            "environment": selected.environment, "issuer_cuit": selected.issuer_cuit,
+        })
+        db.session.commit()
+        flash("Perfil seleccionado para nuevas emisiones. Los documentos históricos conservan el perfil de origen.", "success")
+    except FiscalError as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("No se pudo seleccionar perfil ARCA company_id=%s connection_id=%s", company.id, connection.id)
+        flash("No se pudo seleccionar el perfil ARCA.", "danger")
+    return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+
+
+@bp.post("/empresas/<int:company_id>/perfiles/<int:connection_id>/puntos/sincronizar")
+@superadmin_required
+def sync_points(company_id, connection_id):
+    from app import FiscalConnection, FiscalPointOfSale, db
+    from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
+    from services.fiscal.exceptions import FiscalAuthorizationError, FiscalError
+    from services.fiscal.wsaa_client import WSAAClient
+    from services.fiscal.wsfev1_client import WSFEv1Client
+
+    company = _company_or_404(company_id)
+    connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company.id).first_or_404()
+    if not _step_up():
+        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+    try:
+        _, connection = resolve_connection(company_id=company.id, connection_id=connection.id, require_ready=True)
+        credentials = load_credentials(company_id=company.id, connection_id=connection.id)
+        ticket = get_or_refresh_ticket(
+            db.session, company_id=company.id, connection=connection,
+            credentials=credentials, wsaa_client=WSAAClient(),
+        )
+        auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
+        response = WSFEv1Client(environment=connection.environment).available_points(auth=auth)
+        result = response.get("ResultGet") or {}
+        remote_points = result.get("PtoVenta") or []
+        if isinstance(remote_points, dict):
+            remote_points = [remote_points]
+        synced = []
+        for remote in remote_points:
+            try:
+                number = int(remote.get("Nro"))
+            except (TypeError, ValueError):
+                continue
+            blocked = str(remote.get("Bloqueado") or "").strip().upper() in {"S", "SI", "TRUE", "1"}
+            baja = str(remote.get("FchBaja") or "").strip()
+            active = not blocked and baja in {"", "0", "00000000"}
+            point = FiscalPointOfSale.query.filter_by(
+                company_id=company.id, connection_id=connection.id, pos_number=number
+            ).first()
+            if point is None:
+                db.session.add(FiscalPointOfSale(
+                    company_id=company.id, connection_id=connection.id,
+                    pos_number=number, description=f"Punto de venta {number}", active=active,
+                ))
+            else:
+                point.active = active
+            synced.append(number)
+        _audit(company, "superadmin_fiscal_points_synchronized", {
+            "connection_id": connection.id, "points_count": len(synced), "points": synced[:200],
+        })
+        db.session.commit()
+        flash(f"Sincronización terminada: {len(synced)} puntos recibidos desde ARCA.", "success")
+    except FiscalAuthorizationError as exc:
+        if connection.environment == "homologacion" and WSFEv1Client.is_empty_points_result_error(exc):
+            db.session.commit()
+            flash("ARCA no devolvió puntos de venta en homologación (código 602). No se modificaron los puntos locales.", "warning")
+        else:
+            db.session.rollback()
+            flash(f"No se pudieron sincronizar los puntos: {exc}", "danger")
+    except FiscalError as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("No se pudieron sincronizar puntos ARCA company_id=%s connection_id=%s", company.id, connection.id)
+        flash("No se pudieron sincronizar los puntos de venta.", "danger")
+    return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+
+
+@bp.post("/empresas/<int:company_id>/perfiles/<int:connection_id>/puntos/<int:point_id>/sucursal")
+@superadmin_required
+def assign_point_branch(company_id, connection_id, point_id):
+    from app import Branch, FiscalConnection, FiscalPointOfSale, db
+
+    company = _company_or_404(company_id)
+    connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company.id).first_or_404()
+    point = FiscalPointOfSale.query.filter_by(
+        id=point_id, company_id=company.id, connection_id=connection.id
+    ).first_or_404()
+    if not _step_up():
+        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+    raw_branch_id = (request.form.get("branch_id") or "").strip()
+    branch = None
+    if raw_branch_id:
+        try:
+            branch = Branch.query.filter_by(id=int(raw_branch_id), company_id=company.id).first()
+        except (TypeError, ValueError):
+            branch = None
+        if branch is None:
+            abort(404)
+    point.branch_id = branch.id if branch else None
+    _audit(company, "superadmin_fiscal_point_branch_updated", {
+        "connection_id": connection.id, "point_id": point.id,
+        "point_number": point.pos_number, "branch_id": branch.id if branch else None,
+        "branch_name": branch.name if branch else None,
+    })
+    db.session.commit()
+    flash("Asociación del punto de venta actualizada.", "success")
+    return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
