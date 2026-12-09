@@ -7994,9 +7994,14 @@ def arca_fiscal_sync_export_points_of_sale():
     from services.fiscal.wsfexv1_client import WSFEXv1Client, extract_fex_block
 
     company_id = getattr(current_user, "company_id", None)
+    payload = request.get_json(silent=True) or {}
+    raw_connection_id = payload.get("connection_id")
     connection = None
     try:
-        _company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        connection_id = int(raw_connection_id) if raw_connection_id not in (None, "") else None
+        _company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         ticket = get_or_refresh_ticket(
             db.session, company_id=company_id, connection=connection,
@@ -8028,11 +8033,10 @@ def arca_fiscal_sync_export_points_of_sale():
             active = not blocked and baja in {"", "0", "00000000"}
             normalized.append((number, active))
         if not normalized:
-            # An empty response is not authoritative evidence that a previously
-            # configured export POS was revoked. Preserve local records.
             db.session.commit()
             return jsonify({
                 "success": True,
+                "connection_id": connection.id,
                 "no_points_available": True,
                 "synced_count": 0,
                 "export_points_of_sale": [],
@@ -8073,6 +8077,7 @@ def arca_fiscal_sync_export_points_of_sale():
         db.session.commit()
         return jsonify({
             "success": True,
+            "connection_id": connection.id,
             "synced_count": len(synced),
             "export_points_of_sale": synced,
         })
@@ -8088,7 +8093,6 @@ def arca_fiscal_sync_export_points_of_sale():
             "success": False,
             "error": "No se pudieron sincronizar los puntos de venta de exportación de ARCA.",
         }), 502
-
 
 @bp.patch("/facturacion/arca/api/exportacion/puntos-de-venta/<int:point_id>/sucursal")
 @business_billing_admin_required
