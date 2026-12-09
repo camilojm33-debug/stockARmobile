@@ -502,6 +502,16 @@
           <div class="col-md-4"><label class="form-label fw-semibold" for="arca-environment">Ambiente ARCA</label><select class="form-select form-select-lg" id="arca-environment"><option value="homologacion">Homologación · pruebas</option><option value="produccion">Producción</option></select><div class="form-text">Homologación y producción usan certificados separados.</div></div>
           <div class="col-md-3 d-flex align-items-end"><button class="btn btn-primary btn-lg w-100" id="arca-save-connection" type="button"><i class="bi bi-cloud-check me-1"></i>Guardar conexión</button></div>
         </div>
+        <div class="arca-profile-manager mb-4">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div><span class="arca-eyebrow">PERFILES INDEPENDIENTES</span><h4 class="h6 fw-bold mb-0">Conexiones ARCA guardadas</h4></div>
+            <span class="small text-muted">Podés conservar certificado propio y operador delegado sin reemplazarlos.</span>
+          </div>
+          <div id="arca-connection-profiles" class="row g-2">
+            <div class="col-12 text-muted small">Consultando perfiles configurados…</div>
+          </div>
+          <div class="form-text mt-2">Solo un perfil queda seleccionado para nuevas emisiones. Los demás siguen guardados y se pueden probar por separado. No se permite cambiar de perfil mientras exista un comprobante sin conciliar.</div>
+        </div>
         <div class="arca-status-panel mb-4" aria-live="polite">
           <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start"><div><span class="arca-eyebrow">ESTADO ACTUAL</span><h4 class="h6 fw-bold mb-1">Diagnóstico de conexión</h4><div id="arca-status" class="text-muted">Consultando estado…</div></div><span class="arca-status-indicator" id="arca-status-indicator">Verificando</span></div>
           <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-outline-primary" id="arca-test-connection" type="button"><i class="bi bi-activity me-1"></i>Probar conexión con ARCA</button><button class="btn btn-outline-secondary" id="arca-sync-pos" type="button"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar puntos de venta</button><button class="btn btn-outline-secondary" id="arca-recover-lock" type="button"><i class="bi bi-shield-check me-1"></i>Conciliar bloqueo fiscal</button><button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button></div>
@@ -560,6 +570,7 @@
     const exportPointsNode = document.getElementById("arca-export-points-list");
     const exportPosCountNode = document.getElementById("arca-export-pos-count");
     const confirmButton = document.getElementById("arca-confirm-delegation");
+    const profilesNode = document.getElementById("arca-connection-profiles");
     const credentialPanel = document.getElementById("arca-own-credential-panel");
     const delegatedCredentialNotice = document.getElementById("arca-delegated-credential-notice");
     const modeSelect = document.getElementById("arca-mode");
@@ -569,6 +580,7 @@
       {% endfor %}
     ];
     let currentState = null;
+    let editingProfileId = null;
     let activeSetupOperation = null;
     const progressFeedbackNode = document.getElementById("arca-progress-feedback");
     const environmentSelect = document.getElementById("arca-environment");
@@ -750,41 +762,196 @@
       }
     }
 
+    function profileForCurrentForm() {
+      if (!currentState || !Array.isArray(currentState.connections)) return null;
+      const profile = currentState.connections.find(item => Number(item.id) === Number(editingProfileId));
+      if (!profile || profile.mode !== modeSelect.value || profile.environment !== environmentSelect.value) return null;
+      return profile;
+    }
+
+    function renderProfiles(profiles) {
+      if (!profilesNode) return;
+      profilesNode.replaceChildren();
+      if (!profiles.length) {
+        const empty = document.createElement("div");
+        empty.className = "col-12 text-muted small";
+        empty.textContent = "Todavía no hay perfiles ARCA guardados. Guardá primero uno propio o delegado.";
+        profilesNode.appendChild(empty);
+        return;
+      }
+      profiles.forEach(profile => {
+        const col = document.createElement("div");
+        col.className = "col-xl-6";
+        const card = document.createElement("div");
+        card.className = "border rounded p-3 h-100" + (profile.is_selected ? " border-primary bg-light" : "");
+        const header = document.createElement("div");
+        header.className = "d-flex flex-wrap justify-content-between align-items-start gap-2";
+        const titleWrap = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = (profile.mode === "delegated" ? "Operador delegado" : "Certificado propio") + " · " + profile.environment;
+        const subtitle = document.createElement("div");
+        subtitle.className = "small text-muted";
+        subtitle.textContent = "CUIT emisor " + profile.issuer_cuit + (profile.operator_cuit ? " · operador " + profile.operator_cuit : "");
+        titleWrap.append(title, subtitle);
+        const badge = document.createElement("span");
+        badge.className = "badge rounded-pill " + (profile.is_selected ? "text-bg-primary" : profile.status === "ready" ? "text-bg-success" : "text-bg-warning");
+        badge.textContent = profile.is_selected ? "Seleccionado para emitir" : profile.status === "ready" ? "Disponible" : "Pendiente";
+        header.append(titleWrap, badge);
+
+        const credential = profile.credentials;
+        const meta = document.createElement("div");
+        meta.className = "small text-muted mt-2";
+        meta.textContent = credential
+          ? "Certificado " + (credential.source === "platform" ? "de plataforma" : "del comercio") + " · vence " + credential.not_after
+          : "Certificado/credencial aún no validado";
+        const state = document.createElement("div");
+        state.className = "small mt-1";
+        state.textContent = [
+          profile.wsaa_authenticated ? "WSAA vigente" : "WSAA pendiente",
+          (profile.points_of_sale || []).length + " puntos",
+          profile.delegation_confirmed ? "delegación confirmada" : (profile.mode === "delegated" ? "delegación pendiente" : null),
+          profile.has_unresolved_attempt ? "tiene comprobante pendiente de conciliar" : null,
+          profile.issuance_locked ? "emisión en curso" : null
+        ].filter(Boolean).join(" · ");
+
+        const actions = document.createElement("div");
+        actions.className = "d-flex flex-wrap gap-2 mt-3";
+        const configure = document.createElement("button");
+        configure.type = "button";
+        configure.className = "btn btn-sm btn-outline-secondary";
+        configure.textContent = "Configurar / ver";
+        configure.addEventListener("click", () => {
+          editingProfileId = profile.id;
+          modeSelect.value = profile.mode;
+          environmentSelect.value = profile.environment;
+          updateCredentialModeView();
+          updateHomologationPosCheckView();
+          renderStatus(currentState);
+          renderActivity(profile.recent_activity || []);
+          setStatus("Perfil seleccionado para configurar y probar. No se modificaron los otros perfiles.");
+        });
+        actions.appendChild(configure);
+
+        const test = document.createElement("button");
+        test.type = "button";
+        test.className = "btn btn-sm btn-outline-primary";
+        test.textContent = "Probar conexión";
+        test.disabled = profile.status !== "ready" || profile.issuance_locked;
+        test.addEventListener("click", async () => {
+          const oldLabel = test.textContent;
+          test.disabled = true;
+          test.textContent = "Consultando…";
+          try {
+            const result = await api("/probar", {
+              method: "POST",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({connection_id: profile.id})
+            });
+            editingProfileId = profile.id;
+            modeSelect.value = profile.mode;
+            environmentSelect.value = profile.environment;
+            await refresh();
+            setStatus(result.message + " Ambiente: " + result.environment + " · Puntos detectados: " + result.available_points_count + ".", result.points_query_warning ? "warning" : "success");
+          } catch (error) {
+            setStatus(error.message || "No se pudo probar este perfil.", "error");
+          } finally {
+            test.disabled = false;
+            test.textContent = oldLabel;
+          }
+        });
+        actions.appendChild(test);
+
+        const select = document.createElement("button");
+        select.type = "button";
+        select.className = "btn btn-sm btn-primary";
+        select.textContent = profile.is_selected ? "Perfil de emisión actual" : "Usar para emitir";
+        select.disabled = profile.is_selected || profile.status !== "ready" || profile.issuance_locked || profile.has_unresolved_attempt;
+        if (!profile.is_selected) {
+          select.addEventListener("click", async () => {
+            const oldLabel = select.textContent;
+            select.disabled = true;
+            select.textContent = "Cambiando…";
+            try {
+              await api("/conexion/seleccionar", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({connection_id: profile.id})
+              });
+              editingProfileId = profile.id;
+              await refresh();
+              setStatus("Perfil de emisión actualizado. Los certificados y puntos de los dos perfiles se conservaron.", "success");
+            } catch (error) {
+              setStatus(error.message || "No se pudo cambiar el perfil de emisión.", "error");
+              select.disabled = false;
+              select.textContent = oldLabel;
+            }
+          });
+        }
+        actions.appendChild(select);
+        card.append(header, meta, state, actions);
+        col.appendChild(card);
+        profilesNode.appendChild(col);
+      });
+    }
+
     function renderStatus(data) {
-      currentState = data;
-      const connection = data.connection || {};
-      const credential = data.credentials;
-      if (!data.configured) {
-        setStatus("La empresa todavía no configuró una conexión ARCA. Primero completá los datos fiscales y guardá la modalidad de conexión.");
+      renderProfiles(data.connections || []);
+      let profile = (data.connections || []).find(item => Number(item.id) === Number(editingProfileId));
+      if (!profile) {
+        profile = (data.connections || []).find(item => item.is_selected) || ((data.connections || []).length === 1 ? data.connections[0] : null);
+        editingProfileId = profile ? profile.id : null;
+      }
+      if (profile) {
+        modeSelect.value = profile.mode;
+        environmentSelect.value = profile.environment;
+      }
+      updateCredentialModeView();
+      updateHomologationPosCheckView();
+      const scopedData = {
+        ...data,
+        configured: Boolean(profile),
+        connection: profile,
+        credentials: profile ? profile.credentials : null,
+        wsaa_authenticated: profile ? profile.wsaa_authenticated : false,
+        wsfex_authenticated: profile ? profile.wsfex_authenticated : false,
+        points_of_sale: profile ? profile.points_of_sale : [],
+        export_points_of_sale: profile ? profile.export_points_of_sale : [],
+        recent_activity: profile ? profile.recent_activity : []
+      };
+      currentState = {...scopedData, connections: data.connections || []};
+      if (!profile) {
+        setStatus(
+          data.connections && data.connections.length
+            ? "Hay perfiles guardados, pero ninguno está seleccionado. Elegí uno listo para emitir o configurá el que falta."
+            : "La empresa todavía no configuró una conexión ARCA. Guardá primero un perfil propio o delegado."
+        );
         confirmButton.classList.add("d-none");
       } else {
-        document.getElementById("arca-mode").value = connection.mode;
-        document.getElementById("arca-environment").value = connection.environment;
-        updateCredentialModeView();
+        const credential = profile.credentials;
         const labels = {
           pending_credentials: "Pendiente de credenciales",
           pending_delegation: "Pendiente de confirmar delegación",
           ready: "Credenciales configuradas",
           error: "Requiere revisión"
         };
-        const mode = connection.mode === "delegated" ? "Delegada" : "Propia";
+        const mode = profile.mode === "delegated" ? "Delegada" : "Propia";
         const details = [
-          "Estado: " + (labels[connection.status] || connection.status),
+          "Estado: " + (labels[profile.status] || profile.status),
           "Modalidad: " + mode,
-          "Ambiente: " + connection.environment,
-          "CUIT emisor: " + connection.issuer_cuit,
-          connection.operator_cuit ? "CUIT operadora: " + connection.operator_cuit : null,
-          credential ? "Certificado: " + credential.fingerprint + " · vence " + credential.not_after : "Certificado: no cargado",
-          connection.delegation_confirmed ? "Delegación: confirmada en el sistema" : null,
-          data.wsaa_authenticated ? "Autenticación WSAA/WSFEv1: vigente" : null,
-          data.wsfex_authenticated ? "Autenticación WSFEXv1: vigente" : null
+          "Ambiente: " + profile.environment,
+          "CUIT emisor: " + profile.issuer_cuit,
+          profile.operator_cuit ? "CUIT operadora: " + profile.operator_cuit : null,
+          credential ? "Certificado: " + credential.fingerprint + " · vence " + credential.not_after : "Certificado: no cargado o no validado",
+          profile.delegation_confirmed ? "Delegación: confirmada en el sistema" : null,
+          profile.wsaa_authenticated ? "Autenticación WSAA/WSFEv1: vigente" : null,
+          profile.wsfex_authenticated ? "Autenticación WSFEXv1: vigente" : null
         ].filter(Boolean);
-        setStatus(details.join(" | "), connection.status === "ready" && data.wsaa_authenticated ? "success" : "info");
-        confirmButton.classList.toggle("d-none", !(connection.mode === "delegated" && credential && !connection.delegation_confirmed));
+        setStatus(details.join(" | "), profile.status === "ready" && profile.wsaa_authenticated ? "success" : "info");
+        confirmButton.classList.toggle("d-none", !(profile.mode === "delegated" && credential && !profile.delegation_confirmed));
       }
-      renderPoints(data.points_of_sale || []);
-      renderExportPoints(data.export_points_of_sale || []);
-      updateSetupWizard(data);
+      renderPoints(scopedData.points_of_sale);
+      renderExportPoints(scopedData.export_points_of_sale);
+      updateSetupWizard(scopedData);
     }
 
     function renderPoints(points) {
