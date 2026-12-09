@@ -493,38 +493,32 @@ class BusinessBillingService:
         # ARCA invoices are stored separately from internal business documents.
         # Include authorized fiscal invoices in the dashboard and avoid counting
         # the same sale twice when an internal document also exists.
-        fiscal_connection = FiscalConnection.query.filter_by(company_id=company_id).first()
-        authorized_fiscal_sale_query = None
-        authorized_fiscal_month_docs = []
-        authorized_fiscal_sale_ids = set()
-        if fiscal_connection is not None:
-            authorized_fiscal_sale_query = FiscalDocument.query.filter_by(
+        # Fiscal documents belong to the issuer, not to the currently selected
+        # credential profile. Keep dashboard totals and duplicate suppression
+        # correct when an administrator switches between own/delegated profiles.
+        authorized_fiscal_sale_query = (
+            FiscalDocument.query.filter_by(
                 company_id=company_id,
-                connection_id=fiscal_connection.id,
-                environment=fiscal_connection.environment,
-                issuer_cuit=fiscal_connection.issuer_cuit,
                 source_type="sale",
                 status="authorized",
             ).with_entities(FiscalDocument.source_id)
-            authorized_fiscal_sale_ids = {
-                int(source_id) for (source_id,) in authorized_fiscal_sale_query.all()
-                if source_id is not None
-            }
-            # Homologation authorizations are test documents, not real billed
-            # revenue. Only production CAEs contribute to financial totals.
-            if (str(fiscal_connection.environment or "").strip().lower() == "produccion"):
-                authorized_fiscal_month_docs = (
-                    FiscalDocument.query.filter_by(
-                        company_id=company_id,
-                        connection_id=fiscal_connection.id,
-                        environment=fiscal_connection.environment,
-                        issuer_cuit=fiscal_connection.issuer_cuit,
-                        source_type="sale",
-                        status="authorized",
-                    )
-                    .filter(FiscalDocument.issued_at >= month_start, FiscalDocument.issued_at < month_end)
-                    .all()
-                )
+        )
+        authorized_fiscal_sale_ids = {
+            int(source_id) for (source_id,) in authorized_fiscal_sale_query.all()
+            if source_id is not None
+        }
+        # Homologation CAEs are test documents. Only production authorizations
+        # contribute real billed revenue, across all configured profiles.
+        authorized_fiscal_month_docs = (
+            FiscalDocument.query.filter_by(
+                company_id=company_id,
+                environment="produccion",
+                source_type="sale",
+                status="authorized",
+            )
+            .filter(FiscalDocument.issued_at >= month_start, FiscalDocument.issued_at < month_end)
+            .all()
+        )
 
         month_authorized_sale_ids = {
             int(document.source_id)
@@ -639,15 +633,15 @@ class BusinessBillingService:
         persisted_fiscal_sale = {}
         previous_fiscal_sale = {}
         notes_by_original = {}
-        connection = FiscalConnection.query.filter_by(company_id=company_id).first()
+        connection = FiscalConnection.query.filter_by(company_id=company_id, is_selected=True).first()
+        if connection is None:
+            profiles = FiscalConnection.query.filter_by(company_id=company_id).order_by(FiscalConnection.id.asc()).all()
+            connection = profiles[0] if len(profiles) == 1 else None
         if connection is not None:
             note_documents = (
                 FiscalDocument.query.filter(
                     FiscalDocument.company_id == company_id,
                     FiscalDocument.source_type.in_({"credit_note", "debit_note"}),
-                    FiscalDocument.connection_id == connection.id,
-                    FiscalDocument.environment == connection.environment,
-                    FiscalDocument.issuer_cuit == connection.issuer_cuit,
                 )
                 .order_by(FiscalDocument.issued_at.desc(), FiscalDocument.id.desc())
                 .all()
