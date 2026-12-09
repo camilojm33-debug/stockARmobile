@@ -282,7 +282,13 @@ class FiscalExportAuthorizationService:
         wsaa_client=None,
         wsfex_client_factory=None,
     ):
-        _company, connection = resolve_connection(company_id=company_id, require_ready=False)
+        from app import FiscalConnection
+        _company, selected = resolve_connection(company_id=company_id, require_ready=False)
+        connection = FiscalConnection.query.filter_by(
+            id=selected.id, company_id=company_id
+        ).populate_existing().with_for_update().first()
+        if connection is None:
+            raise FiscalTenantError("El perfil fiscal dejó de pertenecer a esta empresa.")
         identity = (connection.issuer_cuit, connection.environment, int(pos_number), 19, "wsfex")
         with _postgres_issuance_process_guard(
             db_session, connection.id, identity=identity
@@ -294,6 +300,7 @@ class FiscalExportAuthorizationService:
             return FiscalExportAuthorizationService._authorize_locked(
                 db_session,
                 company_id=company_id,
+                connection_id=connection.id,
                 pos_number=pos_number,
                 payload=payload,
                 idempotency_key=idempotency_key,
@@ -315,6 +322,7 @@ class FiscalExportAuthorizationService:
         source_type: str,
         source_id: int | None,
         branch_id: int | None,
+        connection_id: int | None = None,
         wsaa_client=None,
         wsfex_client_factory=None,
     ):
@@ -325,7 +333,9 @@ class FiscalExportAuthorizationService:
             raise FiscalAuthorizationError("Se requiere una clave de idempotencia de hasta 128 caracteres.")
         if not source_type or source_id is None:
             raise FiscalAuthorizationError("La Factura E debe quedar vinculada a una operación de origen.")
-        company, connection = resolve_connection(company_id=company_id, require_ready=True)
+        company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
         if connection.environment not in {"homologacion", "produccion"}:
             raise FiscalConfigurationError("El ambiente WSFEXv1 no es válido.")
 
