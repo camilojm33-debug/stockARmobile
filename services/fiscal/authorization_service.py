@@ -424,11 +424,14 @@ class FiscalAuthorizationService:
         source_id: int | None = None,
         branch_id: int | None = None,
         total_amount: Decimal | str | int,
+        connection_id: int | None = None,
         wsaa_client=None,
         wsfe_client_factory=None,
     ):
         from app import FiscalConnection
-        _, selected = resolve_connection(company_id=company_id, require_ready=False)
+        _, selected = resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=False
+        )
         # Hold the selected profile row through the preflight phase. A profile
         # switch takes the same row locks and cannot race a pending authorization.
         connection = FiscalConnection.query.filter_by(
@@ -436,6 +439,10 @@ class FiscalAuthorizationService:
         ).populate_existing().with_for_update().first()
         if connection is None:
             raise FiscalTenantError("El perfil fiscal dejó de pertenecer a esta empresa.")
+        if connection_id is None and not connection.is_selected:
+            raise FiscalConfigurationError(
+                "El perfil de emisión cambió antes de iniciar el comprobante. Reintentá con el perfil seleccionado."
+            )
         identity = (connection.issuer_cuit, connection.environment, int(pos_number), int(cbte_tipo))
         with _postgres_issuance_process_guard(db_session, connection.id, identity=identity) as acquired:
             if not acquired:
