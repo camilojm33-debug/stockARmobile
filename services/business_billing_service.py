@@ -499,6 +499,7 @@ class BusinessBillingService:
         authorized_fiscal_sale_query = (
             FiscalDocument.query.filter_by(
                 company_id=company_id,
+                environment="produccion",
                 source_type="sale",
                 status="authorized",
             ).with_entities(FiscalDocument.source_id)
