@@ -540,12 +540,10 @@ def sync_points(company_id, connection_id):
         remote_points = result.get("PtoVenta") or []
         if isinstance(remote_points, dict):
             remote_points = [remote_points]
-        existing_numbers = {
-            int(point.pos_number)
-            for point in FiscalPointOfSale.query.filter_by(
-                company_id=company.id, connection_id=connection.id
-            ).all()
-        }
+        existing_points = FiscalPointOfSale.query.filter_by(
+            company_id=company.id, connection_id=connection.id
+        ).all()
+        existing_numbers = {int(point.pos_number) for point in existing_points}
         synced = []
         remotely_inactive = []
         for remote in remote_points:
@@ -570,23 +568,43 @@ def sync_points(company_id, connection_id):
                 remotely_inactive.append(number)
             synced.append(number)
         not_returned = sorted(existing_numbers - set(synced))
+        deactivated_missing = []
+        if synced:
+            # A non-empty successful FEParamGetPtosVenta response is treated as
+            # the authoritative current set. Keep omitted local rows for history
+            # and branch mapping, but make them unavailable for future issuance.
+            for local_point in existing_points:
+                if local_point.pos_number not in set(synced) and local_point.active:
+                    local_point.active = False
+                    deactivated_missing.append(int(local_point.pos_number))
         _audit(company, "superadmin_fiscal_points_synchronized", {
             "connection_id": connection.id,
             "result": "success",
             "points_count": len(synced),
             "points": synced[:200],
             "remotely_inactive": remotely_inactive[:200],
-            "not_returned_left_unchanged": not_returned[:200],
+            "not_returned_deactivated": deactivated_missing[:200],
+            "not_returned_left_unchanged_empty_response": (
+                not_returned[:200] if not synced else []
+            ),
             "note": (
-                "Los puntos locales omitidos en la respuesta ARCA se conservan sin cambios. "
-                "Sólo se desactivan cuando ARCA los devuelve explícitamente bloqueados o dados de baja."
+                "Una respuesta no vacía y exitosa de FEParamGetPtosVenta se considera la lista vigente: "
+                "los puntos locales omitidos se desactivan, pero no se eliminan ni pierden su sucursal. "
+                "Una respuesta vacía no desactiva automáticamente puntos locales."
             ),
         })
         db.session.commit()
-        suffix = (
-            f" {len(not_returned)} puntos locales no incluidos en la respuesta se conservaron sin cambios."
-            if not_returned else ""
-        )
+        if deactivated_missing:
+            suffix = (
+                f" {len(deactivated_missing)} puntos locales ausentes de la respuesta se desactivaron "
+                "sin eliminar su historial ni su sucursal."
+            )
+        elif not synced and not_returned:
+            suffix = (
+                f" La respuesta llegó vacía; se conservaron sin cambios {len(not_returned)} puntos locales."
+            )
+        else:
+            suffix = ""
         flash(
             f"Sincronización terminada: {len(synced)} puntos recibidos desde ARCA.{suffix}",
             "success",
