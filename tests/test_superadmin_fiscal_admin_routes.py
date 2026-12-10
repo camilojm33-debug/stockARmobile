@@ -469,3 +469,74 @@ def test_cuit_change_with_delegated_profile_rolls_back_when_operator_is_not_conf
     assert company.name == "Empresa original"
     assert company.tax_id == "20123456786"
     assert company.legal_name == "Razón original"
+
+
+def test_superadmin_create_connection_homologation_records_audit(app, monkeypatch):
+    from app import Company, FiscalConnection, User, db
+    from services.fiscal import connection_service
+
+    company = Company(name="Empresa sin perfil", tax_id="20123456786", active=True)
+    admin = User(username="fiscal_create_profile", email="fiscal-create-profile@test.local", role="superadmin", active=True)
+    admin.set_password("test-password")
+    db.session.add_all([company, admin])
+    db.session.commit()
+    company_id, admin_id = company.id, admin.id
+
+    def fake_configure(db_session, *, company, user_id, mode, environment):
+        profile = FiscalConnection(
+            company_id=company.id,
+            mode=mode,
+            environment=environment,
+            issuer_cuit=company.tax_id,
+            status="pending_credentials",
+            created_by_user_id=user_id,
+        )
+        db_session.add(profile)
+        db_session.flush()
+        return profile
+
+    monkeypatch.setattr(connection_service, "configure_connection", fake_configure)
+    client = app.test_client()
+    _login_superadmin(client, admin_id)
+    response = client.post(
+        f"/superadmin/fiscal/empresas/{company_id}/perfiles",
+        data={
+            "step_up_password": "test-password",
+            "mode": "own",
+            "environment": "homologacion",
+        },
+    )
+    assert response.status_code == 302
+    profile = FiscalConnection.query.filter_by(company_id=company_id).first()
+    assert profile is not None
+    assert profile.environment == "homologacion"
+    detail = _detail_for_action(app, "superadmin_fiscal_connection_created", company_id)
+    assert detail["connection_id"] == profile.id
+    assert detail["mode"] == "own"
+
+
+def test_superadmin_create_connection_rejects_forged_production_request(app, monkeypatch):
+    from app import Company, FiscalConnection, User, db
+
+    monkeypatch.delenv("ARCA_PRODUCTION_ENABLED", raising=False)
+    company = Company(name="Empresa producción bloqueada", tax_id="20123456786", active=True)
+    admin = User(username="fiscal_production_block", email="fiscal-production-block@test.local", role="superadmin", active=True)
+    admin.set_password("test-password")
+    db.session.add_all([company, admin])
+    db.session.commit()
+    company_id, admin_id = company.id, admin.id
+
+    client = app.test_client()
+    _login_superadmin(client, admin_id)
+    response = client.post(
+        f"/superadmin/fiscal/empresas/{company_id}/perfiles",
+        data={
+            "step_up_password": "test-password",
+            "mode": "own",
+            "environment": "produccion",
+        },
+    )
+    assert response.status_code == 302
+    assert FiscalConnection.query.filter_by(
+        company_id=company_id, environment="produccion"
+    ).first() is None
