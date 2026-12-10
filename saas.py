@@ -200,7 +200,7 @@ def _require_superadmin_step_up() -> bool:
     if recent_failures >= SUPERADMIN_STEP_UP_MAX_FAILED_ATTEMPTS:
         flash(
             "Se alcanzó el límite de reintentos de reautenticación. "
-            "Volvé a intentarlo cuando transcurran 15 minutos desde el primer intento fallido.",
+            "Volvé a intentarlo cuando venza la ventana de seguridad de 15 minutos.",
             "danger",
         )
         return False
