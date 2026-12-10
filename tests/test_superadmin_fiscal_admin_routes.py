@@ -300,7 +300,7 @@ def test_superadmin_select_connection_route_records_audit(app, monkeypatch):
     assert detail["connection_id"] == connection_id
 
 
-def test_superadmin_sync_points_preserves_missing_locals_and_audits_states(app, monkeypatch):
+def test_superadmin_sync_points_deactivates_missing_locals_and_audits_states(app, monkeypatch):
     from app import FiscalPointOfSale, db
     from services.fiscal import wsfev1_client
 
@@ -337,11 +337,12 @@ def test_superadmin_sync_points_preserves_missing_locals_and_audits_states(app, 
             company_id=company_id, connection_id=connection_id
         ).all()
     }
-    assert points[1].active is True  # Omitted remotely: preserved, not silently disabled.
+    assert points[1].active is False  # Omitted from a non-empty authoritative ARCA result: retained but disabled.
     assert points[2].active is False  # ARCA explicitly returned a blocked point.
     assert points[3].active is False  # ARCA explicitly returned a point with a baja date.
     detail = _detail_for_action(app, "superadmin_fiscal_points_synchronized", company_id)
-    assert detail["not_returned_left_unchanged"] == [1]
+    assert detail["not_returned_deactivated"] == [1]
+    assert detail["not_returned_left_unchanged_empty_response"] == []
     assert detail["remotely_inactive"] == [2, 3]
 
 
