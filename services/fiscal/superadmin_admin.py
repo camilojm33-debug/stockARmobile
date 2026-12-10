@@ -569,14 +569,16 @@ def sync_points(company_id, connection_id):
             synced.append(number)
         not_returned = sorted(existing_numbers - set(synced))
         deactivated_missing = []
-        if synced:
-            # A non-empty successful FEParamGetPtosVenta response is treated as
-            # the authoritative current set. Keep omitted local rows for history
-            # and branch mapping, but make them unavailable for future issuance.
-            for local_point in existing_points:
-                if local_point.pos_number not in set(synced) and local_point.active:
-                    local_point.active = False
-                    deactivated_missing.append(int(local_point.pos_number))
+        synced_numbers = set(synced)
+        # A successful FEParamGetPtosVenta response is authoritative, including
+        # an empty list. Omitted local rows remain as history and retain their
+        # branch mapping, but must not remain eligible for future issuance.
+        # ARCA's homologation 602 error is handled separately below and changes
+        # no local point-of-sale state.
+        for local_point in existing_points:
+            if local_point.pos_number not in synced_numbers and local_point.active:
+                local_point.active = False
+                deactivated_missing.append(int(local_point.pos_number))
         _audit(company, "superadmin_fiscal_points_synchronized", {
             "connection_id": connection.id,
             "result": "success",
@@ -584,13 +586,10 @@ def sync_points(company_id, connection_id):
             "points": synced[:200],
             "remotely_inactive": remotely_inactive[:200],
             "not_returned_deactivated": deactivated_missing[:200],
-            "not_returned_left_unchanged_empty_response": (
-                not_returned[:200] if not synced else []
-            ),
             "note": (
-                "Una respuesta no vacía y exitosa de FEParamGetPtosVenta se considera la lista vigente: "
+                "Toda respuesta exitosa de FEParamGetPtosVenta se considera la lista vigente, incluso vacía: "
                 "los puntos locales omitidos se desactivan, pero no se eliminan ni pierden su sucursal. "
-                "Una respuesta vacía no desactiva automáticamente puntos locales."
+                "El error 602 de homologación se registra aparte y no modifica puntos locales."
             ),
         })
         db.session.commit()
@@ -598,10 +597,6 @@ def sync_points(company_id, connection_id):
             suffix = (
                 f" {len(deactivated_missing)} puntos locales ausentes de la respuesta se desactivaron "
                 "sin eliminar su historial ni su sucursal."
-            )
-        elif not synced and not_returned:
-            suffix = (
-                f" La respuesta llegó vacía; se conservaron sin cambios {len(not_returned)} puntos locales."
             )
         else:
             suffix = ""
