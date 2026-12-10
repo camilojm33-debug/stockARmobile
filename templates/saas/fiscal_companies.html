@@ -137,7 +137,14 @@
           {% else %}<span class="badge text-bg-warning">Credenciales pendientes</span>{% endif %}
         </div>
         <div class="col-md-4"><span class="small text-muted d-block">Delegación</span>
-          {% if profile.mode == 'delegated' %}<strong>{{ 'Declaración registrada' if profile.delegation_confirmed_at else 'Pendiente' }}</strong><div class="small text-muted">No se consulta automáticamente Administrador de Relaciones ARCA.</div>
+          {% if profile.mode == 'delegated' %}
+            <strong>{{ 'Declaración administrativa registrada' if profile.delegation_confirmed_at else 'Pendiente' }}</strong>
+            <div class="small text-muted">No se consulta automáticamente Administrador de Relaciones ARCA.</div>
+            <div class="alert alert-warning py-2 px-3 mt-2 mb-0 small">
+              La declaración registrada en StockArMobile no acredita por sí sola una delegación oficial.
+              El titular debe completar y aceptar la relación en ARCA. Después ejecutá
+              <strong>Probar WSAA / WSFEv1</strong> para comprobar el acceso técnico del perfil.
+            </div>
           {% else %}<strong>No corresponde</strong>{% endif %}
         </div>
         <div class="col-md-4"><span class="small text-muted d-block">Bloqueo de emisión</span><strong>{{ 'En curso' if profile.issuance_lock_key else 'Sin bloqueo activo' }}</strong></div>

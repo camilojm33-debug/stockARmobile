@@ -361,14 +361,28 @@ def upload_credentials(company_id, connection_id):
         cert_bytes, key_bytes = cert_file.read(128 * 1024 + 1), key_file.read(128 * 1024 + 1)
         if len(cert_bytes) > 128 * 1024 or len(key_bytes) > 128 * 1024:
             raise ValueError("Cada archivo puede pesar como máximo 128 KiB.")
-        store_credentials(
+        stored_credential = store_credentials(
             db.session, company_id=company.id, connection_id=connection.id,
             certificate_pem=cert_bytes.decode("utf-8"),
             private_key_pem=key_bytes.decode("utf-8"),
         )
         _audit(company, "superadmin_fiscal_credentials_updated", {
             "connection_id": connection.id,
-            "note": "Certificado validado y almacenado cifrado; material secreto omitido de la auditoría.",
+            "certificate_metadata": {
+                "fingerprint": stored_credential.certificate_fingerprint,
+                "subject": (stored_credential.certificate_subject or "")[:500],
+                "certificate_cuit": stored_credential.certificate_cuit,
+                "serial": stored_credential.certificate_serial,
+                "not_before": (
+                    stored_credential.certificate_not_before.isoformat()
+                    if stored_credential.certificate_not_before else None
+                ),
+                "not_after": (
+                    stored_credential.certificate_not_after.isoformat()
+                    if stored_credential.certificate_not_after else None
+                ),
+            },
+            "note": "Metadatos públicos del certificado registrados. PEM, clave privada y material secreto omitidos.",
         })
         db.session.commit()
         flash("Certificado validado y almacenado cifrado. Ahora podés probar la conexión.", "success")
@@ -455,10 +469,15 @@ def test_connection(company_id, connection_id):
         db.session.rollback()
         _audit(company, "superadmin_fiscal_connection_test", {
             "connection_id": connection.id, "environment": connection.environment,
-            "mode": connection.mode, "result": "failed", "error": str(exc)[:500],
+            "mode": connection.mode, "result": "failed",
+            "error_type": type(exc).__name__,
         })
         db.session.commit()
-        flash(f"No se pudo validar la conexión: {exc}", "danger")
+        flash(
+            "No se pudo validar la conexión. Revisá el certificado, las autorizaciones "
+            "y los registros técnicos; el detalle remoto no se expone en la pantalla.",
+            "danger",
+        )
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Falló prueba ARCA company_id=%s connection_id=%s", company.id, connection.id)
@@ -521,7 +540,12 @@ def sync_points(company_id, connection_id):
         remote_points = result.get("PtoVenta") or []
         if isinstance(remote_points, dict):
             remote_points = [remote_points]
+        existing_points = FiscalPointOfSale.query.filter_by(
+            company_id=company.id, connection_id=connection.id
+        ).all()
+        existing_numbers = {int(point.pos_number) for point in existing_points}
         synced = []
+        remotely_inactive = []
         for remote in remote_points:
             try:
                 number = int(remote.get("Nro"))
@@ -540,22 +564,80 @@ def sync_points(company_id, connection_id):
                 ))
             else:
                 point.active = active
+            if not active:
+                remotely_inactive.append(number)
             synced.append(number)
+        not_returned = sorted(existing_numbers - set(synced))
+        deactivated_missing = []
+        synced_numbers = set(synced)
+        # A successful FEParamGetPtosVenta response is authoritative, including
+        # an empty list. Omitted local rows remain as history and retain their
+        # branch mapping, but must not remain eligible for future issuance.
+        # ARCA's homologation 602 error is handled separately below and changes
+        # no local point-of-sale state.
+        for local_point in existing_points:
+            if local_point.pos_number not in synced_numbers and local_point.active:
+                local_point.active = False
+                deactivated_missing.append(int(local_point.pos_number))
         _audit(company, "superadmin_fiscal_points_synchronized", {
-            "connection_id": connection.id, "points_count": len(synced), "points": synced[:200],
+            "connection_id": connection.id,
+            "result": "success",
+            "points_count": len(synced),
+            "points": synced[:200],
+            "remotely_inactive": remotely_inactive[:200],
+            "not_returned_deactivated": deactivated_missing[:200],
+            "note": (
+                "Toda respuesta exitosa de FEParamGetPtosVenta se considera la lista vigente, incluso vacía: "
+                "los puntos locales omitidos se desactivan, pero no se eliminan ni pierden su sucursal. "
+                "El error 602 de homologación se registra aparte y no modifica puntos locales."
+            ),
         })
         db.session.commit()
-        flash(f"Sincronización terminada: {len(synced)} puntos recibidos desde ARCA.", "success")
+        if deactivated_missing:
+            suffix = (
+                f" {len(deactivated_missing)} puntos locales ausentes de la respuesta se desactivaron "
+                "sin eliminar su historial ni su sucursal."
+            )
+        else:
+            suffix = ""
+        flash(
+            f"Sincronización terminada: {len(synced)} puntos recibidos desde ARCA.{suffix}",
+            "success",
+        )
     except FiscalAuthorizationError as exc:
         if connection.environment == "homologacion" and WSFEv1Client.is_empty_points_result_error(exc):
+            _audit(company, "superadmin_fiscal_points_synchronized", {
+                "connection_id": connection.id,
+                "result": "no_points",
+                "arca_error_code": 602,
+                "points_count": 0,
+                "local_points_changed": False,
+                "note": "ARCA no devolvió puntos para homologación. Los registros locales se conservaron sin cambios.",
+            })
             db.session.commit()
-            flash("ARCA no devolvió puntos de venta en homologación (código 602). No se modificaron los puntos locales.", "warning")
+            flash(
+                "ARCA no devolvió puntos de venta en homologación (código 602). "
+                "No se modificaron los puntos locales y el resultado quedó auditado.",
+                "warning",
+            )
         else:
             db.session.rollback()
-            flash(f"No se pudieron sincronizar los puntos: {exc}", "danger")
+            _audit(company, "superadmin_fiscal_points_synchronized", {
+                "connection_id": connection.id,
+                "result": "failed",
+                "error_type": type(exc).__name__,
+            })
+            db.session.commit()
+            flash("No se pudieron sincronizar los puntos de venta. Revisá los registros técnicos.", "danger")
     except FiscalError as exc:
         db.session.rollback()
-        flash(str(exc), "danger")
+        _audit(company, "superadmin_fiscal_points_synchronized", {
+            "connection_id": connection.id,
+            "result": "failed",
+            "error_type": type(exc).__name__,
+        })
+        db.session.commit()
+        flash("No se pudieron sincronizar los puntos de venta. Revisá los registros técnicos.", "danger")
     except Exception:
         db.session.rollback()
         current_app.logger.exception("No se pudieron sincronizar puntos ARCA company_id=%s connection_id=%s", company.id, connection.id)

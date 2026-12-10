@@ -147,6 +147,8 @@ def _require_superadmin():
 
 
 SUPERADMIN_STEP_UP_TTL_SECONDS = 600
+SUPERADMIN_STEP_UP_MAX_FAILED_ATTEMPTS = 5
+SUPERADMIN_STEP_UP_FAILURE_WINDOW_SECONDS = 900
 _SUPERADMIN_STEP_UP_AT_SESSION_KEY = "superadmin_step_up_at"
 _SUPERADMIN_STEP_UP_USER_SESSION_KEY = "superadmin_step_up_user_id"
 _SUPERADMIN_AUTHENTICATED_AT_SESSION_KEY = "superadmin_authenticated_at"
@@ -184,6 +186,22 @@ def _require_superadmin_step_up() -> bool:
         flash(
             "Esta acción requiere una reautenticación de Super Admin. Ingresá nuevamente tu contraseña.",
             "warning",
+        )
+        return False
+
+    # Count failures across sessions and IP addresses, so opening a new browser
+    # session cannot reset the short lockout for this Super Admin account.
+    from app import AuditLog
+    failure_cutoff = utcnow() - timedelta(seconds=SUPERADMIN_STEP_UP_FAILURE_WINDOW_SECONDS)
+    recent_failures = AuditLog.query.filter_by(
+        action="superadmin_step_up_failed",
+        user_id=current_user.id,
+    ).filter(AuditLog.created_at >= failure_cutoff).count()
+    if recent_failures >= SUPERADMIN_STEP_UP_MAX_FAILED_ATTEMPTS:
+        flash(
+            "Se alcanzó el límite de reintentos de reautenticación. "
+            "Volvé a intentarlo cuando venza la ventana de seguridad de 15 minutos.",
+            "danger",
         )
         return False
 
