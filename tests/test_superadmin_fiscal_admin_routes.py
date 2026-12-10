@@ -342,7 +342,6 @@ def test_superadmin_sync_points_deactivates_missing_locals_and_audits_states(app
     assert points[3].active is False  # ARCA explicitly returned a point with a baja date.
     detail = _detail_for_action(app, "superadmin_fiscal_points_synchronized", company_id)
     assert detail["not_returned_deactivated"] == [1]
-    assert detail["not_returned_left_unchanged_empty_response"] == []
     assert detail["remotely_inactive"] == [2, 3]
 
 
@@ -541,3 +540,46 @@ def test_superadmin_create_connection_rejects_forged_production_request(app, mon
     assert FiscalConnection.query.filter_by(
         company_id=company_id, environment="produccion"
     ).first() is None
+
+
+def test_superadmin_sync_points_empty_successful_response_deactivates_local_pos(app, monkeypatch):
+    from app import Branch, FiscalPointOfSale, db
+    from services.fiscal import wsfev1_client
+
+    company_id, admin_id, connection_id = _records(app, status="ready")
+    branch = Branch(company_id=company_id, name="Sucursal Histórica", code="HIST")
+    point = FiscalPointOfSale(
+        company_id=company_id,
+        connection_id=connection_id,
+        pos_number=8,
+        active=True,
+        branch_id=None,
+    )
+    db.session.add_all([branch, point])
+    db.session.flush()
+    point.branch_id = branch.id
+    db.session.commit()
+    _mock_fiscal_connection_calls(monkeypatch, company_id, connection_id)
+
+    class EmptySuccessfulWSFE:
+        def __init__(self, environment):
+            self.environment = environment
+
+        def available_points(self, auth):
+            return {"ResultGet": {"PtoVenta": []}}
+
+    monkeypatch.setattr(wsfev1_client, "WSFEv1Client", EmptySuccessfulWSFE)
+    client = app.test_client()
+    _login_superadmin(client, admin_id)
+    response = client.post(
+        f"/superadmin/fiscal/empresas/{company_id}/perfiles/{connection_id}/puntos/sincronizar",
+        data={"step_up_password": "test-password"},
+    )
+    assert response.status_code == 302
+    db.session.refresh(point)
+    assert point.active is False
+    assert point.branch_id == branch.id
+    detail = _detail_for_action(app, "superadmin_fiscal_points_synchronized", company_id)
+    assert detail["result"] == "success"
+    assert detail["points_count"] == 0
+    assert detail["not_returned_deactivated"] == [8]
