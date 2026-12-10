@@ -450,7 +450,7 @@ def test_cuit_change_with_delegated_profile_rolls_back_when_operator_is_not_conf
             "reason": "Cambio de identidad fiscal solicitado",
             "trade_name": "Nombre no debe persistir",
             "legal_name": "Razón no debe persistir",
-            "tax_id": "30712345678",
+            "tax_id": "30712345671",
             "iva_condition_id": "6",
             "activity_start": "",
             "fiscal_address": "Domicilio de prueba",
