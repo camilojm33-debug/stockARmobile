@@ -653,7 +653,7 @@ def test_superadmin_fiscal_form_retains_values_after_incorrect_step_up_password(
     assert b'value="Nombre que tiene que conservarse"' in response.data
     assert 'value="Razón de prueba"'.encode("utf-8") in response.data
     assert 'Datos complementarios conservados.'.encode("utf-8") in response.data
-    assert b'value="Prueba de conservación del formulario"' in response.data
+    assert 'value="Prueba de conservación del formulario"'.encode("utf-8") in response.data
     assert b'incorrect-password' not in response.data
     with app.app_context():
         company = db.session.get(Company, company_id)
