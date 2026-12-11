@@ -106,7 +106,7 @@ def test_superadmin_fiscal_mutation_requires_step_up_password(app):
     assert b'value="Empresa DEMO - conservar"' in response.data
     assert 'value="Razón DEMO"'.encode("utf-8") in response.data
     assert 'Configuración de prueba que no debe perderse.'.encode("utf-8") in response.data
-    assert b'value="Configuración inicial DEMO"' in response.data
+    assert 'value="Configuración inicial DEMO"'.encode("utf-8") in response.data
     assert b'name="doc_presupuesto" value="1" checked' in response.data
     assert b'name="step_up_password"' in response.data
     db.session.refresh(company)
