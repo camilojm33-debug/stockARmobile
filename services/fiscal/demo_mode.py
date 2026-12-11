@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-import re
 
 
 CENT = Decimal("0.01")
@@ -119,7 +118,7 @@ def calculate_demo_document(document_type: str, raw_items: list[dict]) -> dict:
 
         calculated_items.append({
             "description": description,
-            "quantity": format(quantity, "f").rstrip("0").rstrip(".") or "0",
+            "quantity": f"{quantity:.3f}".rstrip("0").rstrip("."),
             "unit_price": f"{unit_price:.2f}",
             "vat_rate": f"{vat_rate.normalize():f}",
             "net_amount": f"{line_net:.2f}",
