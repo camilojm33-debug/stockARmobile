@@ -746,7 +746,6 @@ def demo_company(company_id):
         .all()
     )
 
-    from services.fiscal.demo_mode import normalize_request_key
     import uuid
 
     eligible_companies = []
