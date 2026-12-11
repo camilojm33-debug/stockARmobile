@@ -61,10 +61,17 @@ def build_fiscal_demo_pdf(*, company, document) -> BytesIO:
         "DemoBody", parent=styles["BodyText"], fontSize=9, leading=12,
     )
     right = ParagraphStyle("DemoRight", parent=body, alignment=TA_RIGHT)
+    document_labels = {
+        "factura_a": "Simulación de Factura A",
+        "factura_b": "Simulación de Factura B",
+        "factura_c": "Simulación de Factura C",
+        "presupuesto": "Presupuesto de demostración",
+    }
+    document_label = document_labels.get(document.document_type, "Documento de demostración")
     story = [
         Paragraph("DOCUMENTO DE DEMOSTRACIÓN", warning),
         Paragraph("SIN VALIDEZ FISCAL · NO INFORMADO A ARCA · SIN CAE", warning),
-        Paragraph(escape(str(document.document_label or "Simulación fiscal")), title),
+        Paragraph(escape(document_label), title),
         Paragraph(
             "<b>Emisor de prueba:</b> "
             + escape(str(document.issuer_name_snapshot or company.name)),
