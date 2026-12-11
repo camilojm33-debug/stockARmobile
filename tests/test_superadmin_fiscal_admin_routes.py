@@ -84,9 +84,31 @@ def test_superadmin_fiscal_mutation_requires_step_up_password(app):
     _login_superadmin(client, admin.id)
     response = client.post(
         f"/superadmin/fiscal/empresas/{company.id}/datos",
-        data={"trade_name": "Cambio indebido", "reason": "Prueba de control"},
+        data={
+            "trade_name": "Empresa DEMO - conservar",
+            "legal_name": "Razón DEMO",
+            "tax_id": "",
+            "iva_condition_id": "",
+            "activity_start": "",
+            "fiscal_address": "",
+            "province": "",
+            "city": "",
+            "postal_code": "",
+            "gross_income": "",
+            "jurisdiction": "",
+            "branch_name": "Casa central",
+            "additional_data": "Configuración de prueba que no debe perderse.",
+            "doc_presupuesto": "1",
+            "reason": "Configuración inicial DEMO",
+        },
     )
-    assert response.status_code == 302
+    assert response.status_code == 200
+    assert b'value="Empresa DEMO - conservar"' in response.data
+    assert b'value="Razón DEMO"' in response.data
+    assert b'Configuración de prueba que no debe perderse.' in response.data
+    assert b'value="Configuración inicial DEMO"' in response.data
+    assert b'name="doc_presupuesto" value="1" checked' in response.data
+    assert b'name="step_up_password"' in response.data
     db.session.refresh(company)
     assert company.name == "No modificar"
 
@@ -123,7 +145,9 @@ def test_superadmin_step_up_is_locked_after_five_recent_password_failures(app):
             "trade_name": "No debe cambiar",
         },
     )
-    assert response.status_code == 302
+    assert response.status_code == 200
+    assert b'value="Intento de prueba"' in response.data
+    assert b'value="test-password"' not in response.data
     db.session.refresh(company)
     assert company.name == "Empresa sin cambios"
 
@@ -463,7 +487,8 @@ def test_cuit_change_with_delegated_profile_rolls_back_when_operator_is_not_conf
             "additional_data": "",
         },
     )
-    assert response.status_code == 302
+    assert response.status_code == 200
+    assert b'value="Nombre no debe persistir"' in response.data
     db.session.expire_all()
     company = db.session.get(Company, company_id)
     assert company.name == "Empresa original"
@@ -583,3 +608,54 @@ def test_superadmin_sync_points_empty_successful_response_deactivates_local_pos(
     assert detail["result"] == "success"
     assert detail["points_count"] == 0
     assert detail["not_returned_deactivated"] == [8]
+
+
+def test_superadmin_fiscal_form_retains_values_after_incorrect_step_up_password(app):
+    from app import Company, User, db
+
+    company = Company(name="Empresa original", tax_id="20123456786", active=True)
+    admin = User(
+        username="fiscal_wrong_stepup",
+        email="fiscal-wrong-stepup@test.local",
+        role="superadmin",
+        active=True,
+    )
+    admin.set_password("test-password")
+    db.session.add_all([company, admin])
+    db.session.commit()
+    company_id, admin_id = company.id, admin.id
+
+    client = app.test_client()
+    _login_superadmin(client, admin_id)
+    response = client.post(
+        f"/superadmin/fiscal/empresas/{company_id}/datos",
+        data={
+            "step_up_password": "incorrect-password",
+            "trade_name": "Nombre que tiene que conservarse",
+            "legal_name": "Razón de prueba",
+            "tax_id": "",
+            "iva_condition_id": "",
+            "activity_start": "",
+            "fiscal_address": "",
+            "province": "",
+            "city": "",
+            "postal_code": "",
+            "gross_income": "",
+            "jurisdiction": "",
+            "branch_name": "Casa central",
+            "additional_data": "Datos complementarios conservados.",
+            "doc_presupuesto": "1",
+            "reason": "Prueba de conservación del formulario",
+        },
+    )
+
+    assert response.status_code == 200
+    assert b'value="Nombre que tiene que conservarse"' in response.data
+    assert b'value="Razón de prueba"' in response.data
+    assert b'Datos complementarios conservados.' in response.data
+    assert b'value="Prueba de conservación del formulario"' in response.data
+    assert b'incorrect-password' not in response.data
+    with app.app_context():
+        company = db.session.get(Company, company_id)
+        assert company.name == "Empresa original"
+        assert company.tax_id == "20123456786"
