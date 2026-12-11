@@ -11,6 +11,9 @@
       <p class="text-muted mb-0">Módulo exclusivo del negocio para administración de comprobantes y configuración fiscal.</p>
     </div>
     <div class="d-flex gap-2 flex-wrap">
+      {% if demo_mode_enabled and is_admin %}
+      <a class="btn btn-warning" href="{{ url_for('company_billing.fiscal_demo_center') }}"><i class="bi bi-flask me-1"></i>Simulador fiscal DEMO</a>
+      {% endif %}
       <a class="btn btn-outline-secondary" href="{{ url_for('company_billing.company_settings') }}"><i class="bi bi-arrow-left me-1"></i>Mi Empresa</a>
     </div>
   </div>
