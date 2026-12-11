@@ -485,3 +485,15 @@ def test_superadmin_demo_pdf_is_scoped_to_the_selected_eligible_company(app):
     assert client.get(
         f"/superadmin/fiscal/demo/{company_a_id}/{document_id}/pdf"
     ).status_code == 200
+
+
+
+def test_superadmin_sidebar_exposes_fiscal_demo_console():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    sidebar = (root / "templates/base_master.html").read_text(encoding="utf-8")
+
+    assert "Simulador Fiscal DEMO" in sidebar
+    assert "fiscal_admin.demo_center" in sidebar
+    assert "request.endpoint.startswith('fiscal_admin.demo_')" in sidebar
