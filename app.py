@@ -1659,6 +1659,55 @@ class Company(db.Model):
     created_at = db.Column(db.DateTime, default=utcnow)
 
 
+class FiscalDemoDocument(db.Model):
+    """Internal illustrative document kept completely separate from ARCA fiscal records."""
+    __tablename__ = "fiscal_demo_documents"
+    __table_args__ = (
+        UniqueConstraint("company_id", "request_key", name="uq_fiscal_demo_company_request"),
+        CheckConstraint(
+            "document_type IN ('factura_a', 'factura_b', 'factura_c', 'presupuesto')",
+            name="ck_fiscal_demo_document_type",
+        ),
+        CheckConstraint(
+            "status = 'simulated'",
+            name="ck_fiscal_demo_document_status",
+        ),
+        CheckConstraint(
+            "net_amount >= 0 AND vat_amount >= 0 AND total_amount >= 0",
+            name="ck_fiscal_demo_document_nonnegative_amounts",
+        ),
+        Index("ix_fiscal_demo_documents_company_created", "company_id", "created_at"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(
+        db.Integer,
+        db.ForeignKey("companies.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_by_user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+    )
+    request_key = db.Column(db.String(36), nullable=False)
+    issuer_name_snapshot = db.Column(db.String(160), nullable=False)
+    document_type = db.Column(db.String(24), nullable=False)
+    receiver_name = db.Column(db.String(160), nullable=False)
+    concept = db.Column(db.String(20), nullable=False, default="productos")
+    items_json = db.Column(db.Text, nullable=False)
+    currency_code = db.Column(db.String(3), nullable=False, default="ARS")
+    net_amount = db.Column(MONEY, nullable=False)
+    vat_amount = db.Column(MONEY, nullable=False)
+    total_amount = db.Column(MONEY, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="simulated")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    company = db.relationship("Company")
+    created_by_user = db.relationship("User")
+
+
 class Branch(db.Model):
     __tablename__ = "branches"
     __table_args__ = (UniqueConstraint("company_id", "code", name="uq_branches_company_code"), UniqueConstraint("id", "company_id", name="uq_branch_tenant"), Index("ix_branches_company_active", "company_id", "active"))

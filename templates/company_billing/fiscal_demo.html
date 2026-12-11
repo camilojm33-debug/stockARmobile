@@ -1,0 +1,169 @@
+
+{% extends "base_master.html" %}
+{% block title %}Simulador fiscal DEMO - StockArMobile{% endblock %}
+{% block content %}
+<div class="app-shell">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+      <span class="page-kicker"><i class="bi bi-flask"></i> Entorno interno aislado</span>
+      <h1 class="h3 fw-bold mb-1">Simulador fiscal DEMO</h1>
+      <p class="text-muted mb-0">{{ company.name }} - Cálculos ilustrativos, documentos de muestra e historial independiente.</p>
+    </div>
+    <a class="btn btn-outline-secondary" href="{{ url_for('company_billing.business_billing_hub') }}">Volver a Facturación</a>
+  </div>
+
+  <div class="alert alert-danger border-danger">
+    <div class="fw-bold mb-1">DOCUMENTOS DE DEMOSTRACIÓN - SIN VALIDEZ FISCAL</div>
+    Este módulo no se conecta a ARCA, no solicita ni genera CAE, no crea QR fiscales, no usa puntos de venta ni numeración oficial.
+    Las simulaciones se guardan en una tabla separada. Tampoco generan ventas reales, movimientos de caja ni cambios de stock.
+  </div>
+
+  {% if created_id %}
+  <div class="alert alert-success" role="status">La simulación {{ created_id }} quedó guardada en el historial independiente.</div>
+  {% endif %}
+
+  <div class="row g-4">
+    <div class="col-xl-7">
+      <div class="card app-card h-100">
+        <div class="card-header bg-white"><h2 class="h5 fw-bold mb-0">Simular una operación</h2></div>
+        <div class="card-body">
+          <form method="post" action="{{ url_for('company_billing.fiscal_demo_create') }}" id="fiscal-demo-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="request_key" value="{{ request_key }}">
+            <div class="row g-3 mb-3">
+              <div class="col-md-6">
+                <label class="form-label" for="demo-document-type">Documento de muestra</label>
+                <select class="form-select" name="document_type" id="demo-document-type" required>
+                  <option value="factura_a">Simulación de Factura A</option>
+                  <option value="factura_b">Simulación de Factura B</option>
+                  <option value="factura_c">Simulación de Factura C</option>
+                  <option value="presupuesto">Presupuesto de demostración</option>
+                </select>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label" for="demo-concept">Concepto</label>
+                <select class="form-select" name="concept" id="demo-concept" required>
+                  <option value="productos">Productos</option>
+                  <option value="servicios">Servicios</option>
+                </select>
+              </div>
+              <div class="col-12">
+                <label class="form-label" for="demo-receiver">Receptor de prueba</label>
+                <input class="form-control" id="demo-receiver" name="receiver_name" maxlength="160" value="Consumidor de prueba">
+                <div class="form-text">No cargues CUIT, DNI ni datos personales reales. Usá nombres de prueba.</div>
+              </div>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+              <label class="form-label fw-semibold mb-0">Renglones de la operación</label>
+              <button class="btn btn-sm btn-outline-primary" type="button" id="demo-add-item">Agregar renglón</button>
+            </div>
+            <div id="demo-items" class="d-grid gap-2">
+              <div class="border rounded p-3" data-demo-item-row>
+                <div class="row g-2 align-items-end">
+                  <div class="col-lg-4"><label class="form-label small">Descripción</label><input class="form-control" name="item_description" maxlength="120" required placeholder="Producto o servicio de prueba"></div>
+                  <div class="col-4 col-lg-2"><label class="form-label small">Cantidad</label><input class="form-control" name="item_quantity" type="number" min="0.001" max="999999.999" step="0.001" value="1" required></div>
+                  <div class="col-4 col-lg-2"><label class="form-label small">Precio neto unitario</label><input class="form-control" name="item_unit_price" type="number" min="0" step="0.01" value="1000.00" required></div>
+                  <div class="col-4 col-lg-3"><label class="form-label small">IVA ilustrativo</label><select class="form-select" name="item_vat_rate"><option value="0">0%</option><option value="10.5">10,5%</option><option value="21" selected>21%</option><option value="27">27%</option></select></div>
+                  <div class="col-12 col-lg-1 d-grid"><button class="btn btn-outline-danger" type="button" data-demo-remove-item aria-label="Quitar renglón"><i class="bi bi-trash"></i></button></div>
+                </div>
+              </div>
+            </div>
+            <div class="alert alert-info mt-3 mb-3 small" id="demo-vat-guidance">
+              Los precios se ingresan netos. El simulador calcula IVA de referencia por renglón y muestra subtotal, IVA y total. Las reglas son didácticas, no una liquidación tributaria.
+            </div>
+            <button class="btn btn-primary w-100" type="submit">Calcular y guardar simulación DEMO</button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-xl-5">
+      <div class="card app-card h-100">
+        <div class="card-header bg-white d-flex justify-content-between align-items-center">
+          <h2 class="h5 fw-bold mb-0">Historial de demostraciones</h2>
+          <span class="badge text-bg-secondary">{{ documents|length }} recientes</span>
+        </div>
+        <div class="card-body">
+          {% if documents %}
+          <div class="d-grid gap-3">
+            {% for document in documents %}
+            <div class="border rounded p-3 {% if created_id == document.id %}border-success bg-light{% endif %}">
+              <div class="d-flex justify-content-between align-items-start gap-2">
+                <div><div class="fw-semibold">DEMO-{{ document.id }}</div><div class="small text-muted">{{ document.created_at.strftime('%d/%m/%Y %H:%M') if document.created_at else '-' }}</div></div>
+                <span class="badge text-bg-warning">Simulado</span>
+              </div>
+              <div class="mt-2">
+                {% if document.document_type == 'factura_a' %}Simulación de Factura A
+                {% elif document.document_type == 'factura_b' %}Simulación de Factura B
+                {% elif document.document_type == 'factura_c' %}Simulación de Factura C
+                {% else %}Presupuesto DEMO{% endif %}
+              </div>
+              <div class="small text-muted">{{ document.receiver_name }} - {{ 'Servicios' if document.concept == 'servicios' else 'Productos' }}</div>
+              <div class="fw-bold mt-1">$ {{ document.total_amount }}</div>
+              <a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('company_billing.fiscal_demo_document_pdf', demo_document_id=document.id) }}">Descargar PDF DEMO</a>
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}
+          <div class="text-center text-muted py-5">
+            <i class="bi bi-file-earmark-check fs-2 d-block mb-2"></i>
+            Todavía no hay simulaciones. Creá la primera desde el formulario.
+          </div>
+          {% endif %}
+          <p class="small text-muted mt-3 mb-0">Este historial no aparece en el Centro de comprobantes real ni en el historial oficial ARCA.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const container = document.getElementById("demo-items");
+  const addButton = document.getElementById("demo-add-item");
+  const typeSelect = document.getElementById("demo-document-type");
+  const guidance = document.getElementById("demo-vat-guidance");
+  if (!container || !addButton || !typeSelect) return;
+  const firstRow = container.querySelector("[data-demo-item-row]");
+
+  addButton.addEventListener("click", () => {
+    if (container.querySelectorAll("[data-demo-item-row]").length >= 15) {
+      window.alert("La simulación admite hasta 15 renglones.");
+      return;
+    }
+    const clone = firstRow.cloneNode(true);
+    clone.querySelector('[name="item_description"]').value = "";
+    clone.querySelector('[name="item_quantity"]').value = "1";
+    clone.querySelector('[name="item_unit_price"]').value = "1000.00";
+    clone.querySelector('[name="item_vat_rate"]').value = "21";
+    container.appendChild(clone);
+  });
+
+  container.addEventListener("click", event => {
+    const button = event.target.closest("[data-demo-remove-item]");
+    if (!button) return;
+    const rows = container.querySelectorAll("[data-demo-item-row]");
+    if (rows.length <= 1) {
+      const row = rows[0];
+      row.querySelector('[name="item_description"]').value = "";
+      row.querySelector('[name="item_quantity"]').value = "1";
+      row.querySelector('[name="item_unit_price"]').value = "0.00";
+      row.querySelector('[name="item_vat_rate"]').value = "21";
+      return;
+    }
+    button.closest("[data-demo-item-row]").remove();
+  });
+
+  const updateVatHint = () => {
+    if (typeSelect.value === "factura_c") {
+      guidance.textContent = "En este ejemplo simplificado de Factura C, el simulador fuerza el IVA a 0 y no lo discrimina. Es una demostración didáctica, no determina el régimen fiscal de un contribuyente.";
+    } else {
+      guidance.textContent = "Los precios se ingresan netos. El simulador calcula IVA de referencia por renglón y muestra subtotal, IVA y total. Las reglas son didácticas, no una liquidación tributaria.";
+    }
+  };
+  typeSelect.addEventListener("change", updateVatHint);
+  updateVatHint();
+})();
+</script>
+{% endblock %}

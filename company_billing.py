@@ -5765,6 +5765,18 @@ def _billing_business_config(company):
     return BusinessBillingService.load_config(company)
 
 
+def _fiscal_demo_company_or_404():
+    """Only the explicitly marked no-CUIT/no-profile demo tenant can use the simulator."""
+    from app import Company
+    from services.fiscal.demo_mode import is_demo_company
+
+    company_id = getattr(current_user, "company_id", None)
+    company = Company.query.filter_by(id=company_id).first_or_404()
+    if not is_demo_company(company):
+        abort(404)
+    return company
+
+
 def _billing_collect_filters():
     return BusinessBillingService.parse_filter_values(request.args)
 
@@ -5773,6 +5785,7 @@ def _billing_collect_filters():
 @business_billing_view_required
 def business_billing_hub():
     from app import Company, User
+    from services.fiscal.demo_mode import is_demo_company
 
     company_id = getattr(current_user, "company_id", None)
     company = Company.query.filter_by(id=company_id).first_or_404()
@@ -5811,6 +5824,7 @@ def business_billing_hub():
         document_types=BusinessBillingService.DOCUMENT_TYPES,
         is_admin=((getattr(current_user, "role", None) or "").strip().lower() == "admin"),
         has_view_access=_can_view_business_billing(current_user),
+        demo_mode_enabled=is_demo_company(company),
         next_number_preview=BusinessBillingService.next_number_preview,
     )
 
@@ -8440,3 +8454,132 @@ def arca_fiscal_issue_export_sale(sale_id):
             "success": False,
             "error": "No se pudo completar la Factura E. Verificá el estado fiscal antes de repetir la solicitud.",
         }), 500
+
+
+@bp.get("/facturacion/demo")
+@business_billing_admin_required
+def fiscal_demo_center():
+    """Show isolated, tenant-scoped internal fiscal simulations."""
+    from app import FiscalDemoDocument, db
+
+    company = _fiscal_demo_company_or_404()
+    documents = (
+        FiscalDemoDocument.query.filter_by(company_id=company.id)
+        .order_by(FiscalDemoDocument.created_at.desc(), FiscalDemoDocument.id.desc())
+        .limit(50)
+        .all()
+    )
+    return render_template(
+        "company_billing/fiscal_demo.html",
+        company=company,
+        documents=documents,
+        request_key=str(uuid.uuid4()),
+        created_id=request.args.get("created", type=int),
+    )
+
+
+@bp.post("/facturacion/demo/crear")
+@business_billing_admin_required
+def fiscal_demo_create():
+    """Persist a sample-only document in the dedicated DEMO table."""
+    import json
+    from app import FiscalDemoDocument, db
+    from services.fiscal.demo_mode import calculate_demo_document, normalize_request_key
+
+    company = _fiscal_demo_company_or_404()
+    try:
+        request_key = normalize_request_key(request.form.get("request_key"))
+        existing = FiscalDemoDocument.query.filter_by(
+            company_id=company.id, request_key=request_key
+        ).first()
+        if existing is not None:
+            flash("Esta simulación ya se había guardado. No se creó un duplicado.", "info")
+            return redirect(url_for("company_billing.fiscal_demo_center", created=existing.id))
+
+        descriptions = request.form.getlist("item_description")
+        quantities = request.form.getlist("item_quantity")
+        unit_prices = request.form.getlist("item_unit_price")
+        vat_rates = request.form.getlist("item_vat_rate")
+        if not descriptions or not (
+            len(descriptions) == len(quantities) == len(unit_prices) == len(vat_rates)
+        ):
+            raise ValueError("Revisá los renglones: cada uno debe tener descripción, cantidad, precio y alícuota.")
+
+        raw_items = [
+            {
+                "description": descriptions[index],
+                "quantity": quantities[index],
+                "unit_price": unit_prices[index],
+                "vat_rate": vat_rates[index],
+            }
+            for index in range(len(descriptions))
+        ]
+        calculation = calculate_demo_document(
+            request.form.get("document_type"),
+            raw_items,
+        )
+        concept = (request.form.get("concept") or "productos").strip().lower()
+        if concept not in {"productos", "servicios"}:
+            raise ValueError("El concepto de la simulación no es válido.")
+
+        receiver_name = (request.form.get("receiver_name") or "").strip()[:160]
+        if not receiver_name:
+            receiver_name = "Consumidor de prueba"
+
+        document = FiscalDemoDocument(
+            company_id=company.id,
+            created_by_user_id=current_user.id,
+            request_key=request_key,
+            issuer_name_snapshot=(company.name or "Empresa DEMO")[:160],
+            document_type=calculation["document_type"],
+            receiver_name=receiver_name,
+            concept=concept,
+            items_json=json.dumps(calculation["items"], ensure_ascii=False),
+            currency_code="ARS",
+            net_amount=calculation["net_amount"],
+            vat_amount=calculation["vat_amount"],
+            total_amount=calculation["total_amount"],
+            status="simulated",
+        )
+        db.session.add(document)
+        db.session.commit()
+        flash("Simulación guardada. No se creó una venta real ni se envió información a ARCA.", "success")
+        return redirect(url_for("company_billing.fiscal_demo_center", created=document.id))
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except IntegrityError:
+        db.session.rollback()
+        existing = FiscalDemoDocument.query.filter_by(
+            company_id=company.id, request_key=(request.form.get("request_key") or "")[:36]
+        ).first()
+        if existing is not None:
+            flash("Esta simulación ya se había guardado. No se creó un duplicado.", "info")
+            return redirect(url_for("company_billing.fiscal_demo_center", created=existing.id))
+        flash("No se pudo guardar la simulación. Revisá los datos e intentá nuevamente.", "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("No se pudo guardar el documento fiscal DEMO company_id=%s", company.id)
+        flash("No se pudo guardar la simulación. No se aplicaron cambios.", "danger")
+    return redirect(url_for("company_billing.fiscal_demo_center"))
+
+
+@bp.get("/facturacion/demo/<int:demo_document_id>/pdf")
+@business_billing_admin_required
+def fiscal_demo_document_pdf(demo_document_id):
+    """Download a PDF with repeated demo warnings; never uses the ARCA PDF/QR service."""
+    from app import FiscalDemoDocument
+    from services.fiscal.demo_pdf_service import build_fiscal_demo_pdf
+
+    company = _fiscal_demo_company_or_404()
+    document = FiscalDemoDocument.query.filter_by(
+        id=demo_document_id,
+        company_id=company.id,
+    ).first_or_404()
+    pdf = build_fiscal_demo_pdf(company=company, document=document)
+    return send_file(
+        pdf,
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name=f"stockarmobile-demo-{document.id:08d}.pdf",
+    )
