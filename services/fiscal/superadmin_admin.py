@@ -98,7 +98,7 @@ def _profile_cards(company_id):
     return cards
 
 
-def _render_panel(company_id=None):
+def _render_panel(company_id=None, form_values=None):
     from app import Branch, Company, FiscalConnection, db
     from services.business_billing_service import BusinessBillingService
 
@@ -161,6 +161,7 @@ def _render_panel(company_id=None):
         branches=branches,
         iva_conditions=IVA_CONDITIONS,
         document_types=BusinessBillingService.DOCUMENT_TYPES,
+        form_values=form_values,
     )
 
 
@@ -186,12 +187,19 @@ def save_company(company_id):
     from services.fiscal.exceptions import FiscalError
 
     company = _company_or_404(company_id)
+    # Keep the submitted fiscal form in the response when step-up is missing,
+    # invalid, locked, or a later validation fails. Never echo secrets or CSRF.
+    form_values = {
+        key: value
+        for key, value in request.form.items()
+        if key not in {"step_up_password", "csrf_token"}
+    }
     if not _step_up():
-        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+        return _render_panel(company.id, form_values=form_values)
     reason = (request.form.get("reason") or "").strip()[:500]
     if len(reason) < 5:
         flash("Indicá el motivo del cambio (mínimo 5 caracteres).", "warning")
-        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+        return _render_panel(company.id, form_values=form_values)
 
     try:
         config = BusinessBillingService.load_config(company)
@@ -299,10 +307,12 @@ def save_company(company_id):
     except (FiscalError, ValueError, TypeError) as exc:
         db.session.rollback()
         flash(str(exc), "danger")
+        return _render_panel(company.id, form_values=form_values)
     except Exception:
         db.session.rollback()
         current_app.logger.exception("No se pudieron guardar datos fiscales company_id=%s", company.id)
         flash("No se pudieron guardar los datos fiscales. No se aplicaron cambios.", "danger")
+        return _render_panel(company.id, form_values=form_values)
     return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
 
 
