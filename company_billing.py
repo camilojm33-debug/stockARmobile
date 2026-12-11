@@ -5785,6 +5785,7 @@ def _billing_collect_filters():
 @business_billing_view_required
 def business_billing_hub():
     from app import Company, User
+    from services.fiscal.demo_mode import is_demo_company
 
     company_id = getattr(current_user, "company_id", None)
     company = Company.query.filter_by(id=company_id).first_or_404()
@@ -5823,7 +5824,7 @@ def business_billing_hub():
         document_types=BusinessBillingService.DOCUMENT_TYPES,
         is_admin=((getattr(current_user, "role", None) or "").strip().lower() == "admin"),
         has_view_access=_can_view_business_billing(current_user),
-        demo_mode_enabled=__import__("services.fiscal.demo_mode", fromlist=["is_demo_company"]).is_demo_company(company),
+        demo_mode_enabled=is_demo_company(company),
         next_number_preview=BusinessBillingService.next_number_preview,
     )
 
