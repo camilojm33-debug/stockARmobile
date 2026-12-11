@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from io import BytesIO
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
@@ -63,10 +64,10 @@ def build_fiscal_demo_pdf(*, company, document) -> BytesIO:
     story = [
         Paragraph("DOCUMENTO DE DEMOSTRACIÓN", warning),
         Paragraph("SIN VALIDEZ FISCAL · NO INFORMADO A ARCA · SIN CAE", warning),
-        Paragraph(str(document.document_label or "Simulación fiscal").replace("&", "&amp;"), title),
+        Paragraph(escape(str(document.document_label or "Simulación fiscal")), title),
         Paragraph(
             "<b>Emisor de prueba:</b> "
-            + str(document.issuer_name_snapshot or company.name).replace("&", "&amp;"),
+            + escape(str(document.issuer_name_snapshot or company.name)),
             body,
         ),
         Paragraph(
@@ -77,7 +78,7 @@ def build_fiscal_demo_pdf(*, company, document) -> BytesIO:
         Spacer(1, 4 * mm),
         HRFlowable(width="100%", color=colors.HexColor("#cbd5e1")),
         Spacer(1, 3 * mm),
-        Paragraph("<b>Receptor de prueba:</b> " + str(document.receiver_name or "Consumidor de prueba").replace("&", "&amp;"), body),
+        Paragraph("<b>Receptor de prueba:</b> " + escape(str(document.receiver_name or "Consumidor de prueba")), body),
         Paragraph(
             "<b>Operación ilustrativa:</b> "
             + ("Servicios" if document.concept == "servicios" else "Productos")
@@ -98,7 +99,7 @@ def build_fiscal_demo_pdf(*, company, document) -> BytesIO:
     ]]
     for item in items:
         table_rows.append([
-            Paragraph(str(item.get("description") or "").replace("&", "&amp;"), small),
+            Paragraph(escape(str(item.get("description") or "")), small),
             Paragraph(str(item.get("quantity") or "0"), right),
             Paragraph("$ " + str(item.get("unit_price") or "0.00"), right),
             Paragraph(str(item.get("vat_rate") or "0") + "%", right),
