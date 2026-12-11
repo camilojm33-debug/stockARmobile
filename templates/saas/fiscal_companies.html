@@ -67,30 +67,30 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input class="form-control form-control-sm mb-2" style="max-width:320px" type="password" name="step_up_password" autocomplete="current-password" aria-label="Contraseña de Super Admin si venció la reautenticación" placeholder="Contraseña si venció la reautenticación">
         <div class="row g-3">
-          <div class="col-md-6"><label class="form-label">Nombre comercial</label><input class="form-control" name="trade_name" maxlength="160" value="{{ selected_company.name }}" required></div>
-          <div class="col-md-6"><label class="form-label">Razón social</label><input class="form-control" name="legal_name" maxlength="160" value="{{ selected_company.legal_name or fiscal.legal_name or '' }}"></div>
-          <div class="col-md-4"><label class="form-label">CUIT emisor</label><input class="form-control" name="tax_id" maxlength="13" value="{{ selected_company.tax_id or '' }}" placeholder="20-12345678-6"></div>
+          <div class="col-md-6"><label class="form-label">Nombre comercial</label><input class="form-control" name="trade_name" maxlength="160" value="{{ form_values.get('trade_name', selected_company.name) if form_values is not none else selected_company.name }}" required></div>
+          <div class="col-md-6"><label class="form-label">Razón social</label><input class="form-control" name="legal_name" maxlength="160" value="{{ form_values.get('legal_name', selected_company.legal_name or fiscal.legal_name or '') if form_values is not none else (selected_company.legal_name or fiscal.legal_name or '') }}"></div>
+          <div class="col-md-4"><label class="form-label">CUIT emisor</label><input class="form-control" name="tax_id" maxlength="13" value="{{ form_values.get('tax_id', selected_company.tax_id or '') if form_values is not none else (selected_company.tax_id or '') }}" placeholder="20-12345678-6"></div>
           <div class="col-md-4"><label class="form-label">Condición frente al IVA</label>
             <select class="form-select" name="iva_condition_id"><option value="">Sin configurar</option>
-              {% for code, label in iva_conditions.items() %}<option value="{{ code }}" {% if (fiscal.iva_condition_id|string) == code %}selected{% endif %}>{{ code }} · {{ label }}</option>{% endfor %}
+              {% for code, label in iva_conditions.items() %}<option value="{{ code }}" {% if ((form_values.get('iva_condition_id', fiscal.iva_condition_id|string) if form_values is not none else (fiscal.iva_condition_id|string))|string) == code %}selected{% endif %}>{{ code }} · {{ label }}</option>{% endfor %}
             </select>
           </div>
-          <div class="col-md-4"><label class="form-label">Inicio de actividades</label><input class="form-control" type="date" name="activity_start" value="{{ fiscal.activity_start or '' }}"></div>
-          <div class="col-md-6"><label class="form-label">Domicilio fiscal</label><input class="form-control" name="fiscal_address" maxlength="255" value="{{ fiscal.fiscal_address or selected_company.address or '' }}"></div>
-          <div class="col-md-2"><label class="form-label">Provincia</label><input class="form-control" name="province" maxlength="120" value="{{ selected_company.province or fiscal.province or '' }}"></div>
-          <div class="col-md-2"><label class="form-label">Localidad</label><input class="form-control" name="city" maxlength="120" value="{{ selected_company.city or fiscal.city or '' }}"></div>
-          <div class="col-md-2"><label class="form-label">Código postal</label><input class="form-control" name="postal_code" maxlength="20" value="{{ selected_company.postal_code or fiscal.postal_code or '' }}"></div>
-          <div class="col-md-4"><label class="form-label">Ingresos Brutos</label><input class="form-control" name="gross_income" maxlength="80" value="{{ fiscal.gross_income or '' }}"></div>
-          <div class="col-md-4"><label class="form-label">Jurisdicción</label><input class="form-control" name="jurisdiction" maxlength="120" value="{{ fiscal.jurisdiction or '' }}"></div>
-          <div class="col-md-4"><label class="form-label">Sucursal emisora predeterminada</label><input class="form-control" name="branch_name" maxlength="80" value="{{ fiscal.branch_name or 'Casa central' }}"></div>
-          <div class="col-12"><label class="form-label">Datos fiscales complementarios</label><textarea class="form-control" name="additional_data" rows="2" maxlength="2000">{{ fiscal.additional_data or '' }}</textarea></div>
+          <div class="col-md-4"><label class="form-label">Inicio de actividades</label><input class="form-control" type="date" name="activity_start" value="{{ form_values.get('activity_start', fiscal.activity_start or '') if form_values is not none else (fiscal.activity_start or '') }}"></div>
+          <div class="col-md-6"><label class="form-label">Domicilio fiscal</label><input class="form-control" name="fiscal_address" maxlength="255" value="{{ form_values.get('fiscal_address', fiscal.fiscal_address or selected_company.address or '') if form_values is not none else (fiscal.fiscal_address or selected_company.address or '') }}"></div>
+          <div class="col-md-2"><label class="form-label">Provincia</label><input class="form-control" name="province" maxlength="120" value="{{ form_values.get('province', selected_company.province or fiscal.province or '') if form_values is not none else (selected_company.province or fiscal.province or '') }}"></div>
+          <div class="col-md-2"><label class="form-label">Localidad</label><input class="form-control" name="city" maxlength="120" value="{{ form_values.get('city', selected_company.city or fiscal.city or '') if form_values is not none else (selected_company.city or fiscal.city or '') }}"></div>
+          <div class="col-md-2"><label class="form-label">Código postal</label><input class="form-control" name="postal_code" maxlength="20" value="{{ form_values.get('postal_code', selected_company.postal_code or fiscal.postal_code or '') if form_values is not none else (selected_company.postal_code or fiscal.postal_code or '') }}"></div>
+          <div class="col-md-4"><label class="form-label">Ingresos Brutos</label><input class="form-control" name="gross_income" maxlength="80" value="{{ form_values.get('gross_income', fiscal.gross_income or '') if form_values is not none else (fiscal.gross_income or '') }}"></div>
+          <div class="col-md-4"><label class="form-label">Jurisdicción</label><input class="form-control" name="jurisdiction" maxlength="120" value="{{ form_values.get('jurisdiction', fiscal.jurisdiction or '') if form_values is not none else (fiscal.jurisdiction or '') }}"></div>
+          <div class="col-md-4"><label class="form-label">Sucursal emisora predeterminada</label><input class="form-control" name="branch_name" maxlength="80" value="{{ form_values.get('branch_name', fiscal.branch_name or 'Casa central') if form_values is not none else (fiscal.branch_name or 'Casa central') }}"></div>
+          <div class="col-12"><label class="form-label">Datos fiscales complementarios</label><textarea class="form-control" name="additional_data" rows="2" maxlength="2000">{{ form_values.get('additional_data', fiscal.additional_data or '') if form_values is not none else (fiscal.additional_data or '') }}</textarea></div>
           <div class="col-12">
             <label class="form-label fw-semibold">Tipos de documentos habilitados</label>
             <div class="row g-2">
               {% for doc_key, doc_label in document_types %}
               <div class="col-md-4 col-lg-3">
                 <label class="form-check border rounded p-2 ps-5 h-100">
-                  <input class="form-check-input" type="checkbox" name="doc_{{ doc_key }}" value="1" {% if billing_config.documents_enabled.get(doc_key) %}checked{% endif %}>
+                  <input class="form-check-input" type="checkbox" name="doc_{{ doc_key }}" value="1" {% if (form_values.get('doc_' ~ doc_key) if form_values is not none else billing_config.documents_enabled.get(doc_key)) %}checked{% endif %}>
                   <span class="form-check-label">{{ doc_label }}</span>
                 </label>
               </div>
@@ -98,7 +98,7 @@
             </div>
             <div class="form-text">Estas preferencias se comparten con el módulo de facturación del comercio. No modifican documentos ya emitidos ni numeraciones fiscales históricas.</div>
           </div>
-          <div class="col-12"><label class="form-label">Motivo del cambio</label><input class="form-control" name="reason" maxlength="500" minlength="5" required placeholder="Ej.: actualización según constancia de inscripción vigente"></div>
+          <div class="col-12"><label class="form-label">Motivo del cambio</label><input class="form-control" name="reason" maxlength="500" minlength="5" required value="{{ form_values.get('reason', '') if form_values is not none else '' }}" placeholder="Ej.: actualización según constancia de inscripción vigente"></div>
           <div class="col-12 d-flex flex-wrap justify-content-between align-items-center gap-2">
             <small class="text-muted">Cambiar el CUIT actualiza los perfiles existentes, invalida credenciales/tickets y se bloquea si hay comprobantes sin conciliar.</small>
             <button class="btn btn-primary" type="submit">Guardar datos fiscales</button>
