@@ -104,8 +104,8 @@ def test_superadmin_fiscal_mutation_requires_step_up_password(app):
     )
     assert response.status_code == 200
     assert b'value="Empresa DEMO - conservar"' in response.data
-    assert b'value="Razón DEMO"' in response.data
-    assert b'Configuración de prueba que no debe perderse.' in response.data
+    assert 'value="Razón DEMO"'.encode("utf-8") in response.data
+    assert 'Configuración de prueba que no debe perderse.'.encode("utf-8") in response.data
     assert b'value="Configuración inicial DEMO"' in response.data
     assert b'name="doc_presupuesto" value="1" checked' in response.data
     assert b'name="step_up_password"' in response.data
@@ -651,8 +651,8 @@ def test_superadmin_fiscal_form_retains_values_after_incorrect_step_up_password(
 
     assert response.status_code == 200
     assert b'value="Nombre que tiene que conservarse"' in response.data
-    assert b'value="Razón de prueba"' in response.data
-    assert b'Datos complementarios conservados.' in response.data
+    assert 'value="Razón de prueba"'.encode("utf-8") in response.data
+    assert 'Datos complementarios conservados.'.encode("utf-8") in response.data
     assert b'value="Prueba de conservación del formulario"' in response.data
     assert b'incorrect-password' not in response.data
     with app.app_context():
