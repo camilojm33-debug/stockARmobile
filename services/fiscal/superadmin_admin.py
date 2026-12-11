@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, send_file, url_for
 from flask_login import current_user
 
 from stockarmobile.decorators import superadmin_required
@@ -697,3 +697,179 @@ def assign_point_branch(company_id, connection_id, point_id):
             )
             flash("No se pudo guardar la asociación del punto de venta.", "danger")
     return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+
+
+def _demo_company_or_404(company_id):
+    """Only return the explicit no-CUIT/no-ARCA-profile demonstration tenant."""
+    from app import Company
+    from services.fiscal.demo_mode import is_demo_company
+
+    company = Company.query.filter_by(id=int(company_id), active=True).first_or_404()
+    if not is_demo_company(company):
+        abort(404)
+    return company
+
+
+@bp.get("/demo")
+@superadmin_required
+def demo_center():
+    """Super Admin entry point: list only companies explicitly eligible for DEMO."""
+    from app import Company
+    from services.fiscal.demo_mode import is_demo_company
+
+    eligible_companies = []
+    for company in Company.query.filter_by(active=True).order_by(Company.name.asc()).all():
+        if is_demo_company(company):
+            eligible_companies.append(company)
+
+    return render_template(
+        "saas/fiscal_demo.html",
+        eligible_companies=eligible_companies,
+        selected_company=None,
+        documents=[],
+        request_key=None,
+        created_id=None,
+    )
+
+
+@bp.get("/demo/<int:company_id>")
+@superadmin_required
+def demo_company(company_id):
+    """Open one eligible DEMO tenant by explicit ID; never impersonate its users."""
+    from app import FiscalDemoDocument
+
+    company = _demo_company_or_404(company_id)
+    documents = (
+        FiscalDemoDocument.query.filter_by(company_id=company.id)
+        .order_by(FiscalDemoDocument.created_at.desc(), FiscalDemoDocument.id.desc())
+        .limit(50)
+        .all()
+    )
+
+    import uuid
+
+    eligible_companies = []
+    from app import Company
+    from services.fiscal.demo_mode import is_demo_company
+    for row in Company.query.filter_by(active=True).order_by(Company.name.asc()).all():
+        if is_demo_company(row):
+            eligible_companies.append(row)
+
+    return render_template(
+        "saas/fiscal_demo.html",
+        eligible_companies=eligible_companies,
+        selected_company=company,
+        documents=documents,
+        request_key=str(uuid.uuid4()),
+        created_id=request.args.get("created", type=int),
+    )
+
+
+@bp.post("/demo/<int:company_id>/crear")
+@superadmin_required
+def demo_create(company_id):
+    """Save an internal synthetic document only in the selected DEMO tenant."""
+    import json
+    from sqlalchemy.exc import IntegrityError
+    from app import FiscalDemoDocument, db
+    from services.fiscal.demo_mode import calculate_demo_document, normalize_request_key
+
+    company = _demo_company_or_404(company_id)
+    try:
+        request_key = normalize_request_key(request.form.get("request_key"))
+        existing = FiscalDemoDocument.query.filter_by(
+            company_id=company.id, request_key=request_key
+        ).first()
+        if existing is not None:
+            flash("Esta simulación ya existía. No se creó un duplicado.", "info")
+            return redirect(url_for("fiscal_admin.demo_company", company_id=company.id, created=existing.id))
+
+        descriptions = request.form.getlist("item_description")
+        quantities = request.form.getlist("item_quantity")
+        unit_prices = request.form.getlist("item_unit_price")
+        vat_rates = request.form.getlist("item_vat_rate")
+        if not descriptions or not (
+            len(descriptions) == len(quantities) == len(unit_prices) == len(vat_rates)
+        ):
+            raise ValueError("Revisá los renglones: cada uno debe tener descripción, cantidad, precio y alícuota.")
+
+        raw_items = [
+            {
+                "description": descriptions[index],
+                "quantity": quantities[index],
+                "unit_price": unit_prices[index],
+                "vat_rate": vat_rates[index],
+            }
+            for index in range(len(descriptions))
+        ]
+        calculation = calculate_demo_document(request.form.get("document_type"), raw_items)
+        concept = (request.form.get("concept") or "productos").strip().lower()
+        if concept not in {"productos", "servicios"}:
+            raise ValueError("El concepto de la simulación no es válido.")
+        receiver_name = (request.form.get("receiver_name") or "").strip()[:160] or "Consumidor de prueba"
+
+        document = FiscalDemoDocument(
+            company_id=company.id,
+            created_by_user_id=current_user.id,
+            request_key=request_key,
+            issuer_name_snapshot=(company.name or "Empresa DEMO")[:160],
+            document_type=calculation["document_type"],
+            receiver_name=receiver_name,
+            concept=concept,
+            items_json=json.dumps(calculation["items"], ensure_ascii=False),
+            currency_code="ARS",
+            net_amount=calculation["net_amount"],
+            vat_amount=calculation["vat_amount"],
+            total_amount=calculation["total_amount"],
+            status="simulated",
+        )
+        db.session.add(document)
+        db.session.flush()
+        _audit(company, "superadmin_fiscal_demo_document_created", {
+            "demo_document_id": document.id,
+            "document_type": document.document_type,
+            "total_amount": str(document.total_amount),
+            "status": "simulated",
+        })
+        db.session.commit()
+        flash("Simulación guardada en el historial DEMO. No se enviaron datos a ARCA.", "success")
+        return redirect(url_for("fiscal_admin.demo_company", company_id=company.id, created=document.id))
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except IntegrityError:
+        db.session.rollback()
+        existing = FiscalDemoDocument.query.filter_by(
+            company_id=company.id,
+            request_key=(request.form.get("request_key") or "")[:36],
+        ).first()
+        if existing is not None:
+            flash("Esta simulación ya existía. No se creó un duplicado.", "info")
+            return redirect(url_for("fiscal_admin.demo_company", company_id=company.id, created=existing.id))
+        flash("No se pudo guardar la simulación. Revisá los datos.", "danger")
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("No se pudo guardar simulación fiscal DEMO desde Super Admin company_id=%s", company.id)
+        flash("No se pudo guardar la simulación. No se aplicaron cambios.", "danger")
+    return redirect(url_for("fiscal_admin.demo_company", company_id=company.id))
+
+
+@bp.get("/demo/<int:company_id>/<int:demo_document_id>/pdf")
+@superadmin_required
+def demo_document_pdf(company_id, demo_document_id):
+    """Tenant-scoped PDF download using the dedicated non-fiscal DEMO renderer."""
+    from app import FiscalDemoDocument
+    from services.fiscal.demo_pdf_service import build_fiscal_demo_pdf
+
+    company = _demo_company_or_404(company_id)
+    document = FiscalDemoDocument.query.filter_by(
+        id=demo_document_id,
+        company_id=company.id,
+    ).first_or_404()
+    pdf = build_fiscal_demo_pdf(company=company, document=document)
+    return send_file(
+        pdf,
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name=f"stockarmobile-demo-{document.id:08d}.pdf",
+    )

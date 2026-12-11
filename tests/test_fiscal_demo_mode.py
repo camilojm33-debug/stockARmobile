@@ -319,3 +319,181 @@ def test_demo_pdf_download_is_company_scoped(app, monkeypatch):
     client = app.test_client()
     _login(client, admin_b_id)
     assert client.get(f"/admin/facturacion/demo/{doc_id}/pdf").status_code == 404
+
+
+
+def _superadmin_account():
+    from app import User, db
+
+    superadmin = User(
+        username=f"fiscal_demo_superadmin_{uuid4().hex[:8]}",
+        email=f"fiscal-demo-superadmin-{uuid4().hex[:8]}@test.local",
+        role="superadmin",
+        active=True,
+    )
+    superadmin.set_password("test-password")
+    db.session.add(superadmin)
+    db.session.commit()
+    return superadmin
+
+
+def test_superadmin_can_find_and_run_fiscal_demo_from_global_console_without_impersonation(app, monkeypatch):
+    from app import (
+        BusinessDocument,
+        Company,
+        FiscalConnection,
+        FiscalDemoDocument,
+        FiscalDocument,
+        Sale,
+        User,
+        db,
+    )
+
+    with app.app_context():
+        company = Company(
+            name="Empresa el progreso - DEMO",
+            legal_name="EMPRESA EL PROGRESO - DEMO",
+            tax_id=None,
+            active=True,
+        )
+        real_company = Company(
+            name="Empresa real",
+            legal_name="EMPRESA REAL SA",
+            tax_id="20123456786",
+            active=True,
+        )
+        db.session.add_all([company, real_company])
+        db.session.flush()
+        superadmin = _superadmin_account()
+        company_id, real_company_id, superadmin_id = company.id, real_company.id, superadmin.id
+
+    client = app.test_client()
+    _login(client, superadmin_id)
+
+    nav_response = client.get("/superadmin/fiscal/demo")
+    assert nav_response.status_code == 200
+    assert b"Simulador fiscal DEMO" in nav_response.data
+    assert b"Empresa el progreso - DEMO" in nav_response.data
+    assert b"Empresa real" not in nav_response.data
+    assert b"Abrir simulador" in nav_response.data
+
+    # Super Admin opens a dedicated company scope; no tenant session is switched.
+    selected_response = client.get(f"/superadmin/fiscal/demo/{company_id}")
+    assert selected_response.status_code == 200
+    assert b"Simular una operaci" in selected_response.data
+    with client.session_transaction() as session:
+        assert session.get("_user_id") == str(superadmin_id)
+        assert session.get("company_id") is None
+
+    request_key = str(uuid4())
+    response = client.post(
+        f"/superadmin/fiscal/demo/{company_id}/crear",
+        data=_demo_form(request_key),
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Simulaci" in response.data
+
+    with app.app_context():
+        document = FiscalDemoDocument.query.filter_by(
+            company_id=company_id,
+            request_key=request_key,
+        ).one()
+        document_id = document.id
+        assert document.status == "simulated"
+        assert document.total_amount == Decimal("242.00")
+        assert FiscalConnection.query.filter_by(company_id=company_id).count() == 0
+        assert FiscalDocument.query.filter_by(company_id=company_id).count() == 0
+        assert BusinessDocument.query.filter_by(company_id=company_id).count() == 0
+        assert Sale.query.filter_by(company_id=company_id).count() == 0
+
+    pdf_response = client.get(
+        f"/superadmin/fiscal/demo/{company_id}/{document_id}/pdf"
+    )
+    assert pdf_response.status_code == 200
+    assert pdf_response.mimetype == "application/pdf"
+    assert pdf_response.data.startswith(b"%PDF")
+    assert b"demo" in pdf_response.headers.get("Content-Disposition", "").lower().encode()
+
+    # A real company remains inaccessible even if a crafted URL supplies its ID.
+    assert client.get(f"/superadmin/fiscal/demo/{real_company_id}").status_code == 404
+    assert client.post(
+        f"/superadmin/fiscal/demo/{real_company_id}/crear",
+        data=_demo_form(),
+    ).status_code == 404
+
+    with app.app_context():
+        employee = User(
+            username="fiscal_demo_tenant_admin",
+            email="fiscal-demo-tenant-admin@test.local",
+            role="admin",
+            active=True,
+            company_id=company_id,
+        )
+        employee.set_password("test-password")
+        db.session.add(employee)
+        db.session.commit()
+        tenant_admin_id = employee.id
+
+    _login(client, tenant_admin_id)
+    assert client.get("/superadmin/fiscal/demo").status_code == 403
+    assert client.get(f"/superadmin/fiscal/demo/{company_id}").status_code == 403
+
+
+def test_superadmin_demo_pdf_is_scoped_to_the_selected_eligible_company(app):
+    from app import Company, FiscalDemoDocument, User, db
+
+    with app.app_context():
+        company_a = Company(
+            name="Empresa A - DEMO",
+            legal_name="EMPRESA A - DEMO",
+            active=True,
+        )
+        company_b = Company(
+            name="Empresa B - DEMO",
+            legal_name="EMPRESA B - DEMO",
+            active=True,
+        )
+        db.session.add_all([company_a, company_b])
+        db.session.flush()
+        superadmin = _superadmin_account()
+        document = FiscalDemoDocument(
+            company_id=company_a.id,
+            created_by_user_id=superadmin.id,
+            request_key=str(uuid4()),
+            issuer_name_snapshot=company_a.name,
+            document_type="presupuesto",
+            receiver_name="Cliente ficticio",
+            concept="productos",
+            items_json='[{"description":"Muestra","quantity":"1","unit_price":"10.00","vat_rate":"0","net_amount":"10.00","vat_amount":"0.00","total_amount":"10.00"}]',
+            currency_code="ARS",
+            net_amount=Decimal("10.00"),
+            vat_amount=Decimal("0.00"),
+            total_amount=Decimal("10.00"),
+            status="simulated",
+        )
+        db.session.add(document)
+        db.session.commit()
+        company_a_id, company_b_id = company_a.id, company_b.id
+        document_id, superadmin_id = document.id, superadmin.id
+
+    client = app.test_client()
+    _login(client, superadmin_id)
+    assert client.get(
+        f"/superadmin/fiscal/demo/{company_b_id}/{document_id}/pdf"
+    ).status_code == 404
+    assert client.get(
+        f"/superadmin/fiscal/demo/{company_a_id}/{document_id}/pdf"
+    ).status_code == 200
+
+
+
+def test_superadmin_sidebar_exposes_fiscal_demo_console():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    sidebar = (root / "templates/base_master.html").read_text(encoding="utf-8")
+
+    assert "Simulador Fiscal DEMO" in sidebar
+    assert "fiscal_admin.demo_center" in sidebar
+    assert "request.endpoint.startswith('fiscal_admin.demo_')" in sidebar
