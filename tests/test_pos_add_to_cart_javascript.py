@@ -65,3 +65,15 @@ def test_pos_sale_confirmation_uses_persisted_arca_document_status_not_legacy_sa
     assert 'source_type="sale"' in sales_routes
     assert "authorized_fiscal_document=authorized_fiscal_document" in sales_routes
     assert "pending_fiscal_document=pending_fiscal_document" in sales_routes
+
+
+
+def test_local_print_bridge_declares_loopback_address_space_from_user_action():
+    root = Path(__file__).resolve().parents[1]
+    ticket_template = (root / "templates" / "ventas" / "ticket.html").read_text(encoding="utf-8")
+    assert "targetAddressSpace: 'loopback'" in ticket_template
+    assert "mode: 'cors'" in ticket_template
+    assert "STOCKARMOBILE_PRINT_AGENT + '/health'" in ticket_template
+    assert "STOCKARMOBILE_PRINT_AGENT + '/print'" in ticket_template
+    assert "window.stockarmobile" not in ticket_template
+    assert "Red de bucle invertido" in ticket_template
