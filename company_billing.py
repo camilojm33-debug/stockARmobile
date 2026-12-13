@@ -5765,7 +5765,7 @@ def _billing_business_config(company):
     return BusinessBillingService.load_config(company)
 
 
-def _active_active_fiscal_demo_company_or_404():
+def _active_fiscal_demo_company_or_404():
     """Return the signed-in tenant's active company for isolated DEMO simulations.
 
     Fiscal identity, CUIT values and ARCA profiles are deliberately irrelevant:
