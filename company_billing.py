@@ -5765,17 +5765,18 @@ def _billing_business_config(company):
     return BusinessBillingService.load_config(company)
 
 
-def _fiscal_demo_company_or_404():
-    """Only the explicitly marked no-CUIT/no-profile demo tenant can use the simulator."""
+def _active_active_fiscal_demo_company_or_404():
+    """Return the signed-in tenant's active company for isolated DEMO simulations.
+
+    Fiscal identity, CUIT values and ARCA profiles are deliberately irrelevant:
+    the simulator never reads or changes those settings.
+    """
     from app import Company
-    from services.fiscal.demo_mode import is_demo_company
 
     company_id = getattr(current_user, "company_id", None)
-    company = Company.query.filter_by(id=company_id).first_or_404()
-    if not is_demo_company(company):
+    if not company_id:
         abort(404)
-    return company
-
+    return Company.query.filter_by(id=company_id, active=True).first_or_404()
 
 def _billing_collect_filters():
     return BusinessBillingService.parse_filter_values(request.args)
@@ -5785,7 +5786,6 @@ def _billing_collect_filters():
 @business_billing_view_required
 def business_billing_hub():
     from app import Company, User
-    from services.fiscal.demo_mode import is_demo_company
 
     company_id = getattr(current_user, "company_id", None)
     company = Company.query.filter_by(id=company_id).first_or_404()
@@ -5824,7 +5824,6 @@ def business_billing_hub():
         document_types=BusinessBillingService.DOCUMENT_TYPES,
         is_admin=((getattr(current_user, "role", None) or "").strip().lower() == "admin"),
         has_view_access=_can_view_business_billing(current_user),
-        demo_mode_enabled=is_demo_company(company),
         next_number_preview=BusinessBillingService.next_number_preview,
     )
 
@@ -8462,7 +8461,7 @@ def fiscal_demo_center():
     """Show isolated, tenant-scoped internal fiscal simulations."""
     from app import FiscalDemoDocument, db
 
-    company = _fiscal_demo_company_or_404()
+    company = _active_fiscal_demo_company_or_404()
     documents = (
         FiscalDemoDocument.query.filter_by(company_id=company.id)
         .order_by(FiscalDemoDocument.created_at.desc(), FiscalDemoDocument.id.desc())
@@ -8486,7 +8485,7 @@ def fiscal_demo_create():
     from app import FiscalDemoDocument, db
     from services.fiscal.demo_mode import calculate_demo_document, normalize_request_key
 
-    company = _fiscal_demo_company_or_404()
+    company = _active_fiscal_demo_company_or_404()
     try:
         request_key = normalize_request_key(request.form.get("request_key"))
         existing = FiscalDemoDocument.query.filter_by(
@@ -8530,7 +8529,7 @@ def fiscal_demo_create():
             company_id=company.id,
             created_by_user_id=current_user.id,
             request_key=request_key,
-            issuer_name_snapshot=(company.name or "Empresa DEMO")[:160],
+            issuer_name_snapshot="StockArMobile - EMISOR FICTICIO DEMO",
             document_type=calculation["document_type"],
             receiver_name=receiver_name,
             concept=concept,
@@ -8571,7 +8570,7 @@ def fiscal_demo_document_pdf(demo_document_id):
     from app import FiscalDemoDocument
     from services.fiscal.demo_pdf_service import build_fiscal_demo_pdf
 
-    company = _fiscal_demo_company_or_404()
+    company = _active_fiscal_demo_company_or_404()
     document = FiscalDemoDocument.query.filter_by(
         id=demo_document_id,
         company_id=company.id,
