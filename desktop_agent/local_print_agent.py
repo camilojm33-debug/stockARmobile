@@ -31,6 +31,11 @@ except ImportError:  # pragma: no cover - installed by desktop_agent/requirement
 HOST = os.getenv("STOCKAR_PRINT_HOST", "127.0.0.1").strip()
 PORT = int(os.getenv("STOCKAR_PRINT_PORT", "8765"))
 DEFAULT_PRINTER = os.getenv("STOCKAR_PRINTER_NAME", "").strip()
+ALLOWED_PRINTER_NAMES = {
+    name.strip()
+    for name in os.getenv("STOCKAR_ALLOWED_PRINTER_NAMES", DEFAULT_PRINTER).split(",")
+    if name.strip()
+}
 DEFAULT_NETWORK_HOST = os.getenv("STOCKAR_PRINTER_HOST", "").strip()
 DEFAULT_NETWORK_PORT = int(os.getenv("STOCKAR_PRINTER_PORT", "9100"))
 PRINT_AGENT_TOKEN = os.getenv("STOCKAR_PRINT_AGENT_TOKEN", "").strip()
@@ -345,10 +350,12 @@ class Handler(BaseHTTPRequestHandler):
                 _raw_print_network(DEFAULT_NETWORK_HOST, DEFAULT_NETWORK_PORT, raw_ticket)
                 backend = "network"
             else:
+                if not ALLOWED_PRINTER_NAMES:
+                    raise ValueError("Configurá STOCKAR_PRINTER_NAME o STOCKAR_ALLOWED_PRINTER_NAMES en esta PC antes de imprimir.")
                 if not printer_name:
                     raise ValueError("Seleccioná una impresora USB/Windows instalada.")
-                if DEFAULT_PRINTER and printer_name != DEFAULT_PRINTER:
-                    raise ValueError("La impresora solicitada no coincide con la impresora configurada en este equipo.")
+                if printer_name not in ALLOWED_PRINTER_NAMES:
+                    raise ValueError("La impresora solicitada no está en la lista de dispositivos permitidos de este equipo.")
                 _raw_print_windows(printer_name, raw_ticket)
                 backend = "windows"
 
