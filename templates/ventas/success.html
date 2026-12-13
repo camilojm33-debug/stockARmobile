@@ -19,11 +19,19 @@
 
           {% if sale.requiere_comprobante %}
             {% if authorized_fiscal_document %}
+            {% if authorized_fiscal_document.environment == 'homologacion' %}
+            <div class="alert alert-warning" role="status">
+              <div class="fw-semibold"><i class="bi bi-shield-exclamation me-1"></i>Comprobante autorizado en HOMOLOGACIÓN</div>
+              <p class="mb-1">CAE de prueba: <strong>{{ authorized_fiscal_document.cae }}</strong></p>
+              <small>Este resultado pertenece al entorno de pruebas de ARCA y no tiene validez fiscal para una operación real. No entregues este documento como factura comercial.</small>
+            </div>
+            {% else %}
             <div class="alert alert-success" role="status">
-              <div class="fw-semibold"><i class="bi bi-patch-check-fill me-1"></i>Comprobante autorizado por ARCA</div>
+              <div class="fw-semibold"><i class="bi bi-patch-check-fill me-1"></i>Comprobante autorizado por ARCA en PRODUCCIÓN</div>
               <p class="mb-1">CAE: <strong>{{ authorized_fiscal_document.cae }}</strong></p>
               <small>Este ticket comercial no reemplaza el PDF del comprobante fiscal autorizado.</small>
             </div>
+            {% endif %}
             {% elif pending_fiscal_document %}
             <div class="alert alert-warning" role="status">
               <div class="fw-semibold"><i class="bi bi-hourglass-split me-1"></i>
