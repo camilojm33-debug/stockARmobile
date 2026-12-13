@@ -18,6 +18,10 @@ def test_pos_inline_javascript_uses_api_branch_stock_without_python_syntax():
     assert template.count("Number(product.stock || 0)") == 3
     assert "function handleAddToCartClick(button)" in template
     assert "window.handleAddToCartClick = handleAddToCartClick;" in template
+    assert "Factura E · Servicios al exterior (ARS)" in template
+    assert "no significa que ARCA la haya autorizado ni que exista CAE" in template
+    assert "Facturas E está limitada actualmente" not in template
+    assert "Factura E está limitada actualmente a servicios en pesos argentinos" in template
 
 
 
