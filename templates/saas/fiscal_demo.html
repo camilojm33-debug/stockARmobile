@@ -14,27 +14,27 @@
 
   <div class="alert alert-danger border-danger">
     <div class="fw-bold mb-1"><i class="bi bi-shield-exclamation me-1"></i>SOLO DOCUMENTOS DE DEMOSTRACIÓN — SIN VALIDEZ FISCAL</div>
-    Este entorno no se conecta a ARCA, no genera CAE ni QR fiscal, no consume puntos de venta y no reserva numeración oficial.
+    Este entorno no consulta ni se conecta a ARCA, no genera CAE ni QR fiscal, no consume puntos de venta y no reserva numeración oficial. No utiliza el CUIT ni los perfiles fiscales reales de la empresa.
     Las muestras se guardan en una tabla separada y no crean ventas, movimientos de caja ni cambios de stock.
-    Super Admin opera sobre una empresa DEMO explícita y no suplanta ni modifica la sesión de sus usuarios.
+    Super Admin selecciona una empresa activa sin suplantar ni modificar la sesión de sus usuarios.
   </div>
 
   <div class="card app-card mb-4">
     <div class="card-header bg-white d-flex justify-content-between align-items-center">
-      <h2 class="h5 fw-bold mb-0">Empresas habilitadas para DEMO</h2>
-      <span class="badge text-bg-secondary">{{ eligible_companies|length }} disponibles</span>
+      <h2 class="h5 fw-bold mb-0">Empresas activas disponibles</h2>
+      <span class="badge text-bg-secondary">{{ active_companies|length }} disponibles</span>
     </div>
     <div class="card-body">
-      {% if eligible_companies %}
+      {% if active_companies %}
       <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
-          <thead><tr><th>Empresa</th><th>Razón social</th><th>CUIT</th><th>Acción</th></tr></thead>
+          <thead><tr><th>Empresa</th><th>Razón social</th><th>Disponibilidad</th><th>Acción</th></tr></thead>
           <tbody>
-            {% for company in eligible_companies %}
+            {% for company in active_companies %}
             <tr class="{% if selected_company and selected_company.id == company.id %}table-active{% endif %}">
               <td class="fw-semibold">{{ company.name }}</td>
               <td>{{ company.legal_name }}</td>
-              <td><span class="badge text-bg-success">Sin CUIT</span></td>
+              <td><span class="badge text-bg-success">Simulador disponible</span></td>
               <td><a class="btn btn-sm {% if selected_company and selected_company.id == company.id %}btn-primary{% else %}btn-outline-primary{% endif %}" href="{{ url_for('fiscal_admin.demo_company', company_id=company.id) }}">Abrir simulador</a></td>
             </tr>
             {% endfor %}
@@ -43,7 +43,7 @@
       </div>
       {% else %}
       <div class="text-center text-muted py-4">
-        No hay empresas habilitadas. Para aparecer aquí, una empresa debe estar identificada con el sufijo “- DEMO” en su nombre y razón social, no tener CUIT ni perfiles ARCA.
+        No hay empresas activas para mostrar. Las empresas activas aparecerán automáticamente: no hace falta agregar sufijos, quitar el CUIT ni desconectar perfiles ARCA.
       </div>
       {% endif %}
     </div>
@@ -151,7 +151,7 @@
     </div>
   </div>
   {% else %}
-  <div class="alert alert-info">Seleccioná una empresa DEMO para comenzar. No se permite ejecutar el simulador sobre empresas reales.</div>
+  <div class="alert alert-info">Seleccioná cualquier empresa activa para comenzar. Se utilizará un emisor ficticio y un historial aislado, sin consultar ni modificar su configuración fiscal real.</div>
   {% endif %}
 </div>
 
