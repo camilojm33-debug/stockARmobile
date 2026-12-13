@@ -54,7 +54,7 @@ def _origin_allowed(handler: BaseHTTPRequestHandler) -> bool:
 
 
 def _json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict[str, Any]) -> None:
-    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    raw = b"" if status == 204 else json.dumps(payload, ensure_ascii=False).encode("utf-8")
     origin = str(handler.headers.get("Origin") or "").strip().rstrip("/")
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
