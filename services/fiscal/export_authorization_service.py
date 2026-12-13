@@ -123,6 +123,18 @@ def _validate_export_parameter_catalogs(client, *, auth: dict, cmp: dict, payloa
     if currency not in currency_codes:
         raise FiscalAuthorizationError("La moneda no está vigente en el catálogo WSFEX de ARCA.")
 
+    # ARCA's WSFEX service-export validation also requires the Banco Nación
+    # "divisa vendedor" rate from the previous business day. The current
+    # integration only cross-checks ARCA's indicative quote and cannot prove
+    # that separate legal input. Fail closed for foreign currency until that
+    # authoritative BNA source and its business-day calendar are implemented.
+    if currency != "PES":
+        raise FiscalAuthorizationError(
+            "La Factura E de servicios en moneda extranjera está temporalmente bloqueada. "
+            "Antes de emitir se debe validar el tipo vendedor divisa del Banco Nación del día hábil anterior; "
+            "StockArMobile todavía no verifica automáticamente esa cotización. No se generó el comprobante."
+        )
+
     if currency != "PES":
         quote_date = str(payload.get("quote_date") or "").strip()
         if len(quote_date) != 8 or not quote_date.isdigit():
