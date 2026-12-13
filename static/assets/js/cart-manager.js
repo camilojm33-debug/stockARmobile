@@ -139,7 +139,17 @@ function getActiveQuoteId() {
   return '';
 }
 
-function ensureCheckoutToken() {
+function getCheckoutTokenStorageKey() {
+  return `${getCartStorageKey()}_checkout_token_v1`;
+}
+
+function checkoutPayloadFingerprint(payload) {
+  const normalized = { ...(payload || {}) };
+  delete normalized.checkout_token;
+  return JSON.stringify(normalized);
+}
+
+function ensureCheckoutToken(payload = {}) {
   if (quotePricingSnapshot && quotePricingSnapshot.checkoutToken && quoteSnapshotMatchesCart()) {
     checkoutToken = String(quotePricingSnapshot.checkoutToken);
     return checkoutToken;
@@ -149,14 +159,45 @@ function ensureCheckoutToken() {
     checkoutToken = String(serverQuotePayload.checkout_token);
     return checkoutToken;
   }
-  if (!checkoutToken) {
-    checkoutToken = generateCheckoutToken();
+
+  // A queued offline checkout can be replayed after a page reload. Reuse its
+  // idempotency token only while the exact checkout payload remains unchanged.
+  const fingerprint = checkoutPayloadFingerprint(payload);
+  try {
+    const stored = JSON.parse(localStorage.getItem(getCheckoutTokenStorageKey()) || "null");
+    if (
+      stored?.version === 1
+      && typeof stored.token === "string"
+      && stored.token.length >= 8
+      && stored.fingerprint === fingerprint
+    ) {
+      checkoutToken = stored.token;
+      return checkoutToken;
+    }
+  } catch (error) {
+    console.warn("No se pudo recuperar la clave idempotente del checkout.", error);
+  }
+
+  checkoutToken = generateCheckoutToken();
+  try {
+    localStorage.setItem(getCheckoutTokenStorageKey(), JSON.stringify({
+      version: 1,
+      token: checkoutToken,
+      fingerprint,
+    }));
+  } catch (error) {
+    console.warn("No se pudo persistir la clave idempotente del checkout.", error);
   }
   return checkoutToken;
 }
 
 function resetCheckoutToken() {
   checkoutToken = null;
+  try {
+    localStorage.removeItem(getCheckoutTokenStorageKey());
+  } catch (error) {
+    console.warn("No se pudo limpiar la clave idempotente del checkout.", error);
+  }
 }
 
 function getCsrfToken() {
@@ -889,20 +930,51 @@ async function processCheckout() {
     document_type: document.getElementById('checkout-document-type')?.value || 'venta',
     note: document.getElementById('checkout-note')?.value || '',
     quote_id: quoteSnapshotMatchesCart() ? Number(quotePricingSnapshot.quoteId || 0) || '' : '',
-    checkout_token: ensureCheckoutToken()
   };
+  payload.checkout_token = ensureCheckoutToken(payload);
   console.debug('[sales] checkout preparado; items:', Array.isArray(payload.items) ? payload.items.length : 0);
 
   try {
     const response = await fetch('/ventas/api/checkout', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf, 'X-Cart-Tenant': getCartTenantKey() },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': csrf,
+        'X-Cart-Tenant': getCartTenantKey(),
+        'X-Offline-Request-Id': payload.checkout_token,
+        'X-Offline-User-Id': String(document.body?.dataset?.userId || ''),
+        'X-Offline-Company-Id': String(document.body?.dataset?.companyId || ''),
+      },
       body: JSON.stringify(payload)
     });
     const data = await response.json();
+    if (response.status === 202 && data?.queued === true) {
+      const reference = String(data.request_id || payload.checkout_token);
+      console.info('[sales] checkout conservado en cola offline:', {
+        request_id: reference,
+        operation_type: data.operation_type || 'sale_create',
+      });
+      showNotification(
+        `Venta pendiente de sincronización. Referencia: ${reference}. No está confirmada ni tiene comprobante fiscal autorizado. Conservamos el carrito; no vuelvas a cobrar esta operación hasta revisar la cola.`,
+        'warning'
+      );
+      if (window.stockarmobileOffline?.refresh) {
+        void window.stockarmobileOffline.refresh();
+      }
+      emitPosUiEvent('pos:checkout-queued', { requestId: reference, checkoutToken: payload.checkout_token });
+      return;
+    }
     if (!response.ok) {
       console.error('[sales] error de backend al procesar venta:', { status: response.status, data });
       showNotification(data.error || 'No se pudo procesar la venta', 'danger');
+      return;
+    }
+    if (!data?.redirect_url) {
+      console.warn('[sales] respuesta exitosa sin URL de venta; se conserva el carrito:', data);
+      showNotification(
+        'El servidor no devolvió la confirmación de la venta. Conservamos el carrito para que verifiques el estado antes de volver a cobrar.',
+        'warning'
+      );
       return;
     }
     console.info('[sales] venta procesada correctamente:', data);
@@ -1578,8 +1650,8 @@ async function processMercadoPagoQrCheckout() {
     mp_pos_id: mpQrPosSelect?.value || '',
     note: document.getElementById('checkout-note')?.value || '',
     document_type: document.getElementById('checkout-document-type')?.value || '',
-    checkout_token: ensureCheckoutToken(),
   };
+  payload.checkout_token = ensureCheckoutToken(payload);
 
   if (mpQrPosSelect && mpQrPosSelect.options.length > 1 && !payload.mp_pos_id) {
     showNotification('Seleccioná un QR/POS de Mercado Pago antes de generar el cobro.', 'warning');

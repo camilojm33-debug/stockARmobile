@@ -264,3 +264,35 @@ La implementación asocia exactamente una factura original de la misma clase y c
 Este alcance inicial incluye una pantalla gráfica administrativa para una factura original por nota, con importe y desglose tributario explícitos; no ofrece asociación de múltiples originales ni conciliación automática de notas externas. El control de saldo considera las notas locales y no puede descubrir por sí solo notas externas. La confirmación administrativa no reemplaza esa consulta. No se considera aprobado fiscalmente hasta validar manuales vigentes, XSD de NC/ND, respuestas de homologación y revisión profesional de las reglas aplicables.
 
 Fuentes oficiales consultadas: [ARCA — Consideraciones para la solicitud](https://www.arca.gob.ar/fe/emision-autorizacion/consideraciones.asp) y [Manual para el desarrollador WSFEv1 v4.8](https://www.arca.gob.ar/fe/ayuda/documentos/wsfev1-RG-4291.pdf). La discrepancia sobre notas C se mantiene abierta y requiere confirmación escrita antes de habilitarlas.
+
+
+## Estabilización ARCA/POS — actualización 13 de diciembre de 2026
+
+Esta sección registra correcciones de software en la rama `hardening/arca-pos-stabilization-20261213`. No reemplaza la evidencia histórica ni convierte las pruebas sintéticas en homologación oficial. El despliegue productivo del código quedará condicionado a revisión y CI del Pull Request; la compuerta de emisión ARCA en producción se mantiene cerrada.
+
+### Correcciones preparadas
+
+- Ruta de notas de crédito/débito: eliminada la referencia a `sale.comprobante_emitido` que no estaba definida en ese handler. La nota es un `FiscalDocument` independiente y el servicio de autorización conserva su estado/CAE. La venta original no se modifica al emitir una nota.
+- Factura ARCA de una venta: cuando la ruta normal encuentra o confirma un documento `authorized`, sincroniza la marca comercial heredada `Sale.comprobante_emitido`. El estado fiscal que se muestra al cajero se resuelve por el documento fiscal persistido, no solamente por esa marca heredada.
+- Checkout offline: el POS envía `X-Offline-Request-Id`, `X-Offline-User-Id` y `X-Offline-Company-Id` al service worker. La respuesta `202 queued` devuelve referencia y tipo de operación; el navegador conserva el carrito y la clave idempotente, y no redirige ni considera la venta confirmada.
+- Confirmación del POS: la pantalla distingue comprobante autorizado, pendiente, indeterminado, rechazado y no emitido. La selección de Factura en caja se informa como tipo solicitado; no implica obtención de CAE.
+- WSFEX: la emisión de Factura E de servicios queda limitada a PES hasta poder verificar la cotización BNA tipo vendedor divisa del día hábil anterior. Los casos en otra moneda fallan antes de reservar/enviar comprobante.
+- Agente local de impresión 1.1: sin CORS comodín, allowlist de orígenes, clave local obligatoria, escucha limitada a loopback, destinos de red tomados de configuración local y colas Windows permitidas explícitamente. El README describe la actualización requerida en cada PC.
+
+### Pruebas agregadas
+
+- Contrato de la ruta de notas para impedir la regresión de referencia a la venta indefinida.
+- Contrato del POS para asegurar que `202 queued` no limpia el carrito y que la solicitud lleva identidad y referencia estable.
+- Confirmación de caja basada en estados `FiscalDocument` persistidos.
+- Pruebas HTTP del agente local para token obligatorio, rechazo de origen ajeno, bloqueo de destino TCP arbitrario y allowlist de impresoras Windows.
+- Prueba WSFEX para bloquear moneda extranjera antes de solicitar CAE hasta validar la cotización BNA.
+
+### Puertas que siguen fuera de una validación de software
+
+1. Homologación ARCA real con certificado propio y con operador delegado para otra CUIT, incluyendo notas, consulta independiente, puntos de venta y recuperación.
+2. Piloto operativo con cajeros y comercios: desconexiones reales, cola de sincronización, conciliación de pagos, inventario y cierre de caja.
+3. Pruebas con impresoras, balanzas, cajones, displays y terminales de pago físicos de los modelos que se vayan a soportar.
+4. Pruebas de carga de checkout/facturación con 5, 10, 20 y 50 cajas simultáneas. El benchmark de dashboard multiempresa no sustituye estas pruebas.
+5. Renovación OAuth Gmail para resolver los errores `invalid_grant` observados en Render.
+
+**Decisión fiscal:** NO-GO para habilitar ARCA en producción hasta cerrar homologación, revisión tributaria y controles operativos. No activar `ARCA_PRODUCTION_ENABLED` como parte de esta estabilización.

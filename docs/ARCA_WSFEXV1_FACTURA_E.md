@@ -8,7 +8,8 @@ Esta primera fase incorpora un adaptador separado para ARCA WSFEXv1 y el flujo d
 - Tipo de exportación 2 (servicios).
 - Autenticación WSAA separada con `service=wsfex`; el ticket WSFEv1 existente permanece independiente.
 - Punto de venta de exportación FEEWS separado de los puntos domésticos WSFEv1.
-- Consulta de catálogos de países, monedas, unidades, idiomas y cotizaciones WSFEX.
+- Consulta de catálogos de países, monedas, unidades e idiomas WSFEX.
+- Para esta versión, emisión en pesos argentinos (PES) solamente. Las monedas extranjeras se bloquean antes de reservar/enviar un comprobante hasta verificar automáticamente el tipo vendedor divisa del Banco Nación del día hábil anterior.
 - Construcción desde una venta confirmada y snapshot fiscal inmutable.
 - Reserva de `Id` y numeración bajo el bloqueo de emisión existente.
 - Registro previo al envío, idempotencia y conciliación por FEXGetCMP ante respuestas ambiguas. Una solicitud incierta no se reenvía automáticamente.
@@ -23,8 +24,8 @@ No se habilitan en esta etapa exportaciones de bienes (Tipo_expo=1), otros conce
 2. Comprobar con ARCA que la CUIT emisora y el certificado están habilitados para WSFEXv1 y que la delegación/autorización del servicio `wsfex` está concedida cuando corresponda.
 3. En Centro fiscal ARCA, consultar/sincronizar los puntos FEEWS de exportación y asignar uno a la sucursal correspondiente. Los puntos domésticos no se reutilizan.
 4. Registrar una venta real de prueba que represente una exportación efectiva de servicios, marcarla Factura E y abrir su detalle.
-5. Completar los datos del comprador del exterior, país/moneda desde catálogos de ARCA, unidad e idioma. Confirmar explícitamente que es una exportación de servicios.
-6. Para moneda extranjera, ingresar la cotización aplicable al tipo de operación y fecha; comprobar la regla especial de ARCA para el régimen fiscal del emisor antes de solicitar el CAE.
+5. Completar los datos del comprador del exterior, seleccionar el país, moneda PES, unidad e idioma desde los catálogos vigentes de ARCA. Confirmar explícitamente que es una exportación de servicios.
+6. No emitir en USD ni en otra moneda extranjera desde esta versión. Aunque el catálogo WSFEX/ARCA informe una cotización, el sistema bloquea la emisión porque todavía no verifica la fuente cambiaria exigida: tipo vendedor divisa del Banco Nación del día hábil anterior. No se genera número ni se solicita CAE para ese caso.
 7. Enviar una sola vez. Ante estado pendiente/desconocido, usar la consulta del mismo intento; no crear una segunda factura. Si el PDF queda disponible, descargarlo desde el comprobante autorizado.
 
 ## Tratamiento de emisores monotributistas
@@ -55,3 +56,12 @@ El adaptador WSFEXv1 se reserva para emisores cuyo perfil y punto de venta esté
 - ARCA, facturación de exportaciones: https://www.arca.gob.ar/fe/ayuda/documentos/Factura_E.asp
 
 Este documento describe alcance de software; no reemplaza la validación fiscal de la operación ni confirma que la CUIT de una empresa tenga el servicio habilitado.
+
+
+## Restricción temporal de moneda extranjera — actualización 13 de diciembre de 2026
+
+El servicio de autorización ahora falla de forma cerrada para cualquier moneda distinta de PES. La cotización indicativa devuelta por ARCA no demuestra por sí sola que se haya cumplido el control del tipo vendedor divisa del Banco Nación del día hábil anterior para servicios exportados en moneda extranjera.
+
+La restricción se aplica antes de reservar numeración o solicitar autorización. Las operaciones WSFEX ya persistidas como `pending` o `unknown` siguen usando su flujo de conciliación original; no se deben abandonar ni generar claves nuevas.
+
+Para reabrir monedas extranjeras debe implementarse y probarse una fuente oficial/fiable de cotización BNA, calendario de días hábiles, fecha aplicable, trazabilidad de la consulta y casos de error. Hasta entonces la interfaz y el mensaje de validación deben indicar que Factura E está limitada a servicios en PES. Esta restricción no habilita exportación de bienes.

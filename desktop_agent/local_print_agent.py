@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hmac
 import json
 import os
 import socket
@@ -27,24 +28,52 @@ try:
 except ImportError:  # pragma: no cover - installed by desktop_agent/requirements.txt
     Image = None
 
-HOST = os.getenv("STOCKAR_PRINT_HOST", "127.0.0.1")
+HOST = os.getenv("STOCKAR_PRINT_HOST", "127.0.0.1").strip()
 PORT = int(os.getenv("STOCKAR_PRINT_PORT", "8765"))
 DEFAULT_PRINTER = os.getenv("STOCKAR_PRINTER_NAME", "").strip()
+ALLOWED_PRINTER_NAMES = {
+    name.strip()
+    for name in os.getenv("STOCKAR_ALLOWED_PRINTER_NAMES", DEFAULT_PRINTER).split(",")
+    if name.strip()
+}
 DEFAULT_NETWORK_HOST = os.getenv("STOCKAR_PRINTER_HOST", "").strip()
 DEFAULT_NETWORK_PORT = int(os.getenv("STOCKAR_PRINTER_PORT", "9100"))
+PRINT_AGENT_TOKEN = os.getenv("STOCKAR_PRINT_AGENT_TOKEN", "").strip()
+_DEFAULT_ORIGINS = "https://stockarmobile.com,https://www.stockarmobile.com,https://stockarmobile.onrender.com"
+ALLOWED_ORIGINS = {
+    origin.strip().rstrip("/")
+    for origin in os.getenv("STOCKAR_PRINT_ALLOWED_ORIGINS", _DEFAULT_ORIGINS).split(",")
+    if origin.strip()
+}
 MAX_BODY_BYTES = 256 * 1024
+
+if HOST not in {"127.0.0.1", "localhost", "::1"}:
+    raise RuntimeError("El agente de impresión solo puede escuchar en localhost.")
+
+
+def _origin_allowed(handler: BaseHTTPRequestHandler) -> bool:
+    origin = str(handler.headers.get("Origin") or "").strip().rstrip("/")
+    # Non-browser local clients have no Origin header; print requests still
+    # require the independent agent token.
+    return not origin or origin in ALLOWED_ORIGINS
 
 
 def _json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict[str, Any]) -> None:
-    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    raw = b"" if status == 204 else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    origin = str(handler.headers.get("Origin") or "").strip().rstrip("/")
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(raw)))
-    handler.send_header("Access-Control-Allow-Origin", "*")
-    handler.send_header("Access-Control-Allow-Headers", "Content-Type")
-    handler.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Vary", "Origin")
+    if origin and origin in ALLOWED_ORIGINS:
+        handler.send_header("Access-Control-Allow-Origin", origin)
+        handler.send_header("Access-Control-Allow-Headers", "Content-Type, X-StockAr-Print-Token")
+        handler.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        handler.send_header("Access-Control-Max-Age", "600")
     handler.end_headers()
-    handler.wfile.write(raw)
+    if status != 204:
+        handler.wfile.write(raw)
 
 
 def _escpos_text(text: str) -> bytes:
@@ -218,18 +247,46 @@ def _raw_print_network(host: str, port: int, payload: bytes) -> None:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "StockArMobilePrintAgent/1.0"
+    server_version = "StockArMobilePrintAgent/1.1"
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         sys.stdout.write((format % args) + "\n")
         sys.stdout.flush()
 
+    def _reject_disallowed_origin(self) -> bool:
+        if _origin_allowed(self):
+            return False
+        _json_response(self, 403, {"ok": False, "error": "Origen no autorizado para el agente de impresión."})
+        return True
+
+    def _require_print_token(self) -> bool:
+        if not PRINT_AGENT_TOKEN:
+            _json_response(self, 503, {
+                "ok": False,
+                "error": "El agente local no está protegido todavía. Configurá STOCKAR_PRINT_AGENT_TOKEN y reinicialo.",
+            })
+            return False
+        supplied = str(self.headers.get("X-StockAr-Print-Token") or "")
+        if not supplied or not hmac.compare_digest(supplied, PRINT_AGENT_TOKEN):
+            _json_response(self, 401, {"ok": False, "error": "Clave del agente de impresión inválida o ausente."})
+            return False
+        return True
+
     def do_OPTIONS(self) -> None:  # noqa: N802
+        if self._reject_disallowed_origin():
+            return
         _json_response(self, 204, {})
 
     def do_GET(self) -> None:  # noqa: N802
+        if self._reject_disallowed_origin():
+            return
         if self.path.rstrip("/") == "/health":
-            _json_response(self, 200, {"ok": True, "service": "stockarmobile-print-agent", "version": "1.0"})
+            _json_response(self, 200, {
+                "ok": True,
+                "service": "stockarmobile-print-agent",
+                "version": "1.1",
+                "token_configured": bool(PRINT_AGENT_TOKEN),
+            })
             return
         if self.path.rstrip("/") == "/printers":
             _json_response(
@@ -238,7 +295,10 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "default_printer": DEFAULT_PRINTER,
-                    "default_network": {"host": DEFAULT_NETWORK_HOST, "port": DEFAULT_NETWORK_PORT},
+                    "default_network": {
+                        "configured": bool(DEFAULT_NETWORK_HOST),
+                        "port": DEFAULT_NETWORK_PORT if DEFAULT_NETWORK_HOST else None,
+                    },
                     "printers": _list_windows_printers(),
                 },
             )
@@ -246,8 +306,15 @@ class Handler(BaseHTTPRequestHandler):
         _json_response(self, 404, {"ok": False, "error": "Ruta no encontrada"})
 
     def do_POST(self) -> None:  # noqa: N802
+        if self._reject_disallowed_origin():
+            return
         if self.path.rstrip("/") != "/print":
             _json_response(self, 404, {"ok": False, "error": "Ruta no encontrada"})
+            return
+        if not self._require_print_token():
+            return
+        if "application/json" not in str(self.headers.get("Content-Type") or "").lower():
+            _json_response(self, 415, {"ok": False, "printed": False, "error": "Se requiere Content-Type application/json."})
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -257,36 +324,46 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw.decode("utf-8"))
             if not isinstance(payload, dict):
                 raise ValueError("Payload inválido")
-
             ticket = payload.get("ticket") or {}
+            if not isinstance(ticket, dict):
+                raise ValueError("Ticket inválido")
+
             printer_type = str(payload.get("printer_type") or "").strip().lower()
             printer_name = str(payload.get("printer_name") or DEFAULT_PRINTER).strip()
-            network_host = str(payload.get("printer_host") or DEFAULT_NETWORK_HOST).strip()
-            network_port = int(payload.get("printer_port") or DEFAULT_NETWORK_PORT)
-
-            # "thermal" is the value stored by StockArMobile company settings.
-            # With a host we use direct TCP/9100; without it we use the Windows
-            # installed printer. Explicit "network"/"ethernet"/"tcp" and
-            # "windows" remain supported for backwards compatibility.
-            raw_ticket = _build_ticket_bytes(ticket)
+            requested_network_host = str(payload.get("printer_host") or "").strip()
+            requested_network_port = int(payload.get("printer_port") or DEFAULT_NETWORK_PORT)
 
             use_network = printer_type in {"network", "ethernet", "tcp"} or (
-                printer_type == "thermal" and bool(network_host)
+                printer_type == "thermal" and bool(requested_network_host or DEFAULT_NETWORK_HOST)
             )
+            raw_ticket = _build_ticket_bytes(ticket)
+
             if use_network:
-                if not network_host:
-                    raise ValueError("Falta printer_host para impresora de red")
-                _raw_print_network(network_host, network_port, raw_ticket)
+                # Never connect to a destination supplied by a browser request.
+                # Network printer destinations are trusted local-device config.
+                if not DEFAULT_NETWORK_HOST:
+                    raise ValueError("Configurá la impresora Ethernet en esta PC antes de imprimir.")
+                if requested_network_host and requested_network_host != DEFAULT_NETWORK_HOST:
+                    raise ValueError("La impresora solicitada no coincide con el destino configurado en este equipo.")
+                if requested_network_port != DEFAULT_NETWORK_PORT:
+                    raise ValueError("El puerto solicitado no coincide con el puerto configurado en este equipo.")
+                _raw_print_network(DEFAULT_NETWORK_HOST, DEFAULT_NETWORK_PORT, raw_ticket)
                 backend = "network"
             else:
+                if not ALLOWED_PRINTER_NAMES:
+                    raise ValueError("Configurá STOCKAR_PRINTER_NAME o STOCKAR_ALLOWED_PRINTER_NAMES en esta PC antes de imprimir.")
                 if not printer_name:
-                    raise ValueError("Falta printer_name para impresora USB/Windows")
+                    raise ValueError("Seleccioná una impresora USB/Windows instalada.")
+                if printer_name not in ALLOWED_PRINTER_NAMES:
+                    raise ValueError("La impresora solicitada no está en la lista de dispositivos permitidos de este equipo.")
                 _raw_print_windows(printer_name, raw_ticket)
                 backend = "windows"
 
             _json_response(self, 200, {"ok": True, "printed": True, "backend": backend})
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            _json_response(self, 400, {"ok": False, "printed": False, "error": str(exc) or "Payload inválido"})
         except Exception as exc:
-            _json_response(self, 400, {"ok": False, "printed": False, "error": str(exc)})
+            _json_response(self, 502, {"ok": False, "printed": False, "error": "No se pudo enviar el trabajo a la impresora configurada."})
 
 
 if __name__ == "__main__":

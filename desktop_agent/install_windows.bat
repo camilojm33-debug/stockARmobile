@@ -14,7 +14,18 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+if not defined STOCKAR_PRINT_AGENT_TOKEN (
+  echo.
+  echo CONFIGURACION DE SEGURIDAD OBLIGATORIA
+  echo El agente no se iniciara hasta tener una clave local configurada.
+  echo.
+  echo Consulta desktop_agent\README.md para generar y registrar una clave aleatoria segura.
+  echo Configura STOCKAR_PRINT_AGENT_TOKEN en el usuario y tambien en la sesion actual de PowerShell.
+  echo Ejecuta .\install_windows.bat desde esa misma ventana de PowerShell.
+  pause
+  exit /b 1
+)
 echo.
-echo Agente de impresion StockArMobile listo.
-echo Ejecutando en http://127.0.0.1:8765
+echo Agente de impresion StockArMobile protegido.
+echo Escuchando solo en http://127.0.0.1:8765
 py local_print_agent.py

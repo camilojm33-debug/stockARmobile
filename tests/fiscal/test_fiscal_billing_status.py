@@ -96,3 +96,18 @@ def test_arca_authorized_sale_is_not_shown_or_counted_as_pending(app):
         assert dashboard["pending_documents"] == 0
         assert dashboard["issued_count"] == 0
         assert dashboard["total_billed_month"] == 0.0
+
+
+
+def test_arca_sale_issue_route_marks_legacy_sale_flag_only_after_persisted_authorization():
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[2] / "company_billing.py").read_text(encoding="utf-8")
+    start = source.index("def arca_fiscal_issue_sale(")
+    end = source.index("\n\n@bp.post(\"/facturacion/arca/api/comprobantes/", start)
+    route = source[start:end]
+
+    assert "previous_authorized is not None" in route
+    assert route.count("sale.comprobante_emitido = True") == 3
+    assert route.count('document.status == "authorized" and not sale.comprobante_emitido') == 2
+    assert "FiscalAuthorizationService.authorize(" in route

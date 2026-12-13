@@ -110,8 +110,8 @@ def _sale_payload(company):
             "buyer_address": "9 Test Lane, Test City",
             "foreign_tax_id": "TAX-EXT-5501",
             "destination_country_code": 840,
-            "currency_code": "USD",
-            "exchange_rate": "1000.000000",
+            "currency_code": "PES",
+            "exchange_rate": "1.000000",
             "quote_date": QUOTE_DATE,
             "payment_method": "Transferencia bancaria",
             "payment_date": INVOICE_DATE,
@@ -155,7 +155,8 @@ class _SyntheticWSFEXv1:
 
     def available_currencies(self, *, auth):
         return {"FEXResultGet": {"ClsFEXResponse_Mon": [
-            {"Mon_Id": "USD", "Mon_Ds": "Dólar estadounidense"}
+            {"Mon_Id": "PES", "Mon_Ds": "Pesos argentinos"},
+            {"Mon_Id": "USD", "Mon_Ds": "Dólar estadounidense"},
         ]}}
 
     def available_currencies_with_quote(self, *, auth, quote_date):
@@ -299,7 +300,7 @@ def test_export_authorization_persists_and_approves_synthetic_factura_e(app, mon
     assert document.pos_number == 9
     assert document.cbte_number == 1
     assert document.cae == SYNTHETIC_CAE
-    assert document.total_amount == Decimal("100.00")
+    assert document.total_amount == Decimal("100000.00")
     assert client.request_count == 1
     assert FiscalDocumentEvent.query.filter_by(
         fiscal_document_id=document.id,
@@ -424,3 +425,31 @@ def test_export_authorization_keeps_unknown_attempt_blocked_when_consultation_fa
             wsfex_client_factory=lambda environment: client,
         )
     assert client.request_count == 1
+
+
+
+def test_export_authorization_blocks_foreign_currency_until_bna_prior_business_day_rate_is_verified(app, monkeypatch):
+    company, connection = _setup_export_connection()
+    payload = _sale_payload(company)
+    payload["Cmp"]["Moneda_Id"] = "USD"
+    payload["Cmp"]["Moneda_ctz"] = "1000.000000"
+    client = _SyntheticWSFEXv1()
+    _patch_gateway(monkeypatch, company, connection, client)
+
+    with pytest.raises(FiscalAuthorizationError, match="Banco Nación.*día hábil anterior"):
+        FiscalExportAuthorizationService.authorize(
+            db.session,
+            company_id=company.id,
+            pos_number=9,
+            payload=payload,
+            idempotency_key="qa-export-foreign-currency-blocked-5599",
+            source_type="sale",
+            source_id=5599,
+            branch_id=None,
+            wsfex_client_factory=lambda environment: client,
+        )
+
+    assert client.request_count == 0
+    assert FiscalDocument.query.filter_by(
+        idempotency_key="qa-export-foreign-currency-blocked-5599"
+    ).first() is None
