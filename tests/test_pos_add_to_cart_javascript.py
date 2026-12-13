@@ -54,6 +54,10 @@ def test_pos_sale_confirmation_uses_persisted_arca_document_status_not_legacy_sa
     sales_routes = (root / "sales.py").read_text(encoding="utf-8")
     assert "{% if sale.requiere_comprobante %}" in template
     assert "authorized_fiscal_document" in template
+    assert "authorized_fiscal_document.environment == 'homologacion'" in template
+    assert "Comprobante autorizado en HOMOLOGACIÓN" in template
+    assert "Comprobante autorizado por ARCA en PRODUCCIÓN" in template
+    assert "no tiene validez fiscal para una operación real" in template
     assert "pending_fiscal_document.status == 'unknown'" in template
     assert "latest_fiscal_document.status == 'rejected'" in template
     assert "No entregues este ticket ni el PDF de la venta como factura fiscal" in template
