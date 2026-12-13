@@ -62,6 +62,7 @@ El agente acepta llamadas de navegador únicamente desde los orígenes exactos c
 
 - `https://stockarmobile.com`
 - `https://www.stockarmobile.com`
+- `https://stockarmobile.onrender.com`
 
 ### Permiso de acceso local del navegador (Chrome/Chromium)
 
