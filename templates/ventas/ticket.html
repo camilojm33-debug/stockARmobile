@@ -225,7 +225,13 @@
     button.disabled = true;
     status.textContent = 'Conectando con la impresora térmica...';
     try {
-      const health = await fetch(STOCKARMOBILE_PRINT_AGENT + '/health', { cache: 'no-store' });
+      // Chrome Local Network Access: localhost requests from this HTTPS
+      // site must declare loopback and originate from the user's print click.
+      const health = await fetch(STOCKARMOBILE_PRINT_AGENT + '/health', {
+        cache: 'no-store',
+        mode: 'cors',
+        targetAddressSpace: 'loopback'
+      });
       if (!health.ok) throw new Error('Agente de impresión no disponible');
       const healthData = await health.json();
       if (!healthData.token_configured) {
@@ -261,6 +267,8 @@
       }
       const response = await fetch(STOCKARMOBILE_PRINT_AGENT + '/print', {
         method: 'POST',
+        mode: 'cors',
+        targetAddressSpace: 'loopback',
         headers: {
           'Content-Type': 'application/json',
           'X-StockAr-Print-Token': agentToken
@@ -271,7 +279,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'No se pudo imprimir');
       status.textContent = '✓ Ticket enviado a la impresora térmica.';
     } catch (error) {
-      status.textContent = 'No se pudo usar la impresora térmica: ' + (error.message || error) + '. Se abrirá la impresión del navegador.';
+      status.textContent = 'No se pudo usar la impresora térmica: ' + (error.message || error) + '. Verificá que el navegador permita a www.stockarmobile.com acceder a Red de bucle invertido (Configuración del sitio → Red local). Se abrirá la impresión del navegador.';
       setTimeout(function() { window.print(); }, 250);
     } finally {
       button.disabled = false;
