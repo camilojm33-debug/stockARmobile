@@ -14,14 +14,20 @@ Este agente es opcional y se instala únicamente en la PC del comercio. No reemp
 ## Instalación en Windows
 
 1. Instalar Python 3.11+.
-2. Abrir PowerShell en `desktop_agent`.
-3. Ejecutar `py -m pip install -r requirements.txt`.
-4. Conectar e instalar la impresora térmica normalmente en Windows.
-5. Ejecutar `py local_print_agent.py`.
-6. Verificar `http://127.0.0.1:8765/health`.
-7. Consultar `http://127.0.0.1:8765/printers` para obtener el nombre exacto de la impresora.
-8. En StockArMobile → Mi Empresa → configuración general, guardar el nombre de la impresora para USB/Windows o el host/puerto para una térmica Ethernet.
-9. Abrir una venta y usar "Imprimir en térmica". Si el agente no está disponible, el ticket web cae a la impresión normal del navegador.
+2. Conectar e instalar la impresora térmica normalmente en Windows.
+3. Generar y registrar la clave local obligatoria (ver "Seguridad y configuración obligatoria" más abajo). Para Windows, se recomienda guardarla como variable de usuario con PowerShell:
+   ```powershell
+   $token = py -c "import secrets; print(secrets.token_urlsafe(32))"
+   [Environment]::SetEnvironmentVariable("STOCKAR_PRINT_AGENT_TOKEN", $token, "User")
+   ```
+   Cerrá cualquier consola abierta y abrí una nueva para que herede la variable.
+4. Configurar en esa PC la impresora permitida:
+   - USB/Windows: `STOCKAR_PRINTER_NAME` con el nombre exacto de la cola, o `STOCKAR_ALLOWED_PRINTER_NAMES` con una lista separada por comas.
+   - Ethernet/TCP: `STOCKAR_PRINTER_HOST` y `STOCKAR_PRINTER_PORT`.
+5. Ejecutar `install_windows.bat` desde el explorador. El instalador valida que la clave esté presente, instala dependencias y arranca el agente únicamente en localhost.
+6. Verificar `http://127.0.0.1:8765/health` y consultar `http://127.0.0.1:8765/printers`.
+7. En StockArMobile → Mi Empresa → configuración general, guardar el nombre de la impresora USB/Windows o el host/puerto Ethernet que coincida con la configuración local.
+8. Abrir una venta, presionar "Imprimir en térmica" y guardar la misma clave en el navegador. Aceptá el permiso del navegador para Red de bucle invertido cuando se solicite. Si falla la térmica, el ticket conserva la impresión estándar del navegador como alternativa.
 
 ## Configuración opcional
 
@@ -29,6 +35,7 @@ Variables de entorno:
 
 - `STOCKAR_PRINT_PORT=8765`
 - `STOCKAR_PRINTER_NAME=Nombre exacto de Windows`
+- `STOCKAR_ALLOWED_PRINTER_NAMES=Impresora 1,Impresora 2`
 - `STOCKAR_PRINTER_HOST=192.168.1.50`
 - `STOCKAR_PRINTER_PORT=9100`
 
