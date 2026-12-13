@@ -19,12 +19,13 @@ Este agente es opcional y se instala únicamente en la PC del comercio. No reemp
    ```powershell
    $token = py -c "import secrets; print(secrets.token_urlsafe(32))"
    [Environment]::SetEnvironmentVariable("STOCKAR_PRINT_AGENT_TOKEN", $token, "User")
+   $env:STOCKAR_PRINT_AGENT_TOKEN = $token
    ```
-   Cerrá cualquier consola abierta y abrí una nueva para que herede la variable.
+   La segunda línea registra la clave para futuros inicios de Windows; la tercera también la carga en la sesión actual.
 4. Configurar en esa PC la impresora permitida:
    - USB/Windows: `STOCKAR_PRINTER_NAME` con el nombre exacto de la cola, o `STOCKAR_ALLOWED_PRINTER_NAMES` con una lista separada por comas.
    - Ethernet/TCP: `STOCKAR_PRINTER_HOST` y `STOCKAR_PRINTER_PORT`.
-5. Ejecutar `install_windows.bat` desde el explorador. El instalador valida que la clave esté presente, instala dependencias y arranca el agente únicamente en localhost.
+5. Desde esa misma ventana de PowerShell, ejecutar `.\install_windows.bat`. El instalador valida que la clave esté presente, instala dependencias y arranca el agente únicamente en localhost. Si se inicia desde otra sesión, comprobá que herede `STOCKAR_PRINT_AGENT_TOKEN`.
 6. Verificar `http://127.0.0.1:8765/health` y consultar `http://127.0.0.1:8765/printers`.
 7. En StockArMobile → Mi Empresa → configuración general, guardar el nombre de la impresora USB/Windows o el host/puerto Ethernet que coincida con la configuración local.
 8. Abrir una venta, presionar "Imprimir en térmica" y guardar la misma clave en el navegador. Aceptá el permiso del navegador para Red de bucle invertido cuando se solicite. Si falla la térmica, el ticket conserva la impresión estándar del navegador como alternativa.
