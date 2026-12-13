@@ -252,7 +252,7 @@ def test_print_agent_prints_only_an_explicitly_allowed_windows_queue(monkeypatch
         assert body == {"ok": True, "printed": True, "backend": "windows"}
         assert len(sent) == 1
         assert sent[0][0] == "EPSON TM-T20III"
-        assert sent[0][1].startswith(b"\\x1b@")
+        assert sent[0][1].startswith(b"\x1b@")
     finally:
         server.shutdown()
         server.server_close()
