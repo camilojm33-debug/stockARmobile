@@ -123,17 +123,51 @@ def _validate_export_parameter_catalogs(client, *, auth: dict, cmp: dict, payloa
     if currency not in currency_codes:
         raise FiscalAuthorizationError("La moneda no está vigente en el catálogo WSFEX de ARCA.")
 
-    # ARCA's WSFEX service-export validation also requires the Banco Nación
-    # "divisa vendedor" rate from the previous business day. The current
-    # integration only cross-checks ARCA's indicative quote and cannot prove
-    # that separate legal input. Fail closed for foreign currency until that
-    # authoritative BNA source and its business-day calendar are implemented.
     if currency != "PES":
-        raise FiscalAuthorizationError(
-            "La Factura E de servicios en moneda extranjera está temporalmente bloqueada. "
-            "Antes de emitir se debe validar el tipo vendedor divisa del Banco Nación del día hábil anterior; "
-            "StockArMobile todavía no verifica automáticamente esa cotización. No se generó el comprobante."
+        quote_date = str(payload.get("quote_date") or "").strip()
+        if len(quote_date) != 8 or not quote_date.isdigit():
+            raise FiscalAuthorizationError("La exportación en moneda extranjera requiere la fecha de cotización oficial de ARCA.")
+        quote_rows = _parameter_rows(
+            client.available_currencies_with_quote(auth=auth, quote_date=quote_date)
         )
+        matching_quote = next((
+            row for row in quote_rows
+            if str(_field(row, "Mon_Id") or "").strip().upper() == currency
+        ), None)
+        if matching_quote is None:
+            raise FiscalAuthorizationError(
+                "ARCA no informa cotización disponible para esa moneda en la fecha seleccionada. "
+                "Consultá el catálogo del día hábil anterior a la fecha del comprobante."
+            )
+        returned_date = str(_field(matching_quote, "Fecha_ctz", "Mon_fecha") or "").strip()
+        if returned_date and returned_date not in {quote_date, quote_date.replace("-", "")}:
+            raise FiscalAuthorizationError("El catálogo de monedas de ARCA corresponde a otra fecha.")
+        # FEXGetPARAM_Ctz is an ARCA indicative preflight. It is not a substitute
+        # for the Banco Nación divisa vendedor required by the service-export rule.
+        quote_iso = f"{quote_date[:4]}-{quote_date[4:6]}-{quote_date[6:]}"
+        quote_response = client.available_currency_quote(
+            auth=auth, currency_code=currency, quote_date=quote_iso,
+        )
+        quote_result = extract_fex_block(quote_response, "FEXResultGet")
+        if not isinstance(quote_result, dict):
+            raise FiscalAuthorizationError("ARCA no devolvió FEXGetPARAM_Ctz para validar la moneda elegida.")
+        try:
+            official_rate = Decimal(str(_field(quote_result, "Mon_ctz")))
+            invoice_rate = Decimal(str(cmp.get("Moneda_ctz")))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise FiscalAuthorizationError("ARCA no devolvió una cotización numérica válida para la moneda elegida.") from exc
+        if not official_rate.is_finite() or official_rate <= 0 or not invoice_rate.is_finite():
+            raise FiscalAuthorizationError("La cotización oficial ARCA no es válida.")
+        lower_bound = official_rate * Decimal("0.02")
+        upper_bound = min(
+            official_rate * Decimal("4.00"),
+            official_rate + Decimal("1.00"),
+        )
+        if invoice_rate < lower_bound or invoice_rate > upper_bound:
+            raise FiscalAuthorizationError(
+                "La cotización indicada está fuera del rango admitido por los controles ARCA: debe quedar entre el 2% y el 400% de FEXGetPARAM_Ctz y no superar en más de 1 la cotización oficial. "
+                "Para Factura E de servicios informá el tipo vendedor divisa del Banco Nación correspondiente al día hábil aplicable."
+            )
 
 
 
@@ -425,6 +459,16 @@ class FiscalExportAuthorizationService:
         _validate_export_parameter_catalogs(
             client, auth=auth, cmp=normalized_cmp, payload=payload,
         )
+        # Keep catalog/quote preflight available to the user, but fail closed
+        # before locking a sequence or reserving a number. ARCA's indicative
+        # FEXGetPARAM_Ctz check above is not the Banco Nación divisa vendedor
+        # of the previous business day required for service exports.
+        if str(normalized_cmp["Moneda_Id"]).strip().upper() != "PES":
+            raise FiscalAuthorizationError(
+                "La Factura E de servicios en moneda extranjera está temporalmente bloqueada. "
+                "Antes de emitir se debe validar el tipo vendedor divisa del Banco Nación del día hábil anterior; "
+                "StockArMobile todavía no verifica automáticamente esa cotización. No se reservó numeración ni se envió el comprobante."
+            )
         supplied_issuer = payload.get("issuer") if isinstance(payload.get("issuer"), dict) else {}
         if supplied_issuer.get("cuit") and str(supplied_issuer["cuit"]) != str(connection.issuer_cuit):
             raise FiscalTenantError("La CUIT emisora de la fotografía no coincide con la conexión ARCA configurada.")
