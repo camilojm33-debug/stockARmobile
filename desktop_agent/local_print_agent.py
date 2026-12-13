@@ -39,7 +39,7 @@ ALLOWED_PRINTER_NAMES = {
 DEFAULT_NETWORK_HOST = os.getenv("STOCKAR_PRINTER_HOST", "").strip()
 DEFAULT_NETWORK_PORT = int(os.getenv("STOCKAR_PRINTER_PORT", "9100"))
 PRINT_AGENT_TOKEN = os.getenv("STOCKAR_PRINT_AGENT_TOKEN", "").strip()
-_DEFAULT_ORIGINS = "https://stockarmobile.com,https://www.stockarmobile.com"
+_DEFAULT_ORIGINS = "https://stockarmobile.com,https://www.stockarmobile.com,https://stockarmobile.onrender.com"
 ALLOWED_ORIGINS = {
     origin.strip().rstrip("/")
     for origin in os.getenv("STOCKAR_PRINT_ALLOWED_ORIGINS", _DEFAULT_ORIGINS).split(",")
