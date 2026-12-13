@@ -54,9 +54,10 @@ Guardá esa clave en el equipo del cajero (reemplazá el valor por el generado):
 
 ```powershell
 setx STOCKAR_PRINT_AGENT_TOKEN "PEGAR_CLAVE_ALEATORIA"
+$env:STOCKAR_PRINT_AGENT_TOKEN = [Environment]::GetEnvironmentVariable("STOCKAR_PRINT_AGENT_TOKEN", "User")
 ```
 
-Cerrá y volvé a abrir la consola y reiniciá `py local_print_agent.py`. En la pantalla del ticket de StockArMobile ingresá la misma clave y elegí **Guardar en este navegador**. La clave del agente no se envía ni se almacena en la configuración de la empresa; queda en el navegador de esa PC.
+La primera línea persiste la clave para próximos inicios de Windows; la segunda la carga también en la sesión actual. Ejecutá `install_windows.bat` desde esa misma ventana o reiniciá el agente. En la pantalla del ticket de StockArMobile ingresá la misma clave y elegí **Guardar en este navegador**. La clave del agente no se envía ni se almacena en la configuración de la empresa; queda en el navegador de esa PC.
 
 El agente acepta llamadas de navegador únicamente desde los orígenes exactos configurados. Por defecto:
 
