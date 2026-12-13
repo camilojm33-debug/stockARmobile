@@ -46,6 +46,8 @@ def test_pos_keeps_cart_when_service_worker_queues_checkout_offline():
     assert "operation_type: queued.operationType" in service_worker
     assert "function getCheckoutTokenStorageKey()" in cart_manager
     assert "stored.fingerprint === fingerprint" in cart_manager
+    assert "checkout_token: ensureCheckoutToken()," not in cart_manager
+    assert cart_manager.count("payload.checkout_token = ensureCheckoutToken(payload)") == 2
 
 
 def test_pos_sale_confirmation_uses_persisted_arca_document_status_not_legacy_sale_flag():
