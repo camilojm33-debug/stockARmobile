@@ -245,7 +245,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "StockArMobilePrintAgent/1.1"
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        sys.stdout.write((format % args) + "\\n")
+        sys.stdout.write((format % args) + "\n")
         sys.stdout.flush()
 
     def _reject_disallowed_origin(self) -> bool:
