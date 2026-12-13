@@ -937,7 +937,14 @@ async function processCheckout() {
   try {
     const response = await fetch('/ventas/api/checkout', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf, 'X-Cart-Tenant': getCartTenantKey() },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': csrf,
+        'X-Cart-Tenant': getCartTenantKey(),
+        'X-Offline-Request-Id': payload.checkout_token,
+        'X-Offline-User-Id': String(document.body?.dataset?.userId || ''),
+        'X-Offline-Company-Id': String(document.body?.dataset?.companyId || ''),
+      },
       body: JSON.stringify(payload)
     });
     const data = await response.json();
