@@ -17,17 +17,33 @@
             <p class="mb-0">Venta #{{ sale.id }} - {{ sale.date.strftime('%d/%m/%Y') if sale.date else '' }}</p>
           </div>
 
-          {% if sale.requiere_comprobante and not sale.comprobante_emitido %}
-          <div class="alert alert-warning" role="status">
-            <div class="fw-semibold"><i class="bi bi-hourglass-split me-1"></i>Comprobante fiscal pendiente de autorización</div>
-            <p class="mb-1">La venta quedó registrada, pero todavía no se confirmó una autorización de ARCA ni se obtuvo un CAE.</p>
-            <small>No entregues este ticket ni el PDF de la venta como factura fiscal. Revisá el estado del comprobante en el Centro Fiscal ARCA antes de informar al cliente que fue emitido.</small>
-          </div>
-          {% elif sale.requiere_comprobante and sale.comprobante_emitido %}
-          <div class="alert alert-success" role="status">
-            <div class="fw-semibold"><i class="bi bi-patch-check-fill me-1"></i>Comprobante fiscal marcado como emitido</div>
-            <small>Verificá el comprobante fiscal y su CAE desde el Centro Fiscal ARCA. El ticket comercial no reemplaza el PDF fiscal autorizado.</small>
-          </div>
+          {% if sale.requiere_comprobante %}
+            {% if authorized_fiscal_document %}
+            <div class="alert alert-success" role="status">
+              <div class="fw-semibold"><i class="bi bi-patch-check-fill me-1"></i>Comprobante autorizado por ARCA</div>
+              <p class="mb-1">CAE: <strong>{{ authorized_fiscal_document.cae }}</strong></p>
+              <small>Este ticket comercial no reemplaza el PDF del comprobante fiscal autorizado.</small>
+            </div>
+            {% elif pending_fiscal_document %}
+            <div class="alert alert-warning" role="status">
+              <div class="fw-semibold"><i class="bi bi-hourglass-split me-1"></i>
+                {% if pending_fiscal_document.status == 'unknown' %}Resultado fiscal indeterminado{% else %}Comprobante fiscal pendiente de autorización{% endif %}
+              </div>
+              <p class="mb-1">La venta quedó registrada, pero no se confirmó una autorización de ARCA ni se obtuvo un CAE.</p>
+              <small>No vuelvas a emitir con una clave nueva ni entregues este ticket como factura fiscal. Conciliá el intento original desde el Centro Fiscal ARCA.</small>
+            </div>
+            {% elif latest_fiscal_document and latest_fiscal_document.status == 'rejected' %}
+            <div class="alert alert-danger" role="status">
+              <div class="fw-semibold"><i class="bi bi-exclamation-octagon me-1"></i>ARCA rechazó el comprobante</div>
+              <small>La venta está registrada, pero no hay una factura fiscal autorizada. Revisá las observaciones en el Centro Fiscal ARCA antes de corregir y volver a solicitar la emisión.</small>
+            </div>
+            {% else %}
+            <div class="alert alert-warning" role="status">
+              <div class="fw-semibold"><i class="bi bi-hourglass-split me-1"></i>Comprobante fiscal todavía no emitido</div>
+              <p class="mb-1">La venta quedó registrada, pero todavía no existe una autorización de ARCA asociada ni se obtuvo un CAE.</p>
+              <small>No entregues este ticket ni el PDF de la venta como factura fiscal. Completá la emisión desde el Centro Fiscal ARCA.</small>
+            </div>
+            {% endif %}
           {% endif %}
 
           <div class="border p-3 bg-body-tertiary rounded mb-4 font-monospace small">
