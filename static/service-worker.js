@@ -1,11 +1,11 @@
-const CACHE_NAME = 'stockarmobile-pwa-v20';
+const CACHE_NAME = 'stockarmobile-pwa-v21';
 const STATIC_ASSETS = [
   '/offline.html',
   '/manifest.json',
   '/static/assets/css/styles.css',
   '/static/assets/css/landing.css?v=20260923',
   '/static/assets/css/landing-v3.css?v=20260923',
-  '/static/assets/js/cart-manager.js?v=20261103-branch-aware-cart-scope',
+  '/static/assets/js/cart-manager.js?v=20261213-offline-checkout-safe',
   '/static/assets/js/branch-transfer-manager.js?v=20261109-branch-transfer-workspace',
   '/static/assets/js/landing.js',
   '/static/assets/js/edit-sale.js',
@@ -500,7 +500,11 @@ async function queueWhenOffline(request) {
     if ('sync' in self.registration) {
       await self.registration.sync.register('stockarmobile-sync');
     }
-    return new Response(JSON.stringify({ queued: true }), {
+    return new Response(JSON.stringify({
+      queued: true,
+      request_id: requestUuid,
+      operation_type: queued.operationType,
+    }), {
       status: 202,
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
     });
