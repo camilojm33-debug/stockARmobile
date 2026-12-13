@@ -992,7 +992,7 @@ def test_pos_browser_cart_and_quote_storage_are_scoped_to_active_branch():
     assert "document.body?.dataset?.activeBranchId" in cart_manager
     assert "CART_KEY_PREFIX}_${getCartStorageScopeKey()}" in cart_manager
     assert "QUOTE_CONTEXT_STORAGE_PREFIX}_${getCartStorageScopeKey()}" in cart_manager
-    assert "v='20261103-branch-aware-cart-scope'" in sales_template
+    assert "v='20261213-offline-checkout-safe'" in sales_template
 
 
 def test_company_settings_branch_panel_keeps_render_context_and_jinja_defaults_safe():
