@@ -699,38 +699,31 @@ def assign_point_branch(company_id, connection_id, point_id):
     return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
 
 
-def _demo_company_or_404(company_id):
-    """Only return the explicit no-CUIT/no-ARCA-profile demonstration tenant."""
+def _active_company_or_404(company_id):
+    """Return an active company for isolated DEMO operations, without tenant impersonation."""
     from app import Company
-    from services.fiscal.demo_mode import is_demo_company
 
-    company = Company.query.filter_by(id=int(company_id), active=True).first_or_404()
-    if not is_demo_company(company):
-        abort(404)
-    return company
-
+    return Company.query.filter_by(id=int(company_id), active=True).first_or_404()
 
 @bp.get("/demo")
 @superadmin_required
 def demo_center():
-    """Super Admin entry point: list only companies explicitly eligible for DEMO."""
+    """Super Admin entry point: list every active tenant for isolated DEMO simulations."""
     from app import Company
-    from services.fiscal.demo_mode import is_demo_company
 
-    eligible_companies = []
-    for company in Company.query.filter_by(active=True).order_by(Company.name.asc()).all():
-        if is_demo_company(company):
-            eligible_companies.append(company)
-
+    active_companies = (
+        Company.query.filter_by(active=True)
+        .order_by(Company.name.asc())
+        .all()
+    )
     return render_template(
         "saas/fiscal_demo.html",
-        eligible_companies=eligible_companies,
+        active_companies=active_companies,
         selected_company=None,
         documents=[],
         request_key=None,
         created_id=None,
     )
-
 
 @bp.get("/demo/<int:company_id>")
 @superadmin_required
@@ -738,7 +731,7 @@ def demo_company(company_id):
     """Open one eligible DEMO tenant by explicit ID; never impersonate its users."""
     from app import FiscalDemoDocument
 
-    company = _demo_company_or_404(company_id)
+    company = _active_company_or_404(company_id)
     documents = (
         FiscalDemoDocument.query.filter_by(company_id=company.id)
         .order_by(FiscalDemoDocument.created_at.desc(), FiscalDemoDocument.id.desc())
@@ -747,17 +740,17 @@ def demo_company(company_id):
     )
 
     import uuid
-
-    eligible_companies = []
     from app import Company
-    from services.fiscal.demo_mode import is_demo_company
-    for row in Company.query.filter_by(active=True).order_by(Company.name.asc()).all():
-        if is_demo_company(row):
-            eligible_companies.append(row)
+
+    active_companies = (
+        Company.query.filter_by(active=True)
+        .order_by(Company.name.asc())
+        .all()
+    )
 
     return render_template(
         "saas/fiscal_demo.html",
-        eligible_companies=eligible_companies,
+        active_companies=active_companies,
         selected_company=company,
         documents=documents,
         request_key=str(uuid.uuid4()),
@@ -774,7 +767,7 @@ def demo_create(company_id):
     from app import FiscalDemoDocument, db
     from services.fiscal.demo_mode import calculate_demo_document, normalize_request_key
 
-    company = _demo_company_or_404(company_id)
+    company = _active_company_or_404(company_id)
     try:
         request_key = normalize_request_key(request.form.get("request_key"))
         existing = FiscalDemoDocument.query.filter_by(
@@ -812,7 +805,7 @@ def demo_create(company_id):
             company_id=company.id,
             created_by_user_id=current_user.id,
             request_key=request_key,
-            issuer_name_snapshot=(company.name or "Empresa DEMO")[:160],
+            issuer_name_snapshot="StockArMobile - EMISOR FICTICIO DEMO",
             document_type=calculation["document_type"],
             receiver_name=receiver_name,
             concept=concept,
@@ -861,7 +854,7 @@ def demo_document_pdf(company_id, demo_document_id):
     from app import FiscalDemoDocument
     from services.fiscal.demo_pdf_service import build_fiscal_demo_pdf
 
-    company = _demo_company_or_404(company_id)
+    company = _active_company_or_404(company_id)
     document = FiscalDemoDocument.query.filter_by(
         id=demo_document_id,
         company_id=company.id,
