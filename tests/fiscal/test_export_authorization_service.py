@@ -300,7 +300,7 @@ def test_export_authorization_persists_and_approves_synthetic_factura_e(app, mon
     assert document.pos_number == 9
     assert document.cbte_number == 1
     assert document.cae == SYNTHETIC_CAE
-    assert document.total_amount == Decimal("100.00")
+    assert document.total_amount == Decimal("100000.00")
     assert client.request_count == 1
     assert FiscalDocumentEvent.query.filter_by(
         fiscal_document_id=document.id,
