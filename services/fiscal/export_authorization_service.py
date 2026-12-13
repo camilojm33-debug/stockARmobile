@@ -135,52 +135,7 @@ def _validate_export_parameter_catalogs(client, *, auth: dict, cmp: dict, payloa
             "StockArMobile todavía no verifica automáticamente esa cotización. No se generó el comprobante."
         )
 
-    if currency != "PES":
-        quote_date = str(payload.get("quote_date") or "").strip()
-        if len(quote_date) != 8 or not quote_date.isdigit():
-            raise FiscalAuthorizationError("La exportación en moneda extranjera requiere la fecha de cotización oficial de ARCA.")
-        quote_rows = _parameter_rows(
-            client.available_currencies_with_quote(auth=auth, quote_date=quote_date)
-        )
-        matching_quote = next((
-            row for row in quote_rows
-            if str(_field(row, "Mon_Id") or "").strip().upper() == currency
-        ), None)
-        if matching_quote is None:
-            raise FiscalAuthorizationError(
-                "ARCA no informa cotización disponible para esa moneda en la fecha seleccionada. "
-                "Consultá el catálogo del día hábil anterior a la fecha del comprobante."
-            )
-        returned_date = str(_field(matching_quote, "Fecha_ctz", "Mon_fecha") or "").strip()
-        if returned_date and returned_date not in {quote_date, quote_date.replace("-", "")}:
-            raise FiscalAuthorizationError("El catálogo de monedas de ARCA corresponde a otra fecha.")
-        # Error 1667 uses FEXGetPARAM_Ctz as the orientative reference. The
-        # separate 2053 rule still requires the actual Banco Nación divisa
-        # vendedor of the prior business day for service-export invoices.
-        quote_iso = f"{quote_date[:4]}-{quote_date[4:6]}-{quote_date[6:]}"
-        quote_response = client.available_currency_quote(
-            auth=auth, currency_code=currency, quote_date=quote_iso,
-        )
-        quote_result = extract_fex_block(quote_response, "FEXResultGet")
-        if not isinstance(quote_result, dict):
-            raise FiscalAuthorizationError("ARCA no devolvió FEXGetPARAM_Ctz para validar la moneda elegida.")
-        try:
-            official_rate = Decimal(str(_field(quote_result, "Mon_ctz")))
-            invoice_rate = Decimal(str(cmp.get("Moneda_ctz")))
-        except (InvalidOperation, TypeError, ValueError) as exc:
-            raise FiscalAuthorizationError("ARCA no devolvió una cotización numérica válida para la moneda elegida.") from exc
-        if not official_rate.is_finite() or official_rate <= 0 or not invoice_rate.is_finite():
-            raise FiscalAuthorizationError("La cotización oficial ARCA no es válida.")
-        lower_bound = official_rate * Decimal("0.02")
-        upper_bound = min(
-            official_rate * Decimal("4.00"),
-            official_rate + Decimal("1.00"),
-        )
-        if invoice_rate < lower_bound or invoice_rate > upper_bound:
-            raise FiscalAuthorizationError(
-                "La cotización indicada está fuera del rango admitido por los controles ARCA: debe quedar entre el 2% y el 400% de FEXGetPARAM_Ctz y no superar en más de 1 la cotización oficial. "
-                "Para Factura E de servicios informá el tipo vendedor divisa del Banco Nación correspondiente al día hábil aplicable."
-            )
+
 
 
 def _response_value(source: dict, *names):
