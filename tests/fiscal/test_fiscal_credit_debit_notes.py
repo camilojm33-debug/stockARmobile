@@ -223,7 +223,7 @@ def test_adjustment_note_ui_is_admin_and_homologation_scoped():
 def test_adjustment_note_route_does_not_mutate_undefined_original_sale_after_authorization():
     from pathlib import Path
 
-    source = Path("company_billing.py").read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[2] / "company_billing.py").read_text(encoding="utf-8")
     route_start = source.index("def arca_fiscal_issue_adjustment_note(")
     route_end = source.index("\n\n# ---------------------------------------------------------------------------", route_start)
     route = source[route_start:route_end]
