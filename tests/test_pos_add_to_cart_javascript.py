@@ -35,7 +35,9 @@ def test_pos_keeps_cart_when_service_worker_queues_checkout_offline():
     redirect = checkout.index("window.location.href = data.redirect_url;")
     assert queued_branch < queued_return < clear_cart < redirect
     assert "data.request_id || payload.checkout_token" in checkout
-    assert "checkoutPending" not in checkout  # the request remains represented by its stable idempotency token
+    assert "X-Offline-Request-Id': payload.checkout_token" in checkout
+    assert "X-Offline-User-Id': String(document.body?.dataset?.userId || '')" in checkout
+    assert "X-Offline-Company-Id': String(document.body?.dataset?.companyId || '')" in checkout
     assert "request_id: requestUuid" in service_worker
     assert "operation_type: queued.operationType" in service_worker
     assert "function getCheckoutTokenStorageKey()" in cart_manager
