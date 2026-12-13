@@ -7168,6 +7168,11 @@ def arca_fiscal_issue_sale(sale_id):
             status="authorized",
         ).order_by(FiscalDocument.id.desc()).first()
         if previous_authorized is not None:
+            # A persisted ARCA authorization is authoritative. Repair the
+            # legacy Sale marker on repeated calls before returning the CAE.
+            if not sale.comprobante_emitido:
+                sale.comprobante_emitido = True
+                db.session.commit()
             return jsonify({
                 "success": True,
                 "already_authorized": True,
@@ -7222,6 +7227,9 @@ def arca_fiscal_issue_sale(sale_id):
                 branch_id=pending_document.branch_id,
                 total_amount=pending_document.total_amount,
             )
+            if document.status == "authorized" and not sale.comprobante_emitido:
+                sale.comprobante_emitido = True
+                db.session.commit()
             return jsonify({
                 "success": document.status == "authorized",
                 "fiscal_document_id": document.id,
@@ -7288,6 +7296,9 @@ def arca_fiscal_issue_sale(sale_id):
             branch_id=sale.branch_id,
             total_amount=Decimal(str(sale.total_amount or 0)),
         )
+        if document.status == "authorized" and not sale.comprobante_emitido:
+            sale.comprobante_emitido = True
+            db.session.commit()
         return jsonify({
             "success": document.status == "authorized",
             "fiscal_document_id": document.id,
