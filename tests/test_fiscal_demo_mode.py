@@ -217,13 +217,22 @@ def test_tenant_admin_can_create_demo_document_pdf_and_history_without_real_fisc
         ).count() == 1
 
 
-def test_demo_simulator_is_not_available_to_real_companies_or_non_admin_users(app, monkeypatch):
-    from app import Company, FiscalConnection, User, db
+def test_tenant_admin_can_use_isolated_simulator_for_real_company_with_arca_profile(app, monkeypatch):
+    from app import (
+        BusinessDocument,
+        Company,
+        FiscalConnection,
+        FiscalDemoDocument,
+        FiscalDocument,
+        Sale,
+        User,
+        db,
+    )
 
     with app.app_context():
         company = Company(
             name="Empresa real",
-            legal_name="EMPRESA REAL",
+            legal_name="EMPRESA REAL SA",
             tax_id="20123456786",
             active=True,
         )
@@ -237,8 +246,17 @@ def test_demo_simulator_is_not_available_to_real_companies_or_non_admin_users(ap
         db.session.add_all([company, admin])
         db.session.flush()
         admin.company_id = company.id
+        connection = FiscalConnection(
+            company_id=company.id,
+            mode="own",
+            environment="homologacion",
+            issuer_cuit="20123456786",
+            status="pending_credentials",
+        )
+        db.session.add(connection)
         db.session.commit()
         company_id, admin_id = company.id, admin.id
+        connection_id = connection.id
 
     monkeypatch.setattr(
         "app.get_company_access_state",
@@ -246,17 +264,50 @@ def test_demo_simulator_is_not_available_to_real_companies_or_non_admin_users(ap
     )
     client = app.test_client()
     _login(client, admin_id)
-    assert client.get("/admin/facturacion/demo").status_code == 404
-    assert client.post(
+
+    center = client.get("/admin/facturacion/demo")
+    assert center.status_code == 200
+    assert b"Simulador fiscal DEMO" in center.data
+    assert b"SIN VALIDEZ FISCAL" in center.data
+
+    request_key = str(uuid4())
+    response = client.post(
         "/admin/facturacion/demo/crear",
-        data=_demo_form(),
-    ).status_code == 404
+        data=_demo_form(request_key),
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert b"Simulaci" in response.data
 
     with app.app_context():
-        company = db.session.get(Company, company_id)
-        company.name = "Empresa real - DEMO"
-        company.legal_name = "EMPRESA REAL - DEMO"
-        db.session.commit()
+        document = FiscalDemoDocument.query.filter_by(
+            company_id=company_id,
+            request_key=request_key,
+        ).one()
+        document_id = document.id
+        assert document.status == "simulated"
+        assert document.total_amount == Decimal("242.00")
+
+        # Existing fiscal identity and ARCA connection are unchanged.
+        connection = db.session.get(FiscalConnection, connection_id)
+        assert connection is not None
+        assert connection.issuer_cuit == "20123456786"
+        assert connection.mode == "own"
+        assert connection.environment == "homologacion"
+        assert connection.status == "pending_credentials"
+        assert FiscalConnection.query.filter_by(company_id=company_id).count() == 1
+
+        # DEMO never creates real business/fiscal records.
+        assert FiscalDocument.query.filter_by(company_id=company_id).count() == 0
+        assert BusinessDocument.query.filter_by(company_id=company_id).count() == 0
+        assert Sale.query.filter_by(company_id=company_id).count() == 0
+
+    pdf_response = client.get(f"/admin/facturacion/demo/{document_id}/pdf")
+    assert pdf_response.status_code == 200
+    assert pdf_response.mimetype == "application/pdf"
+    assert pdf_response.data.startswith(b"%PDF")
+
+    with app.app_context():
         employee = User(
             username="fiscal_demo_employee",
             email="fiscal-demo-employee@test.local",
@@ -271,7 +322,6 @@ def test_demo_simulator_is_not_available_to_real_companies_or_non_admin_users(ap
 
     _login(client, employee_id)
     assert client.get("/admin/facturacion/demo").status_code == 403
-
 
 def test_demo_pdf_download_is_company_scoped(app, monkeypatch):
     from app import FiscalDemoDocument, User, db
@@ -337,7 +387,7 @@ def _superadmin_account():
     return superadmin
 
 
-def test_superadmin_can_find_and_run_fiscal_demo_from_global_console_without_impersonation(app, monkeypatch):
+def test_superadmin_can_simulate_for_any_active_company_without_impersonation(app):
     from app import (
         BusinessDocument,
         Company,
@@ -351,21 +401,37 @@ def test_superadmin_can_find_and_run_fiscal_demo_from_global_console_without_imp
 
     with app.app_context():
         company = Company(
-            name="Empresa el progreso - DEMO",
-            legal_name="EMPRESA EL PROGRESO - DEMO",
-            tax_id=None,
-            active=True,
-        )
-        real_company = Company(
-            name="Empresa real",
-            legal_name="EMPRESA REAL SA",
+            name="Empresa el progreso",
+            legal_name="EMPRESA EL PROGRESO SA",
             tax_id="20123456786",
             active=True,
         )
-        db.session.add_all([company, real_company])
+        second_company = Company(
+            name="Empresa sin CUIT",
+            legal_name="EMPRESA SIN CUIT",
+            active=True,
+        )
+        inactive_company = Company(
+            name="Empresa inactiva",
+            legal_name="EMPRESA INACTIVA",
+            active=False,
+        )
+        db.session.add_all([company, second_company, inactive_company])
         db.session.flush()
+        connection = FiscalConnection(
+            company_id=company.id,
+            mode="own",
+            environment="homologacion",
+            issuer_cuit="20123456786",
+            status="pending_credentials",
+        )
+        db.session.add(connection)
         superadmin = _superadmin_account()
-        company_id, real_company_id, superadmin_id = company.id, real_company.id, superadmin.id
+        company_id = company.id
+        second_company_id = second_company.id
+        inactive_company_id = inactive_company.id
+        connection_id = connection.id
+        superadmin_id = superadmin.id
 
     client = app.test_client()
     _login(client, superadmin_id)
@@ -373,11 +439,13 @@ def test_superadmin_can_find_and_run_fiscal_demo_from_global_console_without_imp
     nav_response = client.get("/superadmin/fiscal/demo")
     assert nav_response.status_code == 200
     assert b"Simulador fiscal DEMO" in nav_response.data
-    assert b"Empresa el progreso - DEMO" in nav_response.data
-    assert b"Empresa real" not in nav_response.data
+    assert b"Empresa el progreso" in nav_response.data
+    assert b"Empresa sin CUIT" in nav_response.data
+    assert b"Empresa inactiva" not in nav_response.data
+    assert b"Simulador disponible" in nav_response.data
     assert b"Abrir simulador" in nav_response.data
 
-    # Super Admin opens a dedicated company scope; no tenant session is switched.
+    # Super Admin gets an explicit company scope; no tenant session is switched.
     selected_response = client.get(f"/superadmin/fiscal/demo/{company_id}")
     assert selected_response.status_code == 200
     assert b"Simular una operaci" in selected_response.data
@@ -402,7 +470,12 @@ def test_superadmin_can_find_and_run_fiscal_demo_from_global_console_without_imp
         document_id = document.id
         assert document.status == "simulated"
         assert document.total_amount == Decimal("242.00")
-        assert FiscalConnection.query.filter_by(company_id=company_id).count() == 0
+
+        # The pre-existing ARCA profile stays intact.
+        connection = db.session.get(FiscalConnection, connection_id)
+        assert connection.issuer_cuit == "20123456786"
+        assert connection.status == "pending_credentials"
+        assert FiscalConnection.query.filter_by(company_id=company_id).count() == 1
         assert FiscalDocument.query.filter_by(company_id=company_id).count() == 0
         assert BusinessDocument.query.filter_by(company_id=company_id).count() == 0
         assert Sale.query.filter_by(company_id=company_id).count() == 0
@@ -413,12 +486,13 @@ def test_superadmin_can_find_and_run_fiscal_demo_from_global_console_without_imp
     assert pdf_response.status_code == 200
     assert pdf_response.mimetype == "application/pdf"
     assert pdf_response.data.startswith(b"%PDF")
-    assert b"demo" in pdf_response.headers.get("Content-Disposition", "").lower().encode()
 
-    # A real company remains inaccessible even if a crafted URL supplies its ID.
-    assert client.get(f"/superadmin/fiscal/demo/{real_company_id}").status_code == 404
+    # A second active company without a DEMO suffix is also selectable.
+    assert client.get(f"/superadmin/fiscal/demo/{second_company_id}").status_code == 200
+    # Inactive companies remain excluded.
+    assert client.get(f"/superadmin/fiscal/demo/{inactive_company_id}").status_code == 404
     assert client.post(
-        f"/superadmin/fiscal/demo/{real_company_id}/crear",
+        f"/superadmin/fiscal/demo/{inactive_company_id}/crear",
         data=_demo_form(),
     ).status_code == 404
 
@@ -439,19 +513,18 @@ def test_superadmin_can_find_and_run_fiscal_demo_from_global_console_without_imp
     assert client.get("/superadmin/fiscal/demo").status_code == 403
     assert client.get(f"/superadmin/fiscal/demo/{company_id}").status_code == 403
 
-
-def test_superadmin_demo_pdf_is_scoped_to_the_selected_eligible_company(app):
+def test_superadmin_demo_pdf_is_scoped_to_the_selected_active_company(app):
     from app import Company, FiscalDemoDocument, User, db
 
     with app.app_context():
         company_a = Company(
-            name="Empresa A - DEMO",
-            legal_name="EMPRESA A - DEMO",
+            name="Empresa A",
+            legal_name="EMPRESA A SA",
             active=True,
         )
         company_b = Company(
-            name="Empresa B - DEMO",
-            legal_name="EMPRESA B - DEMO",
+            name="Empresa B",
+            legal_name="EMPRESA B SA",
             active=True,
         )
         db.session.add_all([company_a, company_b])
@@ -497,3 +570,15 @@ def test_superadmin_sidebar_exposes_fiscal_demo_console():
     assert "Simulador Fiscal DEMO" in sidebar
     assert "fiscal_admin.demo_center" in sidebar
     assert "request.endpoint.startswith('fiscal_admin.demo_')" in sidebar
+
+
+
+def test_tenant_billing_menu_exposes_simulator_to_every_admin():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    billing_template = (root / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+
+    assert "{% if is_admin %}" in billing_template
+    assert "company_billing.fiscal_demo_center" in billing_template
+    assert "demo_mode_enabled" not in billing_template
