@@ -19,10 +19,8 @@ if not defined STOCKAR_PRINT_AGENT_TOKEN (
   echo CONFIGURACION DE SEGURIDAD OBLIGATORIA
   echo El agente no se iniciara hasta tener una clave local configurada.
   echo.
-  echo En PowerShell ejecuta:
-  echo   $token = py -c "import secrets; print(secrets.token_urlsafe(32))"
-  echo   [Environment]::SetEnvironmentVariable("STOCKAR_PRINT_AGENT_TOKEN", $token, "User")
-  echo   [Environment]::GetEnvironmentVariable("STOCKAR_PRINT_AGENT_TOKEN", "User")
+  echo Consulta desktop_agent\README.md para generar y registrar una clave aleatoria segura.
+  echo Configura la variable de usuario STOCKAR_PRINT_AGENT_TOKEN y vuelve a iniciar este instalador.
   echo.
   echo Cierra esta ventana, abre una nueva y vuelve a ejecutar install_windows.bat.
   pause
