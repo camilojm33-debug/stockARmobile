@@ -17,6 +17,19 @@
             <p class="mb-0">Venta #{{ sale.id }} - {{ sale.date.strftime('%d/%m/%Y') if sale.date else '' }}</p>
           </div>
 
+          {% if sale.requiere_comprobante and not sale.comprobante_emitido %}
+          <div class="alert alert-warning" role="status">
+            <div class="fw-semibold"><i class="bi bi-hourglass-split me-1"></i>Comprobante fiscal pendiente de autorización</div>
+            <p class="mb-1">La venta quedó registrada, pero todavía no se confirmó una autorización de ARCA ni se obtuvo un CAE.</p>
+            <small>No entregues este ticket ni el PDF de la venta como factura fiscal. Revisá el estado del comprobante en el Centro Fiscal ARCA antes de informar al cliente que fue emitido.</small>
+          </div>
+          {% elif sale.requiere_comprobante and sale.comprobante_emitido %}
+          <div class="alert alert-success" role="status">
+            <div class="fw-semibold"><i class="bi bi-patch-check-fill me-1"></i>Comprobante fiscal marcado como emitido</div>
+            <small>Verificá el comprobante fiscal y su CAE desde el Centro Fiscal ARCA. El ticket comercial no reemplaza el PDF fiscal autorizado.</small>
+          </div>
+          {% endif %}
+
           <div class="border p-3 bg-body-tertiary rounded mb-4 font-monospace small">
             {% for line in ticket_html.split('\n') %}
             <div>{{ line }}</div>
