@@ -64,7 +64,7 @@ setx STOCKAR_PRINTER_HOST "192.168.1.50"
 setx STOCKAR_PRINTER_PORT "9100"
 ```
 
-El host y puerto configurados en Mi Empresa deben coincidir con los del agente instalado en esa PC. Para impresoras USB/Windows se puede fijar opcionalmente la cola predeterminada con `STOCKAR_PRINTER_NAME`.
+El host y puerto configurados en Mi Empresa deben coincidir con los del agente instalado en esa PC. Para impresoras USB/Windows, la cola debe estar permitida explícitamente. Configurá `STOCKAR_PRINTER_NAME` para una sola cola o `STOCKAR_ALLOWED_PRINTER_NAMES` como lista separada por comas para varias colas instaladas. Si la lista está vacía, el agente no imprime por Windows. El nombre elegido por la empresa debe coincidir exactamente con uno de los nombres permitidos.
 
 Variables disponibles:
 
@@ -72,7 +72,8 @@ Variables disponibles:
 - `STOCKAR_PRINT_PORT=8765`
 - `STOCKAR_PRINT_AGENT_TOKEN` (obligatoria para imprimir)
 - `STOCKAR_PRINT_ALLOWED_ORIGINS` (orígenes exactos separados por coma)
-- `STOCKAR_PRINTER_NAME` (opcional)
+- `STOCKAR_PRINTER_NAME` (cola Windows única permitida y predeterminada)
+- `STOCKAR_ALLOWED_PRINTER_NAMES` (lista opcional de colas Windows permitidas, separadas por coma; prevalece como allowlist)
 - `STOCKAR_PRINTER_HOST` y `STOCKAR_PRINTER_PORT` (destino Ethernet confiable de esta PC)
 
 Si el agente responde que falta la clave, configurala y reinicialo. Si la impresora es de red y el destino no coincide, corregí la configuración local o la configuración del comercio; no intentes enviar otro destino desde el navegador.
