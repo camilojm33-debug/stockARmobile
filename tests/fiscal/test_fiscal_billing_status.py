@@ -102,7 +102,7 @@ def test_arca_authorized_sale_is_not_shown_or_counted_as_pending(app):
 def test_arca_sale_issue_route_marks_legacy_sale_flag_only_after_persisted_authorization():
     from pathlib import Path
 
-    source = Path("company_billing.py").read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[2] / "company_billing.py").read_text(encoding="utf-8")
     start = source.index("def arca_fiscal_issue_sale(")
     end = source.index("\n\n@bp.post(\"/facturacion/arca/api/comprobantes/", start)
     route = source[start:end]
