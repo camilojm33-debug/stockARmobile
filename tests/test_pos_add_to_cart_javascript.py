@@ -42,10 +42,16 @@ def test_pos_keeps_cart_when_service_worker_queues_checkout_offline():
     assert "stored.fingerprint === fingerprint" in cart_manager
 
 
-def test_pos_sale_confirmation_does_not_present_pending_fiscal_document_as_issued():
+def test_pos_sale_confirmation_uses_persisted_arca_document_status_not_legacy_sale_flag():
     root = Path(__file__).resolve().parents[1]
     template = (root / "templates" / "ventas" / "success.html").read_text(encoding="utf-8")
-    assert "{% if sale.requiere_comprobante and not sale.comprobante_emitido %}" in template
-    assert "Comprobante fiscal pendiente de autorización" in template
-    assert "todavía no se confirmó una autorización de ARCA ni se obtuvo un CAE" in template
-    assert "El ticket comercial no reemplaza el PDF fiscal autorizado" in template
+    sales_routes = (root / "sales.py").read_text(encoding="utf-8")
+    assert "{% if sale.requiere_comprobante %}" in template
+    assert "authorized_fiscal_document" in template
+    assert "pending_fiscal_document.status == 'unknown'" in template
+    assert "latest_fiscal_document.status == 'rejected'" in template
+    assert "No entregues este ticket ni el PDF de la venta como factura fiscal" in template
+    assert "FiscalDocument.query.filter_by(" in sales_routes
+    assert 'source_type="sale"' in sales_routes
+    assert "authorized_fiscal_document=authorized_fiscal_document" in sales_routes
+    assert "pending_fiscal_document=pending_fiscal_document" in sales_routes
