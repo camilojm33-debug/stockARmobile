@@ -202,7 +202,7 @@ def test_print_agent_uses_only_preconfigured_network_printer(monkeypatch):
         assert body == {"ok": True, "printed": True, "backend": "network"}
         assert len(sent) == 1
         assert sent[0][0:2] == ("192.168.1.50", 9100)
-        assert sent[0][2].startswith(b"\\x1b@")
+        assert sent[0][2].startswith(b"\x1b@")
     finally:
         server.shutdown()
         server.server_close()
