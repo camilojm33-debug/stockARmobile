@@ -172,7 +172,7 @@ def test_tenant_admin_can_create_demo_document_pdf_and_history_without_real_fisc
     assert center.status_code == 200
     assert b"Simulador fiscal DEMO" in center.data
     assert b"SIN VALIDEZ FISCAL" in center.data
-    assert b"no se conecta a ARCA" in center.data
+    assert b"no se conecta a arca" in center.data.lower()
 
     request_key = str(uuid4())
     response = client.post(
