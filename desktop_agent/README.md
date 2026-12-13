@@ -32,9 +32,50 @@ Variables de entorno:
 - `STOCKAR_PRINTER_HOST=192.168.1.50`
 - `STOCKAR_PRINTER_PORT=9100`
 
-## Seguridad
+## Seguridad y configuración obligatoria
 
-El agente escucha solo en `127.0.0.1` por defecto. No debe exponerse directamente a Internet.
+El agente escucha únicamente en `127.0.0.1` (localhost) y no admite enlazarse a una interfaz de red pública. No debe exponerse directamente a Internet.
+
+Desde la versión 1.1, **la impresión queda bloqueada hasta configurar una clave local**. Generá una clave aleatoria en PowerShell:
+
+```powershell
+py -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Guardá esa clave en el equipo del cajero (reemplazá el valor por el generado):
+
+```powershell
+setx STOCKAR_PRINT_AGENT_TOKEN "PEGAR_CLAVE_ALEATORIA"
+```
+
+Cerrá y volvé a abrir la consola y reiniciá `py local_print_agent.py`. En la pantalla del ticket de StockArMobile ingresá la misma clave y elegí **Guardar en este navegador**. La clave del agente no se envía ni se almacena en la configuración de la empresa; queda en el navegador de esa PC.
+
+El agente acepta llamadas de navegador únicamente desde los orígenes exactos configurados. Por defecto:
+
+- `https://stockarmobile.com`
+- `https://www.stockarmobile.com`
+
+Para cambiar la lista, configurá `STOCKAR_PRINT_ALLOWED_ORIGINS` como una lista separada por comas, sin comodines. Nunca uses `*`.
+
+Para impresoras Ethernet/TCP, el destino se configura en la PC y **no se acepta que la página web elija otro host o puerto**:
+
+```powershell
+setx STOCKAR_PRINTER_HOST "192.168.1.50"
+setx STOCKAR_PRINTER_PORT "9100"
+```
+
+El host y puerto configurados en Mi Empresa deben coincidir con los del agente instalado en esa PC. Para impresoras USB/Windows se puede fijar opcionalmente la cola predeterminada con `STOCKAR_PRINTER_NAME`.
+
+Variables disponibles:
+
+- `STOCKAR_PRINT_HOST=127.0.0.1` (solo loopback)
+- `STOCKAR_PRINT_PORT=8765`
+- `STOCKAR_PRINT_AGENT_TOKEN` (obligatoria para imprimir)
+- `STOCKAR_PRINT_ALLOWED_ORIGINS` (orígenes exactos separados por coma)
+- `STOCKAR_PRINTER_NAME` (opcional)
+- `STOCKAR_PRINTER_HOST` y `STOCKAR_PRINTER_PORT` (destino Ethernet confiable de esta PC)
+
+Si el agente responde que falta la clave, configurala y reinicialo. Si la impresora es de red y el destino no coincide, corregí la configuración local o la configuración del comercio; no intentes enviar otro destino desde el navegador.
 
 ## Ejemplo de impresión
 
