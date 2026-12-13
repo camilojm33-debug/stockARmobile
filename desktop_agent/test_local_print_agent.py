@@ -207,3 +207,53 @@ def test_print_agent_uses_only_preconfigured_network_printer(monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+
+def test_print_agent_rejects_unconfigured_windows_printer_queue(monkeypatch):
+    monkeypatch.setattr(print_agent, "PRINT_AGENT_TOKEN", "unit-test-token")
+    monkeypatch.setattr(print_agent, "ALLOWED_ORIGINS", {"https://www.stockarmobile.com"})
+    monkeypatch.setattr(print_agent, "ALLOWED_PRINTER_NAMES", {"EPSON TM-T20III"})
+    sent = []
+    monkeypatch.setattr(print_agent, "_raw_print_windows", lambda name, data: sent.append((name, data)))
+    server, thread = _start_print_agent_server()
+    try:
+        status, _allow_origin, body = _post_print_agent(
+            server.server_address[1],
+            {"printer_type": "windows", "printer_name": "Another printer", "ticket": {}},
+            origin="https://www.stockarmobile.com",
+            token="unit-test-token",
+        )
+        assert status == 400
+        assert "no está en la lista" in body["error"]
+        assert sent == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_print_agent_prints_only_an_explicitly_allowed_windows_queue(monkeypatch):
+    monkeypatch.setattr(print_agent, "PRINT_AGENT_TOKEN", "unit-test-token")
+    monkeypatch.setattr(print_agent, "ALLOWED_ORIGINS", {"https://www.stockarmobile.com"})
+    monkeypatch.setattr(print_agent, "ALLOWED_PRINTER_NAMES", {"EPSON TM-T20III"})
+    sent = []
+    monkeypatch.setattr(print_agent, "_raw_print_windows", lambda name, data: sent.append((name, data)))
+    server, thread = _start_print_agent_server()
+    try:
+        status, allow_origin, body = _post_print_agent(
+            server.server_address[1],
+            {"printer_type": "windows", "printer_name": "EPSON TM-T20III", "ticket": {"sale_id": 2}},
+            origin="https://www.stockarmobile.com",
+            token="unit-test-token",
+        )
+        assert status == 200
+        assert allow_origin == "https://www.stockarmobile.com"
+        assert body == {"ok": True, "printed": True, "backend": "windows"}
+        assert len(sent) == 1
+        assert sent[0][0] == "EPSON TM-T20III"
+        assert sent[0][1].startswith(b"\\x1b@")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
