@@ -728,7 +728,7 @@ def demo_center():
 @bp.get("/demo/<int:company_id>")
 @superadmin_required
 def demo_company(company_id):
-    """Open one eligible DEMO tenant by explicit ID; never impersonate its users."""
+    """Open any active tenant by explicit ID; never impersonate its users."""
     from app import FiscalDemoDocument
 
     company = _active_company_or_404(company_id)
