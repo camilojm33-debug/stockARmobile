@@ -217,3 +217,18 @@ def test_adjustment_note_ui_is_admin_and_homologation_scoped():
     assert "reason_code" in template
     assert "confirm_no_external_adjustments" in template
     assert "Emitir nota en homologación" in template
+
+
+
+def test_adjustment_note_route_does_not_mutate_undefined_original_sale_after_authorization():
+    from pathlib import Path
+
+    source = Path("company_billing.py").read_text(encoding="utf-8")
+    route_start = source.index("def arca_fiscal_issue_adjustment_note(")
+    route_end = source.index("\n\n# ---------------------------------------------------------------------------", route_start)
+    route = source[route_start:route_end]
+
+    assert "FiscalCreditDebitNoteService.issue(" in route
+    assert "document.status == \"authorized\"" in route
+    assert "sale.comprobante_emitido" not in route
+    assert "La nota es un documento fiscal independiente" in route
