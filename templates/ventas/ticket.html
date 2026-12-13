@@ -279,7 +279,7 @@
       if (!response.ok || !result.ok) throw new Error(result.error || 'No se pudo imprimir');
       status.textContent = '✓ Ticket enviado a la impresora térmica.';
     } catch (error) {
-      status.textContent = 'No se pudo usar la impresora térmica: ' + (error.message || error) + '. Verificá que el navegador permita a www.stockarmobile.com acceder a Red de bucle invertido (Configuración del sitio → Red local). Se abrirá la impresión del navegador.';
+      status.textContent = 'No se pudo usar la impresora térmica: ' + (error.message || error) + '. Verificá que el navegador permita a ' + window.location.origin + ' acceder a Red de bucle invertido (Configuración del sitio → Red local). Se abrirá la impresión del navegador.';
       setTimeout(function() { window.print(); }, 250);
     } finally {
       button.disabled = false;
