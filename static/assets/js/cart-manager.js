@@ -1650,8 +1650,8 @@ async function processMercadoPagoQrCheckout() {
     mp_pos_id: mpQrPosSelect?.value || '',
     note: document.getElementById('checkout-note')?.value || '',
     document_type: document.getElementById('checkout-document-type')?.value || '',
-    checkout_token: ensureCheckoutToken(),
   };
+  payload.checkout_token = ensureCheckoutToken(payload);
 
   if (mpQrPosSelect && mpQrPosSelect.options.length > 1 && !payload.mp_pos_id) {
     showNotification('Seleccioná un QR/POS de Mercado Pago antes de generar el cobro.', 'warning');
