@@ -20,9 +20,8 @@ if not defined STOCKAR_PRINT_AGENT_TOKEN (
   echo El agente no se iniciara hasta tener una clave local configurada.
   echo.
   echo Consulta desktop_agent\README.md para generar y registrar una clave aleatoria segura.
-  echo Configura la variable de usuario STOCKAR_PRINT_AGENT_TOKEN y vuelve a iniciar este instalador.
-  echo.
-  echo Cierra esta ventana, abre una nueva y vuelve a ejecutar install_windows.bat.
+  echo Configura STOCKAR_PRINT_AGENT_TOKEN en el usuario y tambien en la sesion actual de PowerShell.
+  echo Ejecuta .\install_windows.bat desde esa misma ventana de PowerShell.
   pause
   exit /b 1
 )
