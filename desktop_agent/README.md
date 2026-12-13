@@ -55,6 +55,12 @@ El agente acepta llamadas de navegador únicamente desde los orígenes exactos c
 - `https://stockarmobile.com`
 - `https://www.stockarmobile.com`
 
+### Permiso de acceso local del navegador (Chrome/Chromium)
+
+StockArMobile se sirve por HTTPS y se conecta al agente en `127.0.0.1`. Las versiones actuales de Chrome/Chromium pueden pedir permiso explícito de **Red de bucle invertido / Loopback network** para permitir esa conexión. La primera solicitud se inicia al presionar **Imprimir en térmica**; aceptá el permiso para el sitio `www.stockarmobile.com`. No se solicita desde segundo plano.
+
+Si se bloqueó o se denegó el permiso, abrí el candado/controles del sitio en el navegador → Configuración del sitio → Red local (o Red de bucle invertido) y permitilo para StockArMobile. Después recargá la venta y volvé a presionar el botón de impresión. El ticket también conserva la impresión estándar del navegador como alternativa.
+
 Para cambiar la lista, configurá `STOCKAR_PRINT_ALLOWED_ORIGINS` como una lista separada por comas, sin comodines. Nunca uses `*`.
 
 Para impresoras Ethernet/TCP, el destino se configura en la PC y **no se acepta que la página web elija otro host o puerto**:
