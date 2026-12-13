@@ -4,7 +4,6 @@ import json
 import threading
 from io import BytesIO
 
-import pytest
 from PIL import Image
 
 import local_print_agent as print_agent
