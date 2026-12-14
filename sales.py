@@ -1674,6 +1674,15 @@ def view_sale(sale_id):
         source_id=sale.id,
         status="authorized",
     ).order_by(FiscalDocument.id.desc()).first()
+    latest_fiscal_sale_document = (
+        FiscalDocument.query.filter_by(
+            company_id=sale.company_id,
+            source_type="sale",
+            source_id=sale.id,
+        )
+        .order_by(FiscalDocument.id.desc())
+        .first()
+    )
     from services.business_billing_service import BusinessBillingService
     billing_company = Company.query.filter_by(id=sale.company_id).first()
     billing_config = BusinessBillingService.load_config(billing_company) if billing_company else {}
@@ -1689,6 +1698,7 @@ def view_sale(sale_id):
         modification_history=modification_history,
         clients=clients,
         authorized_export_fiscal_document=authorized_export_fiscal_document,
+        latest_fiscal_sale_document=latest_fiscal_sale_document,
         issuer_iva_condition_id=issuer_iva_condition_id,
     )
 
