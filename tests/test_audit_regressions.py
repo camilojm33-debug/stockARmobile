@@ -240,7 +240,7 @@ def test_pos_checkout_is_online_only_until_safe_offline_sale_flow_exists():
     assert "'/ventas/api/checkout'" not in syncable
     assert "if (CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => url.pathname.startsWith(prefix)))" in worker
     assert "La caja necesita conexión para registrar la venta." in worker
-    assert "No se registró en el servidor; conservá el carrito" in worker
+    assert "No pudimos confirmar si el servidor la registró; conservá el carrito" in worker
 
 
 
