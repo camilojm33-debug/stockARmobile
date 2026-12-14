@@ -905,6 +905,35 @@ async function processCheckout() {
       showNotification(data.error || 'No se pudo procesar la venta', 'danger');
       return;
     }
+    if (data.queued === true || response.status === 202) {
+      const queuedOffline = data.queued === true;
+      const requestReference = String(data.request_uuid || payload.checkout_token || '').trim();
+      const referenceSuffix = requestReference ? ` Referencia: ${requestReference}.` : '';
+      if (queuedOffline) {
+        // The service worker has durably stored the request in IndexedDB.
+        // Clear the local cart only after receiving that explicit queue acknowledgement.
+        clearCart();
+      }
+      showNotification(
+        queuedOffline
+          ? `La operación quedó guardada en este dispositivo y está pendiente de sincronización. No confirma el cobro ni la emisión fiscal.${referenceSuffix}`
+          : `La operación fue aceptada, pero sigue pendiente. No confirma el cobro ni la emisión fiscal.${referenceSuffix}`,
+        'warning'
+      );
+      emitPosUiEvent('pos:checkout-queued', {
+        requestId: requestReference,
+        queuedOffline,
+        status: 'pending'
+      });
+      return;
+    }
+    if (!data.redirect_url) {
+      showNotification(
+        'El servidor no devolvió la confirmación de la venta. El carrito se conservó; verificá el historial antes de volver a intentar.',
+        'warning'
+      );
+      return;
+    }
     console.info('[sales] venta procesada correctamente:', data);
     clearCart();
     window.location.href = data.redirect_url;
