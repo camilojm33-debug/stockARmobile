@@ -2,8 +2,13 @@ import base64
 from io import BytesIO
 
 from PIL import Image
+import pytest
 
-from local_print_agent import _build_ticket_bytes
+from local_print_agent import (
+    _build_ticket_bytes,
+    _is_allowed_origin,
+    _resolve_network_printer_addresses,
+)
 
 
 def test_build_ticket_contains_sale_and_total():
@@ -89,3 +94,54 @@ def test_build_ticket_includes_originating_branch_details_and_footer():
     assert "WhatsApp: 3624222222" in decoded
     assert "Web: www.comercio.test" in decoded
     assert "Gracias por comprar en Sucursal Norte" in decoded
+
+
+
+def test_print_agent_allows_only_configured_stockarmobile_origins():
+    assert _is_allowed_origin("https://www.stockarmobile.com")
+    assert not _is_allowed_origin("https://evil.example")
+    assert not _is_allowed_origin("null")
+
+
+def test_network_printer_resolution_rejects_public_and_loopback_addresses(monkeypatch):
+    import socket
+
+    def fake_getaddrinfo(host, port, *, type):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host, port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+
+    with pytest.raises(ValueError, match="red privada local"):
+        _resolve_network_printer_addresses("8.8.8.8", 9100)
+    with pytest.raises(ValueError, match="red privada local"):
+        _resolve_network_printer_addresses("127.0.0.1", 9100)
+
+
+def test_network_printer_resolution_allows_private_lan_address(monkeypatch):
+    import socket
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, *, type: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.50", port))
+        ],
+    )
+
+    targets = _resolve_network_printer_addresses("printer.local", 9100)
+    assert targets[0][3] == ("192.168.1.50", 9100)
+
+
+def test_network_printer_resolution_rejects_invalid_ports(monkeypatch):
+    import socket
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, *, type: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.50", port))
+        ],
+    )
+
+    with pytest.raises(ValueError, match="Destino de impresora inválido"):
+        _resolve_network_printer_addresses("printer.local", 70000)
