@@ -17,6 +17,37 @@
             <p class="mb-0">Venta #{{ sale.id }} - {{ sale.date.strftime('%d/%m/%Y') if sale.date else '' }}</p>
           </div>
 
+          {% if sale.requiere_comprobante %}
+            {% if authorized_fiscal_sale_document %}
+            <div class="alert alert-success">
+              <div class="fw-semibold">Comprobante autorizado por ARCA</div>
+              <div class="small">CAE: {{ authorized_fiscal_sale_document.cae or 'No informado' }}{% if authorized_fiscal_sale_document.environment %} · Ambiente: {{ authorized_fiscal_sale_document.environment }}{% endif %}</div>
+              <p class="small mb-0">La autorización fiscal está confirmada para esta venta.</p>
+            </div>
+            {% elif latest_fiscal_sale_document and latest_fiscal_sale_document.status in ['pending', 'unknown'] %}
+            <div class="alert alert-warning">
+              <div class="fw-semibold">Venta registrada · resultado fiscal pendiente</div>
+              <p class="small mb-0">ARCA todavía no confirmó el CAE. Este ticket no es una factura autorizada. No repitas la emisión; consultá el resultado desde el detalle de la venta.</p>
+            </div>
+            {% elif latest_fiscal_sale_document and latest_fiscal_sale_document.status == 'rejected' %}
+            <div class="alert alert-danger">
+              <div class="fw-semibold">Venta registrada · comprobante rechazado por ARCA</div>
+              <p class="small mb-0">No se obtuvo CAE. Revisá los datos fiscales antes de iniciar un nuevo intento. Este ticket no es una factura autorizada.</p>
+            </div>
+            {% elif sale.comprobante_emitido %}
+            <div class="alert alert-secondary">
+              <div class="fw-semibold">Emisión marcada manualmente</div>
+              <p class="small mb-0">La marca comercial no verifica el CAE ni la autorización de ARCA.</p>
+            </div>
+            {% else %}
+            <div class="alert alert-warning">
+              <div class="fw-semibold">Venta registrada · CAE aún no obtenido</div>
+              <p class="small mb-0">Seleccionar Factura al cobrar no autoriza el comprobante automáticamente. Esta operación todavía no tiene una autorización ARCA confirmada.</p>
+            </div>
+            {% endif %}
+            <a class="btn btn-outline-primary btn-sm mb-3" href="{{ url_for('sales.view_sale', sale_id=sale.id) }}">Ver estado fiscal y gestión de comprobante</a>
+          {% endif %}
+
           <div class="border p-3 bg-body-tertiary rounded mb-4 font-monospace small">
             {% for line in ticket_html.split('\n') %}
             <div>{{ line }}</div>
