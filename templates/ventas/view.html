@@ -152,14 +152,21 @@
           <span class="badge text-bg-primary mb-2">ARCA · WSFEXv1</span>
           <h2 class="h5 fw-bold mb-1">Completar Factura E · Exportación de servicios</h2>
           <p class="text-muted small">Esta etapa admite exportación de servicios (Tipo de exportación 2). No emite Factura E de bienes ni notas de exportación.</p>
-          <div class="alert alert-info small">
-            La venta está expresada en pesos. Para moneda extranjera, ingresá el tipo vendedor divisa del Banco Nación del día hábil anterior a la fecha del comprobante. La cotización de referencia de ARCA sirve para controlar el rango, no reemplaza la cotización del Banco Nación. Verificá feriados y días no laborables.
+          {% if fiscal_environment == 'produccion' %}
+          <div class="alert alert-warning small">
+            En producción, las monedas extranjeras están bloqueadas temporalmente porque StockArMobile todavía no verifica automáticamente el tipo vendedor divisa del Banco Nación del día hábil aplicable. Para evitar un comprobante con cotización incorrecta, por ahora solo se ofrecerá PES.
           </div>
+          {% else %}
+          <div class="alert alert-info small">
+            Para moneda extranjera, ingresá el tipo vendedor divisa del Banco Nación del día hábil anterior a la fecha del comprobante. La cotización de referencia de ARCA sirve para controlar el rango, no reemplaza la cotización del Banco Nación. Verificá feriados y días no laborables. Esta validación manual se mantiene solo para homologación.
+          </div>
+          {% endif %}
           <form id="factura-e-form"
                 data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_export_sale', sale_id=sale.id) }}"
                 data-params-url="{{ url_for('company_billing.arca_fiscal_export_parameters') }}"
                 data-csrf="{{ csrf_token() }}"
-                data-sale-date="{{ sale.date.strftime('%Y-%m-%d') if sale.date else '' }}">
+                data-sale-date="{{ sale.date.strftime('%Y-%m-%d') if sale.date else '' }}"
+                data-environment="{{ fiscal_environment or '' }}">
             <div class="row g-3">
               <div class="col-md-6"><label class="form-label" for="factura-e-buyer-name">Nombre / razón social del comprador exterior</label><input class="form-control" id="factura-e-buyer-name" maxlength="200" required></div>
               <div class="col-md-6"><label class="form-label" for="factura-e-buyer-tax-id">Identificación fiscal extranjera</label><input class="form-control" id="factura-e-buyer-tax-id" maxlength="50" required></div>
