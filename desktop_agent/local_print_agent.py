@@ -34,6 +34,23 @@ DEFAULT_PRINTER = os.getenv("STOCKAR_PRINTER_NAME", "").strip()
 DEFAULT_NETWORK_HOST = os.getenv("STOCKAR_PRINTER_HOST", "").strip()
 DEFAULT_NETWORK_PORT = int(os.getenv("STOCKAR_PRINTER_PORT", "9100"))
 
+ALLOWED_PRINTER_HOSTS = frozenset(
+    host.strip().lower().rstrip(".")
+    for host in os.getenv(
+        "STOCKAR_ALLOWED_PRINTER_HOSTS",
+        DEFAULT_NETWORK_HOST,
+    ).split(",")
+    if host.strip()
+)
+ALLOWED_PRINTER_PORTS = frozenset(
+    int(port.strip())
+    for port in os.getenv(
+        "STOCKAR_ALLOWED_PRINTER_PORTS",
+        str(DEFAULT_NETWORK_PORT),
+    ).split(",")
+    if port.strip().isdigit() and 1 <= int(port.strip()) <= 65535
+)
+
 _DEFAULT_ALLOWED_ORIGINS = (
     "https://www.stockarmobile.com",
     "https://stockarmobile.onrender.com",
@@ -247,6 +264,10 @@ def _resolve_network_printer_addresses(host: str, port: int):
         raise ValueError("Puerto de impresora inválido") from exc
     if not normalized_host or not 1 <= normalized_port <= 65535:
         raise ValueError("Destino de impresora inválido")
+    if normalized_host.lower().rstrip(".") not in ALLOWED_PRINTER_HOSTS:
+        raise ValueError("La impresora no está en la lista local de destinos permitidos")
+    if normalized_port not in ALLOWED_PRINTER_PORTS:
+        raise ValueError("El puerto no está en la lista local de impresoras permitidas")
 
     try:
         resolved = socket.getaddrinfo(
