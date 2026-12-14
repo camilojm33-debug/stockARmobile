@@ -257,6 +257,8 @@ def test_sale_detail_distinguishes_arca_cae_from_manual_invoice_mark_and_exposes
     assert "url_for('company_billing.arca_fiscal_issue_sale', sale_id=sale.id)" in template
     assert "Consultar ARCA" in template
     assert "no se creará una segunda factura" in template
+    assert "Este botón no reenvía un comprobante rechazado." in template
+    assert "{% if not latest_fiscal_sale_document or latest_fiscal_sale_document.status in ['pending', 'unknown'] %}" in template
 
 
 
