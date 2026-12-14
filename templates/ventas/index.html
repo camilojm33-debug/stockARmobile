@@ -212,7 +212,18 @@
                 <td>{{ sale.customer or '-' }}</td>
                 <td>
                   {% if sale.requiere_comprobante and sale.tipo_comprobante %}
-                  <span class="badge {{ 'text-bg-success' if sale.comprobante_emitido else 'text-bg-warning' }}">{{ sale.tipo_comprobante|replace('_',' ')|title }}</span>
+{% set fiscal_document = sale_fiscal_status_by_id.get(sale.id) %}
+                  {% if fiscal_document and fiscal_document.status == 'authorized' %}
+<span class="badge text-bg-success" title="ARCA confirmó la autorización y el CAE.">{{ sale.tipo_comprobante|replace('_',' ')|title }} · CAE autorizado</span>
+{% elif fiscal_document and fiscal_document.status in ['pending', 'unknown'] %}
+<span class="badge text-bg-warning" title="El resultado de ARCA todavía no está confirmado.">Pendiente de ARCA</span>
+{% elif fiscal_document and fiscal_document.status == 'rejected' %}
+<span class="badge text-bg-danger" title="ARCA rechazó el intento fiscal.">Rechazado por ARCA</span>
+{% elif sale.comprobante_emitido %}
+<span class="badge text-bg-secondary" title="Marca manual/comercial; no acredita CAE.">Marcado manual · CAE no verificado</span>
+{% else %}
+<span class="badge text-bg-warning" title="La venta fue registrada, pero todavía no tiene CAE confirmado.">Pendiente de CAE</span>
+{% endif %}
                   {% else %}
                   <span class="text-muted small">-</span>
                   {% endif %}
@@ -242,7 +253,18 @@
             <td>{{ sale.customer or '-' }}</td>
             <td>
               {% if sale.requiere_comprobante and sale.tipo_comprobante %}
-              <span class="badge {{ 'text-bg-success' if sale.comprobante_emitido else 'text-bg-warning' }}">{{ sale.tipo_comprobante|replace('_',' ')|title }}</span>
+{% set fiscal_document = sale_fiscal_status_by_id.get(sale.id) %}
+              {% if fiscal_document and fiscal_document.status == 'authorized' %}
+<span class="badge text-bg-success" title="ARCA confirmó la autorización y el CAE.">{{ sale.tipo_comprobante|replace('_',' ')|title }} · CAE autorizado</span>
+{% elif fiscal_document and fiscal_document.status in ['pending', 'unknown'] %}
+<span class="badge text-bg-warning" title="El resultado de ARCA todavía no está confirmado.">Pendiente de ARCA</span>
+{% elif fiscal_document and fiscal_document.status == 'rejected' %}
+<span class="badge text-bg-danger" title="ARCA rechazó el intento fiscal.">Rechazado por ARCA</span>
+{% elif sale.comprobante_emitido %}
+<span class="badge text-bg-secondary" title="Marca manual/comercial; no acredita CAE.">Marcado manual · CAE no verificado</span>
+{% else %}
+<span class="badge text-bg-warning" title="La venta fue registrada, pero todavía no tiene CAE confirmado.">Pendiente de CAE</span>
+{% endif %}
               {% else %}
               <span class="text-muted small">-</span>
               {% endif %}
