@@ -271,3 +271,18 @@ def test_pos_success_page_never_equates_sale_success_with_arca_authorization():
     assert "CAE aún no obtenido" in template
     assert "no es una factura autorizada" in template
     assert "Ver estado fiscal y gestión de comprobante" in template
+
+
+
+def test_legacy_queued_pos_checkouts_are_quarantined_not_replayed():
+    worker = (REPO_ROOT / "static" / "service-worker.js").read_text(encoding="utf-8")
+    flush = worker.split("async function flushQueue", 1)[1].split(
+        "async function clearPrivateCache", 1
+    )[0]
+
+    quarantine = flush.index("attentionReason: 'checkout_requires_online'")
+    replay = flush.index("fetch(item.url")
+    assert quarantine < replay
+    assert "status: 'needs_attention'" in flush
+    assert "No se enviará automáticamente para evitar una venta duplicada" in flush
+    assert "CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => queuedPathname.startsWith(prefix))" in flush
