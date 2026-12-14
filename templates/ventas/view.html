@@ -81,19 +81,22 @@
           {% if latest_fiscal_sale_document and latest_fiscal_sale_document.status in ['pending', 'unknown'] %}
           <p class="small text-warning-emphasis">Hay un intento cuyo resultado todavía no está confirmado. Consultá ARCA con el mismo intento; no generes otro comprobante.</p>
           {% elif latest_fiscal_sale_document and latest_fiscal_sale_document.status == 'rejected' %}
-          <p class="small text-danger">El último intento fue rechazado. Revisá los datos fiscales antes de solicitar un nuevo CAE.</p>
+          <p class="small text-danger">El último intento fue rechazado. Consultá las observaciones del documento y corregí los datos fiscales antes de crear un nuevo intento. Este botón no reenvía un comprobante rechazado.</p>
+          <p class="small text-muted mb-0">El sistema conserva el rechazo anterior para auditoría y no repite la misma clave de idempotencia.</p>
           {% else %}
           <p class="small text-muted">Elegir Factura en caja registra la solicitud comercial, pero no obtiene por sí solo un CAE. Emití desde aquí y verificá que ARCA autorice el comprobante.</p>
           {% endif %}
+          {% if not latest_fiscal_sale_document or latest_fiscal_sale_document.status in ['pending', 'unknown'] %}
           <form data-fiscal-issue-form
                 data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_sale', sale_id=sale.id) }}"
                 data-fiscal-csrf="{{ csrf_token() }}"
                 data-fiscal-status="{{ latest_fiscal_sale_document.status if latest_fiscal_sale_document else '' }}">
             <button class="btn btn-primary" type="submit">
-              {% if latest_fiscal_sale_document and latest_fiscal_sale_document.status in ['pending', 'unknown'] %}Consultar ARCA{% elif latest_fiscal_sale_document and latest_fiscal_sale_document.status == 'rejected' %}Revisar y solicitar nuevo CAE{% else %}Emitir CAE en ARCA{% endif %}
+              {% if latest_fiscal_sale_document and latest_fiscal_sale_document.status in ['pending', 'unknown'] %}Consultar ARCA{% else %}Emitir CAE en ARCA{% endif %}
             </button>
             <span class="small text-muted ms-2" data-fiscal-issue-feedback role="status" aria-live="polite"></span>
           </form>
+          {% endif %}
         </div>
       </section>
       {% endif %}
