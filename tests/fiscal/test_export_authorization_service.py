@@ -427,7 +427,7 @@ def test_export_authorization_keeps_unknown_attempt_blocked_when_consultation_fa
 
 
 
-def test_production_wsfex_blocks_foreign_currency_until_bna_rate_is_verified():
+def test_production_wsfex_blocks_foreign_currency_until_bna_rate_is_verified(app):
     company, connection = _setup_export_connection(environment="produccion")
     payload = _sale_payload(company)
 
