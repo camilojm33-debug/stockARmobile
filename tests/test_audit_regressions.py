@@ -310,7 +310,15 @@ def test_pos_recent_sales_list_uses_authoritative_arca_document_state():
     assert "FiscalDocument.source_id.in_(sale_ids)" in sales
     assert "sale_fiscal_status_by_id=sale_fiscal_status_by_id" in sales
     assert "CAE autorizado" in template
+    assert "Homologación" in template
     assert "Pendiente de ARCA" in template
     assert "Rechazado por ARCA" in template
     assert "Marcado manual · CAE no verificado" in template
     assert "Pendiente de CAE" in template
+
+
+def test_sale_detail_marks_authorized_fiscal_environment_explicitly():
+    template = (REPO_ROOT / "templates" / "ventas" / "view.html").read_text(encoding="utf-8")
+    assert "Homologación" in template
+    assert "Producción" in template
+    assert "authorized_export_fiscal_document.environment" in template
