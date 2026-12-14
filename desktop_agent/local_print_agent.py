@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ipaddress
 import json
 import os
 import socket
@@ -33,6 +34,78 @@ DEFAULT_PRINTER = os.getenv("STOCKAR_PRINTER_NAME", "").strip()
 DEFAULT_NETWORK_HOST = os.getenv("STOCKAR_PRINTER_HOST", "").strip()
 DEFAULT_NETWORK_PORT = int(os.getenv("STOCKAR_PRINTER_PORT", "9100"))
 MAX_BODY_BYTES = 256 * 1024
+_DEFAULT_ALLOWED_ORIGINS = {
+    "https://www.stockarmobile.com",
+    "https://stockarmobile.com",
+}
+ALLOWED_ORIGINS = frozenset(
+    origin.strip().rstrip("/")
+    for origin in (
+        os.getenv("STOCKAR_PRINT_ALLOWED_ORIGINS")
+        or ",".join(sorted(_DEFAULT_ALLOWED_ORIGINS))
+    ).split(",")
+    if origin.strip()
+)
+
+
+def _normalize_origin(origin: Any) -> str:
+    return str(origin or "").strip().rstrip("/")
+
+
+def _origin_allowed(origin: Any) -> bool:
+    normalized = _normalize_origin(origin)
+    # Origin-less local diagnostics (for example, PowerShell/curl) remain
+    # available. Browser requests always carry Origin and are allow-listed.
+    return not normalized or normalized in ALLOWED_ORIGINS
+
+
+def _parse_allowed_network_ports() -> frozenset[int]:
+    configured = os.getenv("STOCKAR_ALLOWED_PRINTER_PORTS", "").strip()
+    values = configured.split(",") if configured else [str(DEFAULT_NETWORK_PORT)]
+    ports = set()
+    for value in values:
+        try:
+            port = int(value.strip())
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("STOCKAR_ALLOWED_PRINTER_PORTS contiene un puerto inválido.") from exc
+        if not 1 <= port <= 65535:
+            raise RuntimeError("STOCKAR_ALLOWED_PRINTER_PORTS debe contener puertos entre 1 y 65535.")
+        ports.add(port)
+    return frozenset(ports)
+
+
+ALLOWED_NETWORK_PORTS = _parse_allowed_network_ports()
+
+
+def _validate_network_printer_target(host: Any, port: Any) -> tuple[str, int]:
+    candidate = str(host or "").strip()
+    try:
+        address = ipaddress.ip_address(candidate)
+    except ValueError as exc:
+        raise ValueError("Configurá la impresora con una dirección IP privada de la red local.") from exc
+
+    if (
+        not address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_reserved
+        or address.is_unspecified
+    ):
+        raise ValueError("El destino de impresión debe ser una IP privada de la red local.")
+
+    normalized_host = address.compressed
+    if DEFAULT_NETWORK_HOST and normalized_host != DEFAULT_NETWORK_HOST:
+        raise ValueError("El destino no coincide con la impresora configurada en el agente local.")
+
+    try:
+        normalized_port = int(port)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("El puerto de impresión no es válido.") from exc
+    if normalized_port not in ALLOWED_NETWORK_PORTS:
+        raise ValueError("El puerto de impresión no está autorizado en el agente local.")
+
+    return normalized_host, normalized_port
 
 
 def _json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict[str, Any]) -> None:
@@ -40,9 +113,13 @@ def _json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict[s
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(raw)))
-    handler.send_header("Access-Control-Allow-Origin", "*")
-    handler.send_header("Access-Control-Allow-Headers", "Content-Type")
-    handler.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+    origin = _normalize_origin(handler.headers.get("Origin"))
+    if origin and origin in ALLOWED_ORIGINS:
+        handler.send_header("Access-Control-Allow-Origin", origin)
+        handler.send_header("Vary", "Origin")
+        handler.send_header("Access-Control-Allow-Headers", "Content-Type")
+        handler.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        handler.send_header("Access-Control-Allow-Private-Network", "true")
     handler.end_headers()
     handler.wfile.write(raw)
 
@@ -225,9 +302,16 @@ class Handler(BaseHTTPRequestHandler):
         sys.stdout.flush()
 
     def do_OPTIONS(self) -> None:  # noqa: N802
+        origin = self.headers.get("Origin")
+        if not origin or not _origin_allowed(origin):
+            _json_response(self, 403, {"ok": False, "error": "Origen no autorizado"})
+            return
         _json_response(self, 204, {})
 
     def do_GET(self) -> None:  # noqa: N802
+        if not _origin_allowed(self.headers.get("Origin")):
+            _json_response(self, 403, {"ok": False, "error": "Origen no autorizado"})
+            return
         if self.path.rstrip("/") == "/health":
             _json_response(self, 200, {"ok": True, "service": "stockarmobile-print-agent", "version": "1.0"})
             return
@@ -246,6 +330,9 @@ class Handler(BaseHTTPRequestHandler):
         _json_response(self, 404, {"ok": False, "error": "Ruta no encontrada"})
 
     def do_POST(self) -> None:  # noqa: N802
+        if not _origin_allowed(self.headers.get("Origin")):
+            _json_response(self, 403, {"ok": False, "printed": False, "error": "Origen no autorizado"})
+            return
         if self.path.rstrip("/") != "/print":
             _json_response(self, 404, {"ok": False, "error": "Ruta no encontrada"})
             return
@@ -276,6 +363,7 @@ class Handler(BaseHTTPRequestHandler):
             if use_network:
                 if not network_host:
                     raise ValueError("Falta printer_host para impresora de red")
+                network_host, network_port = _validate_network_printer_target(network_host, network_port)
                 _raw_print_network(network_host, network_port, raw_ticket)
                 backend = "network"
             else:
