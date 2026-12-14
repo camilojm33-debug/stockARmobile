@@ -1648,11 +1648,37 @@ def _create_sale_from_items(items, data, json_response=False, *, trusted_line_sn
 @bp.route("/success/<int:sale_id>")
 @tenant_required
 def success(sale_id):
-    from app import Sale, SaleItem, scope_query_to_company
+    from app import FiscalDocument, Sale, SaleItem, scope_query_to_company
 
     sale = _sale_accessible_query(Sale.query.options(selectinload(Sale.items).selectinload(SaleItem.product)), Sale).filter(Sale.id == sale_id).first_or_404()
+    latest_fiscal_sale_document = (
+        FiscalDocument.query.filter_by(
+            company_id=sale.company_id,
+            source_type="sale",
+            source_id=sale.id,
+        )
+        .order_by(FiscalDocument.id.desc())
+        .first()
+    )
+    authorized_fiscal_sale_document = (
+        FiscalDocument.query.filter_by(
+            company_id=sale.company_id,
+            source_type="sale",
+            source_id=sale.id,
+            status="authorized",
+        )
+        .order_by(FiscalDocument.id.desc())
+        .first()
+    )
     ticket_html = _ticket_text(sale)
-    return render_template("ventas/success.html", sale=sale, ticket_html=ticket_html, pdf_url=url_for("qr_labels.generate_pdf_ticket", sale_id=sale.id))
+    return render_template(
+        "ventas/success.html",
+        sale=sale,
+        ticket_html=ticket_html,
+        pdf_url=url_for("qr_labels.generate_pdf_ticket", sale_id=sale.id),
+        latest_fiscal_sale_document=latest_fiscal_sale_document,
+        authorized_fiscal_sale_document=authorized_fiscal_sale_document,
+    )
 
 
 @bp.route("/<int:sale_id>")
