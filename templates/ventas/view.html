@@ -37,7 +37,7 @@
           {% if current_user.role == 'admin' %}
           <a class="btn btn-primary w-100 w-md-auto" href="{{ url_for('sales.edit', sale_id=sale.id) }}"><i class="bi bi-pencil-square me-1"></i>Editar venta</a>
           {% endif %}
-          {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.tipo_comprobante != 'factura_e' %}
+          {% if sale.requiere_comprobante and not sale.comprobante_emitido and not latest_fiscal_sale_document and not authorized_export_fiscal_document and sale.tipo_comprobante != 'factura_e' %}
           <form class="w-100 w-md-auto" method="post" action="{{ url_for('sales.mark_comprobante_issued', sale_id=sale.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button class="btn btn-outline-secondary w-100" type="submit" title="Solo registra una emisión externa/manual; no solicita ni verifica un CAE."><i class="bi bi-check2-circle me-1"></i>Registrar emisión manual (sin CAE)</button>
@@ -99,7 +99,7 @@
       {% endif %}
       {% endif %}
 
-      {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.tipo_comprobante != 'factura_e' and current_user.role == 'admin' %}
+      {% if sale.requiere_comprobante and not sale.comprobante_emitido and not latest_fiscal_sale_document and not authorized_export_fiscal_document and sale.tipo_comprobante != 'factura_e' and current_user.role == 'admin' %}
       <div class="alert alert-info mt-3 mb-4">
         <div class="fw-semibold mb-1">Cliente y datos fiscales del receptor</div>
         <p class="small mb-2">
