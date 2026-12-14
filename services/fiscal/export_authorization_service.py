@@ -344,8 +344,12 @@ class FiscalExportAuthorizationService:
             raise FiscalAuthorizationError("Se requiere una clave de idempotencia de hasta 128 caracteres.")
         if not source_type or source_id is None:
             raise FiscalAuthorizationError("La Factura E debe quedar vinculada a una operación de origen.")
+        # First resolve ownership and fiscal identity without applying the
+        # production switch. This lets the explicit fail-closed WSFEX currency
+        # guard below reject unsupported new exports before any credential or
+        # WSAA work is attempted.
         company, connection = resolve_connection(
-            company_id=company_id, connection_id=connection_id, require_ready=True
+            company_id=company_id, connection_id=connection_id, require_ready=False
         )
         if connection.environment not in {"homologacion", "produccion"}:
             raise FiscalConfigurationError("El ambiente WSFEXv1 no es válido.")
@@ -438,6 +442,11 @@ class FiscalExportAuthorizationService:
                 "No se envió el comprobante a ARCA. La conciliación de intentos previos sigue habilitada."
             )
 
+        # All other authorization paths must still satisfy the normal
+        # readiness/production gate and have valid credentials.
+        company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection.id, require_ready=True
+        )
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         ticket = get_or_refresh_ticket(
             db_session,
