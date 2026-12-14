@@ -299,3 +299,18 @@ def test_export_invoice_ui_limits_production_currency_to_pes():
     assert "las monedas extranjeras están bloqueadas temporalmente" in template
     assert "return production ? code === \"PES\"" in script
     assert "En producción se permite PES" in script
+
+
+
+def test_pos_recent_sales_list_uses_authoritative_arca_document_state():
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    template = (REPO_ROOT / "templates" / "ventas" / "index.html").read_text(encoding="utf-8")
+
+    assert "sale_fiscal_status_by_id = {}" in sales
+    assert "FiscalDocument.source_id.in_(sale_ids)" in sales
+    assert "sale_fiscal_status_by_id=sale_fiscal_status_by_id" in sales
+    assert "CAE autorizado" in template
+    assert "Pendiente de ARCA" in template
+    assert "Rechazado por ARCA" in template
+    assert "Marcado manual · CAE no verificado" in template
+    assert "Pendiente de CAE" in template
