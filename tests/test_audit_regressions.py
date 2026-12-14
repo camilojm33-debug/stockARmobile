@@ -286,3 +286,16 @@ def test_legacy_queued_pos_checkouts_are_quarantined_not_replayed():
     assert "status: 'needs_attention'" in flush
     assert "No se enviará automáticamente para evitar una venta duplicada" in flush
     assert "CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => queuedPathname.startsWith(prefix))" in flush
+
+
+
+def test_export_invoice_ui_limits_production_currency_to_pes():
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    template = (REPO_ROOT / "templates" / "ventas" / "view.html").read_text(encoding="utf-8")
+    script = (REPO_ROOT / "static" / "assets" / "js" / "fiscal-export-invoice.js").read_text(encoding="utf-8")
+
+    assert "fiscal_environment=fiscal_environment" in sales
+    assert "data-environment=\"{{ fiscal_environment or '' }}\"" in template
+    assert "las monedas extranjeras están bloqueadas temporalmente" in template
+    assert "return production ? code === \"PES\"" in script
+    assert "En producción se permite PES" in script
