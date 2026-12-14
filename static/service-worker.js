@@ -21,12 +21,14 @@ const STATIC_ASSETS = [
   '/static/images/branding/splash.png'
 ];
 const API_CACHE_PREFIXES = ['/productos/api/products', '/clientes/api/clients', '/ventas/api/recent', '/api/search', '/sucursales/api/productos-transferencia'];
-const SYNCABLE_POST_PREFIXES = [
+const CHECKOUT_ONLINE_ONLY_PREFIXES = [
   '/ventas/checkout',
+  '/ventas/api/checkout',
+];
+const SYNCABLE_POST_PREFIXES = [
   '/ventas/edit/',
   '/ventas/delete/',
   '/ventas/view/',
-  '/ventas/api/checkout',
   '/ventas/api/mp-qr/create',
   '/ventas/api/mp-qr/finalize',
   '/productos/add',
@@ -321,6 +323,22 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET') {
+    // El checkout no se confirma en segundo plano: una venta de caja debe
+    // recibir respuesta del servidor. Hasta contar con un flujo offline que
+    // gestione pagos, stock y conciliación, no se debe encolar silenciosamente.
+    if (CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => url.pathname.startsWith(prefix))) {
+      event.respondWith((async () => {
+        try {
+          return await fetch(request.clone());
+        } catch (error) {
+          return offlineJsonError(
+            'La caja necesita conexión para registrar la venta. No se registró en el servidor; conservá el carrito y reintentá cuando vuelva Internet.',
+            503,
+          );
+        }
+      })());
+      return;
+    }
     if (ONLINE_NAVIGATION_POST_PREFIXES.some(prefix => url.pathname.startsWith(prefix))) {
       return;
     }
