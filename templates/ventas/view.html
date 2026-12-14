@@ -65,8 +65,8 @@
       {% if sale.requiere_comprobante and sale.tipo_comprobante != 'factura_e' and current_user.role == 'admin' %}
       {% if authorized_export_fiscal_document %}
       <div class="alert alert-success mt-3 mb-4">
-        <div class="fw-semibold">Comprobante autorizado por ARCA</div>
-        <p class="small mb-0">La autorización fiscal está confirmada y el PDF fiscal está disponible arriba. La venta no debe volver a emitirse.</p>
+        <div class="fw-semibold">Comprobante autorizado por ARCA · {{ 'Homologación' if authorized_export_fiscal_document.environment == 'homologacion' else 'Producción' }}</div>
+        <p class="small mb-0">La autorización fiscal está confirmada en el ambiente indicado y el PDF fiscal está disponible arriba. La venta no debe volver a emitirse.</p>
       </div>
       {% elif sale.comprobante_emitido %}
       <div class="alert alert-warning mt-3 mb-4">
