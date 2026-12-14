@@ -105,6 +105,14 @@ def test_print_agent_allows_only_configured_stockarmobile_origins():
 
 def test_network_printer_resolution_rejects_public_and_loopback_addresses(monkeypatch):
     import socket
+    import local_print_agent
+
+    monkeypatch.setattr(
+        local_print_agent,
+        "ALLOWED_PRINTER_HOSTS",
+        frozenset({"8.8.8.8", "127.0.0.1"}),
+    )
+    monkeypatch.setattr(local_print_agent, "ALLOWED_PRINTER_PORTS", frozenset({9100}))
 
     def fake_getaddrinfo(host, port, *, type):
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host, port))]
@@ -119,7 +127,10 @@ def test_network_printer_resolution_rejects_public_and_loopback_addresses(monkey
 
 def test_network_printer_resolution_allows_private_lan_address(monkeypatch):
     import socket
+    import local_print_agent
 
+    monkeypatch.setattr(local_print_agent, "ALLOWED_PRINTER_HOSTS", frozenset({"printer.local"}))
+    monkeypatch.setattr(local_print_agent, "ALLOWED_PRINTER_PORTS", frozenset({9100}))
     monkeypatch.setattr(
         socket,
         "getaddrinfo",
@@ -134,7 +145,10 @@ def test_network_printer_resolution_allows_private_lan_address(monkeypatch):
 
 def test_network_printer_resolution_rejects_invalid_ports(monkeypatch):
     import socket
+    import local_print_agent
 
+    monkeypatch.setattr(local_print_agent, "ALLOWED_PRINTER_HOSTS", frozenset({"printer.local"}))
+    monkeypatch.setattr(local_print_agent, "ALLOWED_PRINTER_PORTS", frozenset({9100}))
     monkeypatch.setattr(
         socket,
         "getaddrinfo",
