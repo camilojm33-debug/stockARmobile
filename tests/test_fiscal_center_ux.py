@@ -213,3 +213,18 @@ def test_fiscal_center_guides_delegated_profiles_without_asking_the_tenant_to_up
     assert "el comercio no debe cargarla." in template.lower()
     assert "el certificado central del operador está validado y vigente" in template.lower()
     assert template.count('modeSelect.addEventListener("change"') == 1
+
+
+
+
+def test_adjustment_note_endpoint_does_not_reference_an_undefined_sale_after_authorization():
+    source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
+    start = source.index("def arca_fiscal_issue_adjustment_note(")
+    end = source.find("\\n@bp.", start)
+    route = source[start:end if end >= 0 else None]
+
+    # Adjustment notes are FiscalDocument records associated with the original
+    # fiscal document. This endpoint must not mutate a Sale object that it never loads.
+    assert "FiscalCreditDebitNoteService.issue(" in route
+    assert "document.status == \"authorized\"" in route
+    assert "sale." not in route
