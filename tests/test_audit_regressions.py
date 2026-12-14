@@ -226,3 +226,18 @@ def test_service_worker_never_caches_private_html_and_namespaces_api_snapshots()
     assert "sameOfflineIdentity(snapshot.identity, identity)" in worker
     assert "if (event.oldVersion > 0 && event.oldVersion < DB_VERSION)" in worker
     assert "event.target.transaction.objectStore(SNAPSHOT_STORE).clear()" in worker
+
+
+
+def test_pos_checkout_is_online_only_until_safe_offline_sale_flow_exists():
+    worker = (REPO_ROOT / "static" / "service-worker.js").read_text(encoding="utf-8")
+    online_only = worker.split("const CHECKOUT_ONLINE_ONLY_PREFIXES = [", 1)[1].split("];", 1)[0]
+    syncable = worker.split("const SYNCABLE_POST_PREFIXES = [", 1)[1].split("];", 1)[0]
+
+    assert "'/ventas/checkout'" in online_only
+    assert "'/ventas/api/checkout'" in online_only
+    assert "'/ventas/checkout'" not in syncable
+    assert "'/ventas/api/checkout'" not in syncable
+    assert "if (CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => url.pathname.startsWith(prefix)))" in worker
+    assert "La caja necesita conexión para registrar la venta." in worker
+    assert "No se registró en el servidor; conservá el carrito" in worker
