@@ -241,3 +241,19 @@ def test_pos_checkout_is_online_only_until_safe_offline_sale_flow_exists():
     assert "if (CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => url.pathname.startsWith(prefix)))" in worker
     assert "La caja necesita conexión para registrar la venta." in worker
     assert "No se registró en el servidor; conservá el carrito" in worker
+
+
+
+def test_sale_detail_distinguishes_arca_cae_from_manual_invoice_mark_and_exposes_action():
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    template = (REPO_ROOT / "templates" / "ventas" / "view.html").read_text(encoding="utf-8")
+
+    assert "latest_fiscal_sale_document = (" in sales
+    assert "latest_fiscal_sale_document=latest_fiscal_sale_document" in sales
+    assert "Autorizado por ARCA" in template
+    assert "Pendiente de CAE" in template
+    assert "Marcado manualmente · CAE no verificado" in template
+    assert "data-fiscal-issue-form" in template
+    assert "url_for('company_billing.arca_fiscal_issue_sale', sale_id=sale.id)" in template
+    assert "Consultar ARCA" in template
+    assert "no se creará una segunda factura" in template
