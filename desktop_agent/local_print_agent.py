@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ipaddress
 import json
 import os
 import socket
@@ -32,7 +33,25 @@ PORT = int(os.getenv("STOCKAR_PRINT_PORT", "8765"))
 DEFAULT_PRINTER = os.getenv("STOCKAR_PRINTER_NAME", "").strip()
 DEFAULT_NETWORK_HOST = os.getenv("STOCKAR_PRINTER_HOST", "").strip()
 DEFAULT_NETWORK_PORT = int(os.getenv("STOCKAR_PRINTER_PORT", "9100"))
+
+_DEFAULT_ALLOWED_ORIGINS = (
+    "https://www.stockarmobile.com",
+    "https://stockarmobile.onrender.com",
+)
+ALLOWED_ORIGINS = frozenset(
+    origin.strip().rstrip("/")
+    for origin in os.getenv(
+        "STOCKAR_PRINT_ALLOWED_ORIGINS",
+        ",".join(_DEFAULT_ALLOWED_ORIGINS),
+    ).split(",")
+    if origin.strip()
+)
 MAX_BODY_BYTES = 256 * 1024
+
+
+def _is_allowed_origin(origin: str | None) -> bool:
+    normalized = (origin or "").strip().rstrip("/")
+    return bool(normalized and normalized in ALLOWED_ORIGINS)
 
 
 def _json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict[str, Any]) -> None:
@@ -40,9 +59,12 @@ def _json_response(handler: BaseHTTPRequestHandler, status: int, payload: dict[s
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(raw)))
-    handler.send_header("Access-Control-Allow-Origin", "*")
-    handler.send_header("Access-Control-Allow-Headers", "Content-Type")
-    handler.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+    origin = (handler.headers.get("Origin") or "").strip().rstrip("/")
+    if _is_allowed_origin(origin):
+        handler.send_header("Access-Control-Allow-Origin", origin)
+        handler.send_header("Vary", "Origin")
+        handler.send_header("Access-Control-Allow-Headers", "Content-Type")
+        handler.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
     handler.end_headers()
     handler.wfile.write(raw)
 
@@ -212,9 +234,64 @@ def _raw_print_windows(printer_name: str, payload: bytes) -> None:
         win32print.ClosePrinter(handle)
 
 
+def _resolve_network_printer_addresses(host: str, port: int):
+    """Resolve only private LAN targets and return the exact addresses to connect to.
+
+    Resolving before connecting prevents a DNS rebinding change between the
+    validation step and the socket connection.
+    """
+    normalized_host = str(host or "").strip()
+    try:
+        normalized_port = int(port)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Puerto de impresora inválido") from exc
+    if not normalized_host or not 1 <= normalized_port <= 65535:
+        raise ValueError("Destino de impresora inválido")
+
+    try:
+        resolved = socket.getaddrinfo(
+            normalized_host,
+            normalized_port,
+            type=socket.SOCK_STREAM,
+        )
+    except OSError as exc:
+        raise ValueError("No se pudo resolver la impresora de red") from exc
+
+    targets = []
+    for family, socktype, protocol, _canonical_name, sockaddr in resolved:
+        try:
+            address = ipaddress.ip_address(sockaddr[0])
+        except ValueError as exc:
+            raise ValueError("La impresora resolvió a una dirección inválida") from exc
+        if (
+            not address.is_private
+            or address.is_loopback
+            or address.is_link_local
+            or address.is_multicast
+            or address.is_unspecified
+            or address.is_reserved
+        ):
+            raise ValueError("Solo se permiten impresoras dentro de una red privada local")
+        targets.append((family, socktype, protocol, sockaddr))
+
+    if not targets:
+        raise ValueError("No se encontró una dirección privada para la impresora")
+    return targets
+
+
 def _raw_print_network(host: str, port: int, payload: bytes) -> None:
-    with socket.create_connection((host, int(port)), timeout=5) as sock:
-        sock.sendall(payload)
+    targets = _resolve_network_printer_addresses(host, port)
+    last_error = None
+    for family, socktype, protocol, sockaddr in targets:
+        try:
+            with socket.socket(family, socktype, protocol) as sock:
+                sock.settimeout(5)
+                sock.connect(sockaddr)
+                sock.sendall(payload)
+                return
+        except OSError as exc:
+            last_error = exc
+    raise OSError("No se pudo conectar con la impresora local") from last_error
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -225,6 +302,9 @@ class Handler(BaseHTTPRequestHandler):
         sys.stdout.flush()
 
     def do_OPTIONS(self) -> None:  # noqa: N802
+        if not _is_allowed_origin(self.headers.get("Origin")):
+            _json_response(self, 403, {"ok": False, "error": "Origen no permitido"})
+            return
         _json_response(self, 204, {})
 
     def do_GET(self) -> None:  # noqa: N802
@@ -246,6 +326,10 @@ class Handler(BaseHTTPRequestHandler):
         _json_response(self, 404, {"ok": False, "error": "Ruta no encontrada"})
 
     def do_POST(self) -> None:  # noqa: N802
+        origin = self.headers.get("Origin")
+        if origin and not _is_allowed_origin(origin):
+            _json_response(self, 403, {"ok": False, "error": "Origen no permitido"})
+            return
         if self.path.rstrip("/") != "/print":
             _json_response(self, 404, {"ok": False, "error": "Ruta no encontrada"})
             return
