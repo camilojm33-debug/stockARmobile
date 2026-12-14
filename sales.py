@@ -1717,6 +1717,18 @@ def view_sale(sale_id):
         issuer_iva_condition_id = int((fiscal_profile or {}).get("iva_condition_id"))
     except (TypeError, ValueError):
         issuer_iva_condition_id = None
+    fiscal_environment = None
+    try:
+        from services.fiscal.connection_service import resolve_connection
+        _tenant, selected_fiscal_profile = resolve_connection(
+            company_id=sale.company_id,
+            require_ready=False,
+        )
+        fiscal_environment = selected_fiscal_profile.environment
+    except Exception:
+        # The sale detail remains available when ARCA is not configured. The
+        # issuance endpoint still performs the authoritative profile checks.
+        fiscal_environment = None
     return render_template(
         "ventas/view.html",
         sale=sale,
@@ -1726,6 +1738,7 @@ def view_sale(sale_id):
         authorized_export_fiscal_document=authorized_export_fiscal_document,
         latest_fiscal_sale_document=latest_fiscal_sale_document,
         issuer_iva_condition_id=issuer_iva_condition_id,
+        fiscal_environment=fiscal_environment,
     )
 
 
