@@ -470,7 +470,7 @@ def _json_dumps(value):
 @bp.route("/")
 @tenant_required
 def index():
-    from app import BranchStock, Client, Company, Product, Sale, db, scope_query_to_company
+    from app import BranchStock, Client, Company, FiscalDocument, Product, Sale, db, scope_query_to_company
 
     from stockarmobile.branch_context import get_active_branch_id
     branch_id = get_active_branch_id()
@@ -543,6 +543,18 @@ def index():
     quote_cart_prefill = _pop_quote_cart_prefill()
     total_sales_amount = _sale_accessible_query(db.session.query(db.func.coalesce(db.func.sum(Sale.total_amount), 0)), Sale).scalar() or 0
     sales = _sale_accessible_query(Sale.query.options(selectinload(Sale.client)), Sale).order_by(Sale.date.desc()).limit(20).all()
+    sale_ids = [int(sale.id) for sale in sales]
+    sale_fiscal_status_by_id = {}
+    if sale_ids and company is not None:
+        fiscal_rows = FiscalDocument.query.filter(
+            FiscalDocument.company_id == company.id,
+            FiscalDocument.source_type == "sale",
+            FiscalDocument.source_id.in_(sale_ids),
+        ).order_by(FiscalDocument.id.asc()).all()
+        for fiscal_row in fiscal_rows:
+            # Keep the latest fiscal attempt for each sale. A commercial
+            # legacy flag alone is never treated as proof of CAE authorization.
+            sale_fiscal_status_by_id[int(fiscal_row.source_id)] = fiscal_row
     company_preferences = {}
     try:
         company_preferences = json.loads(getattr(company, "preferences_json", None) or "{}") if company else {}
@@ -563,6 +575,7 @@ def index():
         quick_price_lists=quick_price_lists,
         can_assign_wholesale_client=can_assign_wholesale_client,
         sales=sales,
+        sale_fiscal_status_by_id=sale_fiscal_status_by_id,
         total_sales=total_sales_amount,
         company_name=(company.name if company else "Mi comercio"),
         qr_payment_image_url=qr_payment_image_url,
