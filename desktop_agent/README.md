@@ -31,10 +31,13 @@ Variables de entorno:
 - `STOCKAR_PRINTER_NAME=Nombre exacto de Windows`
 - `STOCKAR_PRINTER_HOST=192.168.1.50`
 - `STOCKAR_PRINTER_PORT=9100`
+- `STOCKAR_PRINT_ALLOWED_ORIGINS=https://www.stockarmobile.com,https://stockarmobile.onrender.com` (lista separada por comas; reemplazala si usás otro dominio).
 
 ## Seguridad
 
 El agente escucha solo en `127.0.0.1` por defecto. No debe exponerse directamente a Internet.
+Las solicitudes de navegador solo reciben CORS desde `STOCKAR_PRINT_ALLOWED_ORIGINS`; el valor predeterminado contiene los dominios oficiales de StockArMobile. Para dominios propios, configurá la lista explícitamente.
+Las impresoras Ethernet deben resolver a direcciones IP privadas de la LAN. Se rechazan destinos públicos, loopback, link-local y puertos inválidos, y la conexión usa la dirección exacta que fue validada.
 
 ## Ejemplo de impresión
 
