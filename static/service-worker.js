@@ -553,6 +553,31 @@ async function flushQueue(identityInput) {
       await broadcastSyncProgress();
       continue;
     }
+    // Retire checkouts queued by older service-worker versions. They must not
+    // be replayed in the background because a cashier may already have
+    // reconciled the sale or payment through another channel.
+    let queuedPathname = '';
+    try {
+      queuedPathname = new URL(item.url, self.location.origin).pathname;
+    } catch (_) {
+      queuedPathname = '';
+    }
+    if (CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => queuedPathname.startsWith(prefix))) {
+      await dbPut(REQUEST_STORE, {
+        ...item,
+        status: 'needs_attention',
+        attentionReason: 'checkout_requires_online',
+        lastAttemptAt: nowIso(),
+      });
+      await updateMeta(
+        LAST_ERROR_KEY,
+        'Hay un checkout encolado por una versión anterior. No se enviará automáticamente para evitar una venta duplicada; revisá la operación y conciliá el estado antes de volver a cargarla.',
+      );
+      syncState.errorCount += 1;
+      syncState.progress = syncState.totalCount > 0 ? Math.round(((syncState.syncedCount + syncState.errorCount) / syncState.totalCount) * 100) : 100;
+      await broadcastSyncProgress();
+      continue;
+    }
     const latestIdentity = normalizeOfflineIdentity(await readMetaValue(ACTIVE_IDENTITY_KEY, null));
     if (!sameOfflineIdentity(latestIdentity, currentIdentity)) {
       // Stop a running batch as soon as a logout or user-switch is observed.
