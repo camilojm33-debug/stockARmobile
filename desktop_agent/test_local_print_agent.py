@@ -145,3 +145,23 @@ def test_network_printer_resolution_rejects_invalid_ports(monkeypatch):
 
     with pytest.raises(ValueError, match="Destino de impresora inválido"):
         _resolve_network_printer_addresses("printer.local", 70000)
+
+def test_network_printer_requires_explicit_local_allowlist(monkeypatch):
+    import socket
+    import local_print_agent
+
+    monkeypatch.setattr(local_print_agent, "ALLOWED_PRINTER_HOSTS", frozenset({"192.168.1.50"}))
+    monkeypatch.setattr(local_print_agent, "ALLOWED_PRINTER_PORTS", frozenset({9100}))
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, *, type: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.50", port))
+        ],
+    )
+
+    assert _resolve_network_printer_addresses("192.168.1.50", 9100)
+    with pytest.raises(ValueError, match="lista local"):
+        _resolve_network_printer_addresses("192.168.1.51", 9100)
+    with pytest.raises(ValueError, match="puerto"):
+        _resolve_network_printer_addresses("192.168.1.50", 9200)
