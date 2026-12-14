@@ -7369,9 +7369,8 @@ def arca_fiscal_issue_adjustment_note(original_document_id):
             idempotency_token=payload.get("idempotency_key"),
             confirm_no_external_adjustments=payload.get("confirm_no_external_adjustments") is True,
         )
-        if document.status == "authorized" and not sale.comprobante_emitido:
-            sale.comprobante_emitido = True
-            db.session.commit()
+        # La nota es un FiscalDocument independiente vinculado al comprobante original.
+        # No se debe mutar una variable Sale que no forma parte de este flujo.
         return jsonify({
             "success": document.status == "authorized",
             "status": document.status,
