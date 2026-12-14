@@ -89,3 +89,38 @@ def test_build_ticket_includes_originating_branch_details_and_footer():
     assert "WhatsApp: 3624222222" in decoded
     assert "Web: www.comercio.test" in decoded
     assert "Gracias por comprar en Sucursal Norte" in decoded
+
+
+def test_print_agent_allows_only_configured_browser_origins():
+    from local_print_agent import _origin_allowed
+
+    assert _origin_allowed("https://www.stockarmobile.com")
+    assert _origin_allowed("https://stockarmobile.com")
+    assert not _origin_allowed("https://attacker.example")
+    assert _origin_allowed(None)  # local command-line diagnostics
+
+
+def test_network_printer_target_rejects_public_hosts_and_unapproved_ports(monkeypatch):
+    import pytest
+    import local_print_agent as agent
+
+    monkeypatch.setattr(agent, "DEFAULT_NETWORK_HOST", "")
+    monkeypatch.setattr(agent, "ALLOWED_NETWORK_PORTS", frozenset({9100}))
+
+    assert agent._validate_network_printer_target("192.168.1.50", 9100) == ("192.168.1.50", 9100)
+    with pytest.raises(ValueError, match="IP privada"):
+        agent._validate_network_printer_target("8.8.8.8", 9100)
+    with pytest.raises(ValueError, match="no está autorizado"):
+        agent._validate_network_printer_target("192.168.1.50", 22)
+
+
+def test_network_printer_target_respects_agent_specific_host_allowlist(monkeypatch):
+    import pytest
+    import local_print_agent as agent
+
+    monkeypatch.setattr(agent, "DEFAULT_NETWORK_HOST", "192.168.1.50")
+    monkeypatch.setattr(agent, "ALLOWED_NETWORK_PORTS", frozenset({9100}))
+
+    assert agent._validate_network_printer_target("192.168.1.50", 9100) == ("192.168.1.50", 9100)
+    with pytest.raises(ValueError, match="no coincide"):
+        agent._validate_network_printer_target("192.168.1.51", 9100)
