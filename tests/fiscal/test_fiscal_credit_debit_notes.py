@@ -217,3 +217,19 @@ def test_adjustment_note_ui_is_admin_and_homologation_scoped():
     assert "reason_code" in template
     assert "confirm_no_external_adjustments" in template
     assert "Emitir nota en homologación" in template
+
+
+
+def test_adjustment_note_route_does_not_mutate_an_unloaded_original_sale():
+    from pathlib import Path
+
+    source = Path("company_billing.py").read_text(encoding="utf-8")
+    route = source.split("def arca_fiscal_issue_adjustment_note(", 1)[1].split(
+        "\n@bp.", 1
+    )[0]
+
+    # The authorized note is persisted as its own FiscalDocument. The route
+    # intentionally does not reference a Sale that it never loaded.
+    assert "FiscalCreditDebitNoteService.issue(" in route
+    assert "sale.comprobante_emitido" not in route
+    assert "fiscal_document_id" in route
