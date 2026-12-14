@@ -42,7 +42,7 @@ INVOICE_DATE = _invoice_date()
 QUOTE_DATE = _quote_date()
 
 
-def _setup_export_connection():
+def _setup_export_connection(environment="homologacion"):
     company = Company(
         name="Proveedor de servicios WSFEX QA",
         active=True,
@@ -58,7 +58,7 @@ def _setup_export_connection():
     connection = FiscalConnection(
         company_id=company.id,
         mode="own",
-        environment="homologacion",
+        environment=environment,
         issuer_cuit=ISSUER_CUIT,
         status="ready",
     )
@@ -424,3 +424,30 @@ def test_export_authorization_keeps_unknown_attempt_blocked_when_consultation_fa
             wsfex_client_factory=lambda environment: client,
         )
     assert client.request_count == 1
+
+
+
+def test_production_wsfex_blocks_foreign_currency_until_bna_rate_is_verified():
+    company, connection = _setup_export_connection(environment="produccion")
+    payload = _sale_payload(company)
+
+    with pytest.raises(
+        FiscalAuthorizationError,
+        match="bloqueada en producción hasta verificar automáticamente",
+    ):
+        FiscalExportAuthorizationService.authorize(
+            db.session,
+            company_id=company.id,
+            connection_id=connection.id,
+            pos_number=9,
+            payload=payload,
+            idempotency_key="prod-wsfex-bna-rate-gate-001",
+            source_type="sale",
+            source_id=5501,
+            branch_id=None,
+        )
+
+    assert FiscalDocument.query.filter_by(
+        company_id=company.id,
+        idempotency_key="prod-wsfex-bna-rate-gate-001",
+    ).first() is None
