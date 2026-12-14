@@ -416,6 +416,28 @@ class FiscalExportAuthorizationService:
                     "con el punto de venta correspondiente; el flujo WSFEXv1/FEEWS de StockArMobile no se utilizará."
                 )
 
+        # For production exports in foreign currency, the current workflow
+        # accepts a manually supplied Banco Nación rate but does not yet
+        # independently verify it against an authoritative historical source.
+        # Fail closed for new authorizations; existing pending/unknown attempts
+        # must still be reconciled using their immutable original payload.
+        requested_cmp = payload.get("Cmp") if isinstance(payload, dict) else None
+        requested_currency = (
+            str(requested_cmp.get("Moneda_Id") or "").strip().upper()
+            if isinstance(requested_cmp, dict) else ""
+        )
+        is_pending_reconciliation = bool(existing and existing.status in {"pending", "unknown"})
+        if (
+            connection.environment == "produccion"
+            and requested_currency not in {"", "PES"}
+            and not is_pending_reconciliation
+        ):
+            raise FiscalAuthorizationError(
+                "La emisión WSFEX en moneda extranjera está bloqueada en producción hasta verificar "
+                "automáticamente el tipo vendedor divisa del Banco Nación del día hábil aplicable. "
+                "No se envió el comprobante a ARCA. La conciliación de intentos previos sigue habilitada."
+            )
+
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         ticket = get_or_refresh_ticket(
             db_session,
