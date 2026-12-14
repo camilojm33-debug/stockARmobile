@@ -97,9 +97,10 @@
       const quoteCodes = new Set(quotes.map((row) =>
         String(row.Mon_Id || "").toUpperCase()
       ));
+      const production = String(form.dataset.environment || "").toLowerCase() === "produccion";
       const eligibleCurrencies = (data.currencies || []).filter((row) => {
         const code = String(row.Mon_Id || "").toUpperCase();
-        return code === "PES" || quoteCodes.has(code);
+        return production ? code === "PES" : code === "PES" || quoteCodes.has(code);
       });
       fill(currency, eligibleCurrencies, "Mon_Id", "Mon_Ds", "Seleccionar moneda…");
 
@@ -109,14 +110,19 @@
       fill(byId("factura-e-language"), data.languages || [],
         "Idi_Id", "Idi_Ds", "Seleccionar idioma…");
 
-      const preferred = eligibleCurrencies.find((row) =>
+      const preferred = (production ? null : eligibleCurrencies.find((row) =>
         String(row.Mon_Id).toUpperCase() === "USD"
-      ) || eligibleCurrencies.find((row) =>
+      )) || eligibleCurrencies.find((row) =>
         String(row.Mon_Id).toUpperCase() === "PES"
       );
       if (preferred) currency.value = preferred.Mon_Id;
       syncCurrencyRate();
-      setFeedback("Catálogos actualizados desde WSFEXv1. Verificá moneda, fecha y cotización.", false);
+      setFeedback(
+        production
+          ? "Catálogo actualizado. En producción se permite PES hasta contar con validación automática de la cotización Banco Nación."
+          : "Catálogos actualizados desde WSFEXv1. Verificá moneda, fecha y cotización Banco Nación.",
+        false
+      );
       return true;
     } catch (error) {
       setFeedback(error.message || "No se pudieron consultar los catálogos.", true);

@@ -470,7 +470,7 @@ def _json_dumps(value):
 @bp.route("/")
 @tenant_required
 def index():
-    from app import BranchStock, Client, Company, Product, Sale, db, scope_query_to_company
+    from app import BranchStock, Client, Company, FiscalDocument, Product, Sale, db, scope_query_to_company
 
     from stockarmobile.branch_context import get_active_branch_id
     branch_id = get_active_branch_id()
@@ -543,6 +543,18 @@ def index():
     quote_cart_prefill = _pop_quote_cart_prefill()
     total_sales_amount = _sale_accessible_query(db.session.query(db.func.coalesce(db.func.sum(Sale.total_amount), 0)), Sale).scalar() or 0
     sales = _sale_accessible_query(Sale.query.options(selectinload(Sale.client)), Sale).order_by(Sale.date.desc()).limit(20).all()
+    sale_ids = [int(sale.id) for sale in sales]
+    sale_fiscal_status_by_id = {}
+    if sale_ids and company is not None:
+        fiscal_rows = FiscalDocument.query.filter(
+            FiscalDocument.company_id == company.id,
+            FiscalDocument.source_type == "sale",
+            FiscalDocument.source_id.in_(sale_ids),
+        ).order_by(FiscalDocument.id.asc()).all()
+        for fiscal_row in fiscal_rows:
+            # Keep the latest fiscal attempt for each sale. A commercial
+            # legacy flag alone is never treated as proof of CAE authorization.
+            sale_fiscal_status_by_id[int(fiscal_row.source_id)] = fiscal_row
     company_preferences = {}
     try:
         company_preferences = json.loads(getattr(company, "preferences_json", None) or "{}") if company else {}
@@ -563,6 +575,7 @@ def index():
         quick_price_lists=quick_price_lists,
         can_assign_wholesale_client=can_assign_wholesale_client,
         sales=sales,
+        sale_fiscal_status_by_id=sale_fiscal_status_by_id,
         total_sales=total_sales_amount,
         company_name=(company.name if company else "Mi comercio"),
         qr_payment_image_url=qr_payment_image_url,
@@ -1648,11 +1661,37 @@ def _create_sale_from_items(items, data, json_response=False, *, trusted_line_sn
 @bp.route("/success/<int:sale_id>")
 @tenant_required
 def success(sale_id):
-    from app import Sale, SaleItem, scope_query_to_company
+    from app import FiscalDocument, Sale, SaleItem, scope_query_to_company
 
     sale = _sale_accessible_query(Sale.query.options(selectinload(Sale.items).selectinload(SaleItem.product)), Sale).filter(Sale.id == sale_id).first_or_404()
+    latest_fiscal_sale_document = (
+        FiscalDocument.query.filter_by(
+            company_id=sale.company_id,
+            source_type="sale",
+            source_id=sale.id,
+        )
+        .order_by(FiscalDocument.id.desc())
+        .first()
+    )
+    authorized_fiscal_sale_document = (
+        FiscalDocument.query.filter_by(
+            company_id=sale.company_id,
+            source_type="sale",
+            source_id=sale.id,
+            status="authorized",
+        )
+        .order_by(FiscalDocument.id.desc())
+        .first()
+    )
     ticket_html = _ticket_text(sale)
-    return render_template("ventas/success.html", sale=sale, ticket_html=ticket_html, pdf_url=url_for("qr_labels.generate_pdf_ticket", sale_id=sale.id))
+    return render_template(
+        "ventas/success.html",
+        sale=sale,
+        ticket_html=ticket_html,
+        pdf_url=url_for("qr_labels.generate_pdf_ticket", sale_id=sale.id),
+        latest_fiscal_sale_document=latest_fiscal_sale_document,
+        authorized_fiscal_sale_document=authorized_fiscal_sale_document,
+    )
 
 
 @bp.route("/<int:sale_id>")
@@ -1674,6 +1713,15 @@ def view_sale(sale_id):
         source_id=sale.id,
         status="authorized",
     ).order_by(FiscalDocument.id.desc()).first()
+    latest_fiscal_sale_document = (
+        FiscalDocument.query.filter_by(
+            company_id=sale.company_id,
+            source_type="sale",
+            source_id=sale.id,
+        )
+        .order_by(FiscalDocument.id.desc())
+        .first()
+    )
     from services.business_billing_service import BusinessBillingService
     billing_company = Company.query.filter_by(id=sale.company_id).first()
     billing_config = BusinessBillingService.load_config(billing_company) if billing_company else {}
@@ -1682,6 +1730,18 @@ def view_sale(sale_id):
         issuer_iva_condition_id = int((fiscal_profile or {}).get("iva_condition_id"))
     except (TypeError, ValueError):
         issuer_iva_condition_id = None
+    fiscal_environment = None
+    try:
+        from services.fiscal.connection_service import resolve_connection
+        _tenant, selected_fiscal_profile = resolve_connection(
+            company_id=sale.company_id,
+            require_ready=False,
+        )
+        fiscal_environment = selected_fiscal_profile.environment
+    except Exception:
+        # The sale detail remains available when ARCA is not configured. The
+        # issuance endpoint still performs the authoritative profile checks.
+        fiscal_environment = None
     return render_template(
         "ventas/view.html",
         sale=sale,
@@ -1689,7 +1749,9 @@ def view_sale(sale_id):
         modification_history=modification_history,
         clients=clients,
         authorized_export_fiscal_document=authorized_export_fiscal_document,
+        latest_fiscal_sale_document=latest_fiscal_sale_document,
         issuer_iva_condition_id=issuer_iva_condition_id,
+        fiscal_environment=fiscal_environment,
     )
 
 

@@ -21,12 +21,14 @@ const STATIC_ASSETS = [
   '/static/images/branding/splash.png'
 ];
 const API_CACHE_PREFIXES = ['/productos/api/products', '/clientes/api/clients', '/ventas/api/recent', '/api/search', '/sucursales/api/productos-transferencia'];
-const SYNCABLE_POST_PREFIXES = [
+const CHECKOUT_ONLINE_ONLY_PREFIXES = [
   '/ventas/checkout',
+  '/ventas/api/checkout',
+];
+const SYNCABLE_POST_PREFIXES = [
   '/ventas/edit/',
   '/ventas/delete/',
   '/ventas/view/',
-  '/ventas/api/checkout',
   '/ventas/api/mp-qr/create',
   '/ventas/api/mp-qr/finalize',
   '/productos/add',
@@ -321,6 +323,22 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET') {
+    // El checkout no se confirma en segundo plano: una venta de caja debe
+    // recibir respuesta del servidor. Hasta contar con un flujo offline que
+    // gestione pagos, stock y conciliación, no se debe encolar silenciosamente.
+    if (CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => url.pathname.startsWith(prefix))) {
+      event.respondWith((async () => {
+        try {
+          return await fetch(request.clone());
+        } catch (error) {
+          return offlineJsonError(
+            'La caja necesita conexión para registrar la venta. No pudimos confirmar si el servidor la registró; conservá el carrito y verificá el historial antes de reintentar.',
+            503,
+          );
+        }
+      })());
+      return;
+    }
     if (ONLINE_NAVIGATION_POST_PREFIXES.some(prefix => url.pathname.startsWith(prefix))) {
       return;
     }
@@ -530,6 +548,31 @@ async function flushQueue(identityInput) {
   for (const item of queued) {
     syncState.currentOperation = item.operationType || item.url;
     if (item.status === 'needs_attention') {
+      syncState.errorCount += 1;
+      syncState.progress = syncState.totalCount > 0 ? Math.round(((syncState.syncedCount + syncState.errorCount) / syncState.totalCount) * 100) : 100;
+      await broadcastSyncProgress();
+      continue;
+    }
+    // Retire checkouts queued by older service-worker versions. They must not
+    // be replayed in the background because a cashier may already have
+    // reconciled the sale or payment through another channel.
+    let queuedPathname = '';
+    try {
+      queuedPathname = new URL(item.url, self.location.origin).pathname;
+    } catch (_) {
+      queuedPathname = '';
+    }
+    if (CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => queuedPathname.startsWith(prefix))) {
+      await dbPut(REQUEST_STORE, {
+        ...item,
+        status: 'needs_attention',
+        attentionReason: 'checkout_requires_online',
+        lastAttemptAt: nowIso(),
+      });
+      await updateMeta(
+        LAST_ERROR_KEY,
+        'Hay un checkout encolado por una versión anterior. No se enviará automáticamente para evitar una venta duplicada; revisá la operación y conciliá el estado antes de volver a cargarla.',
+      );
       syncState.errorCount += 1;
       syncState.progress = syncState.totalCount > 0 ? Math.round(((syncState.syncedCount + syncState.errorCount) / syncState.totalCount) * 100) : 100;
       await broadcastSyncProgress();

@@ -344,8 +344,12 @@ class FiscalExportAuthorizationService:
             raise FiscalAuthorizationError("Se requiere una clave de idempotencia de hasta 128 caracteres.")
         if not source_type or source_id is None:
             raise FiscalAuthorizationError("La Factura E debe quedar vinculada a una operación de origen.")
+        # First resolve ownership and fiscal identity without applying the
+        # production switch. This lets the explicit fail-closed WSFEX currency
+        # guard below reject unsupported new exports before any credential or
+        # WSAA work is attempted.
         company, connection = resolve_connection(
-            company_id=company_id, connection_id=connection_id, require_ready=True
+            company_id=company_id, connection_id=connection_id, require_ready=False
         )
         if connection.environment not in {"homologacion", "produccion"}:
             raise FiscalConfigurationError("El ambiente WSFEXv1 no es válido.")
@@ -416,6 +420,33 @@ class FiscalExportAuthorizationService:
                     "con el punto de venta correspondiente; el flujo WSFEXv1/FEEWS de StockArMobile no se utilizará."
                 )
 
+        # For production exports in foreign currency, the current workflow
+        # accepts a manually supplied Banco Nación rate but does not yet
+        # independently verify it against an authoritative historical source.
+        # Fail closed for new authorizations; existing pending/unknown attempts
+        # must still be reconciled using their immutable original payload.
+        requested_cmp = payload.get("Cmp") if isinstance(payload, dict) else None
+        requested_currency = (
+            str(requested_cmp.get("Moneda_Id") or "").strip().upper()
+            if isinstance(requested_cmp, dict) else ""
+        )
+        is_pending_reconciliation = bool(existing and existing.status in {"pending", "unknown"})
+        if (
+            connection.environment == "produccion"
+            and requested_currency not in {"", "PES"}
+            and not is_pending_reconciliation
+        ):
+            raise FiscalAuthorizationError(
+                "La emisión WSFEX en moneda extranjera está bloqueada en producción hasta verificar "
+                "automáticamente el tipo vendedor divisa del Banco Nación del día hábil aplicable. "
+                "No se envió el comprobante a ARCA ni se creó un intento fiscal."
+            )
+
+        # All other authorization paths must still satisfy the normal
+        # readiness/production gate and have valid credentials.
+        company, connection = resolve_connection(
+            company_id=company_id, connection_id=connection.id, require_ready=True
+        )
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
         ticket = get_or_refresh_ticket(
             db_session,

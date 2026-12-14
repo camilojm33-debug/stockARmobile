@@ -13,7 +13,17 @@
           {% if sale.requiere_comprobante %}
           <div class="mt-2 d-flex flex-wrap gap-2 align-items-center">
             <span class="badge text-bg-info">Solicita {{ (sale.tipo_comprobante or 'comprobante')|replace('_', ' ')|title }}</span>
-            <span class="badge {{ 'text-bg-success' if (sale.comprobante_emitido or authorized_export_fiscal_document) else 'text-bg-warning' }}">{{ 'Emitido' if (sale.comprobante_emitido or authorized_export_fiscal_document) else 'Pendiente' }}</span>
+            {% if authorized_export_fiscal_document %}
+            <span class="badge text-bg-success">Autorizado por ARCA</span>
+            {% elif latest_fiscal_sale_document and latest_fiscal_sale_document.status in ['pending', 'unknown'] %}
+            <span class="badge text-bg-warning">Pendiente de confirmación ARCA</span>
+            {% elif latest_fiscal_sale_document and latest_fiscal_sale_document.status == 'rejected' %}
+            <span class="badge text-bg-danger">Rechazado por ARCA</span>
+            {% elif sale.comprobante_emitido %}
+            <span class="badge text-bg-secondary">Marcado manualmente · CAE no verificado</span>
+            {% else %}
+            <span class="badge text-bg-warning">Pendiente de CAE</span>
+            {% endif %}
             {% if sale.observacion_comprobante %}
             <span class="small text-muted">{{ sale.observacion_comprobante }}</span>
             {% endif %}
@@ -27,10 +37,10 @@
           {% if current_user.role == 'admin' %}
           <a class="btn btn-primary w-100 w-md-auto" href="{{ url_for('sales.edit', sale_id=sale.id) }}"><i class="bi bi-pencil-square me-1"></i>Editar venta</a>
           {% endif %}
-          {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.tipo_comprobante != 'factura_e' %}
+          {% if sale.requiere_comprobante and not sale.comprobante_emitido and not latest_fiscal_sale_document and not authorized_export_fiscal_document and sale.tipo_comprobante != 'factura_e' %}
           <form class="w-100 w-md-auto" method="post" action="{{ url_for('sales.mark_comprobante_issued', sale_id=sale.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button class="btn btn-success w-100" type="submit"><i class="bi bi-check2-circle me-1"></i>Marcar como comprobante emitido</button>
+            <button class="btn btn-outline-secondary w-100" type="submit" title="Solo registra una emisión externa/manual; no solicita ni verifica un CAE."><i class="bi bi-check2-circle me-1"></i>Registrar emisión manual (sin CAE)</button>
           </form>
           {% endif %}
           {% if authorized_export_fiscal_document %}
@@ -52,7 +62,47 @@
         </div>
       </div>
 
-      {% if sale.requiere_comprobante and not sale.comprobante_emitido and sale.tipo_comprobante != 'factura_e' and current_user.role == 'admin' %}
+      {% if sale.requiere_comprobante and sale.tipo_comprobante != 'factura_e' and current_user.role == 'admin' %}
+      {% if authorized_export_fiscal_document %}
+      <div class="alert alert-success mt-3 mb-4">
+        <div class="fw-semibold">Comprobante autorizado por ARCA · {{ 'Homologación' if authorized_export_fiscal_document.environment == 'homologacion' else 'Producción' }}</div>
+        <p class="small mb-0">La autorización fiscal está confirmada en el ambiente indicado y el PDF fiscal está disponible arriba. La venta no debe volver a emitirse.</p>
+      </div>
+      {% elif sale.comprobante_emitido %}
+      <div class="alert alert-warning mt-3 mb-4">
+        <div class="fw-semibold">Emisión registrada manualmente</div>
+        <p class="small mb-0">Esta marca no acredita un CAE ni una autorización de ARCA. Verificá el comprobante en ARCA antes de realizar otra emisión.</p>
+      </div>
+      {% else %}
+      <section class="card border-primary-subtle shadow-sm mt-3 mb-4" id="arca-sale-issue-panel">
+        <div class="card-body">
+          <span class="badge text-bg-primary mb-2">ARCA · WSFEv1</span>
+          <h2 class="h5 fw-bold mb-1">Comprobante fiscal de esta venta</h2>
+          {% if latest_fiscal_sale_document and latest_fiscal_sale_document.status in ['pending', 'unknown'] %}
+          <p class="small text-warning-emphasis">Hay un intento cuyo resultado todavía no está confirmado. Consultá ARCA con el mismo intento; no generes otro comprobante.</p>
+          {% elif latest_fiscal_sale_document and latest_fiscal_sale_document.status == 'rejected' %}
+          <p class="small text-danger">El último intento fue rechazado. Consultá las observaciones del documento y corregí los datos fiscales antes de crear un nuevo intento. Este botón no reenvía un comprobante rechazado.</p>
+          <p class="small text-muted mb-0">El sistema conserva el rechazo anterior para auditoría y no repite la misma clave de idempotencia.</p>
+          {% else %}
+          <p class="small text-muted">Elegir Factura en caja registra la solicitud comercial, pero no obtiene por sí solo un CAE. Emití desde aquí y verificá que ARCA autorice el comprobante.</p>
+          {% endif %}
+          {% if not latest_fiscal_sale_document or latest_fiscal_sale_document.status in ['pending', 'unknown'] %}
+          <form data-fiscal-issue-form
+                data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_sale', sale_id=sale.id) }}"
+                data-fiscal-csrf="{{ csrf_token() }}"
+                data-fiscal-status="{{ latest_fiscal_sale_document.status if latest_fiscal_sale_document else '' }}">
+            <button class="btn btn-primary" type="submit">
+              {% if latest_fiscal_sale_document and latest_fiscal_sale_document.status in ['pending', 'unknown'] %}Consultar ARCA{% else %}Emitir CAE en ARCA{% endif %}
+            </button>
+            <span class="small text-muted ms-2" data-fiscal-issue-feedback role="status" aria-live="polite"></span>
+          </form>
+          {% endif %}
+        </div>
+      </section>
+      {% endif %}
+      {% endif %}
+
+      {% if sale.requiere_comprobante and not sale.comprobante_emitido and not latest_fiscal_sale_document and not authorized_export_fiscal_document and sale.tipo_comprobante != 'factura_e' and current_user.role == 'admin' %}
       <div class="alert alert-info mt-3 mb-4">
         <div class="fw-semibold mb-1">Cliente y datos fiscales del receptor</div>
         <p class="small mb-2">
@@ -105,14 +155,21 @@
           <span class="badge text-bg-primary mb-2">ARCA · WSFEXv1</span>
           <h2 class="h5 fw-bold mb-1">Completar Factura E · Exportación de servicios</h2>
           <p class="text-muted small">Esta etapa admite exportación de servicios (Tipo de exportación 2). No emite Factura E de bienes ni notas de exportación.</p>
-          <div class="alert alert-info small">
-            La venta está expresada en pesos. Para moneda extranjera, ingresá el tipo vendedor divisa del Banco Nación del día hábil anterior a la fecha del comprobante. La cotización de referencia de ARCA sirve para controlar el rango, no reemplaza la cotización del Banco Nación. Verificá feriados y días no laborables.
+          {% if fiscal_environment == 'produccion' %}
+          <div class="alert alert-warning small">
+            En producción, las monedas extranjeras están bloqueadas temporalmente porque StockArMobile todavía no verifica automáticamente el tipo vendedor divisa del Banco Nación del día hábil aplicable. Para evitar un comprobante con cotización incorrecta, por ahora solo se ofrecerá PES.
           </div>
+          {% else %}
+          <div class="alert alert-info small">
+            Para moneda extranjera, ingresá el tipo vendedor divisa del Banco Nación del día hábil anterior a la fecha del comprobante. La cotización de referencia de ARCA sirve para controlar el rango, no reemplaza la cotización del Banco Nación. Verificá feriados y días no laborables. Esta validación manual se mantiene solo para homologación.
+          </div>
+          {% endif %}
           <form id="factura-e-form"
                 data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_export_sale', sale_id=sale.id) }}"
                 data-params-url="{{ url_for('company_billing.arca_fiscal_export_parameters') }}"
                 data-csrf="{{ csrf_token() }}"
-                data-sale-date="{{ sale.date.strftime('%Y-%m-%d') if sale.date else '' }}">
+                data-sale-date="{{ sale.date.strftime('%Y-%m-%d') if sale.date else '' }}"
+                data-environment="{{ fiscal_environment or '' }}">
             <div class="row g-3">
               <div class="col-md-6"><label class="form-label" for="factura-e-buyer-name">Nombre / razón social del comprador exterior</label><input class="form-control" id="factura-e-buyer-name" maxlength="200" required></div>
               <div class="col-md-6"><label class="form-label" for="factura-e-buyer-tax-id">Identificación fiscal extranjera</label><input class="form-control" id="factura-e-buyer-tax-id" maxlength="50" required></div>
@@ -216,6 +273,69 @@
 {% endblock %}
 
 {% block extra_js %}
+{% if sale.requiere_comprobante and sale.tipo_comprobante != 'factura_e' and not authorized_export_fiscal_document and not sale.comprobante_emitido and current_user.role == 'admin' %}
+<script>
+document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = form.querySelector("button[type='submit']");
+    const feedback = form.querySelector("[data-fiscal-issue-feedback]");
+    const pending = ["pending", "unknown"].includes(String(form.dataset.fiscalStatus || "").toLowerCase());
+    const prompt = pending
+      ? "El intento ya existe. Se consultará su resultado; no se creará una segunda factura. ¿Continuar?"
+      : "Se solicitará un CAE a ARCA para esta venta. ¿Continuar?";
+    if (!window.confirm(prompt)) return;
+    const originalLabel = button.textContent.trim();
+    button.disabled = true;
+    button.textContent = pending ? "Consultando ARCA…" : "Solicitando CAE…";
+    if (feedback) feedback.textContent = "Procesando…";
+    try {
+      const response = await fetch(form.dataset.fiscalUrl, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "X-CSRFToken": form.dataset.fiscalCsrf,
+          "X-CSRF-Token": form.dataset.fiscalCsrf,
+          "Accept": "application/json"
+        }
+      });
+      const data = await response.json();
+      if (data.status === "unknown" || data.status === "pending" || response.status === 202) {
+        const message = data.error || data.message || "ARCA todavía no confirmó el resultado. Consultá nuevamente; no repitas una emisión nueva.";
+        if (feedback) feedback.textContent = message;
+        alert(message);
+        form.dataset.fiscalStatus = data.status || "unknown";
+        button.textContent = "Consultar ARCA";
+      } else if (data.success) {
+        alert("ARCA autorizó el comprobante. CAE: " + (data.cae || "no informado") + (data.cae_due_date ? "\nVencimiento CAE: " + data.cae_due_date : ""));
+        window.location.reload();
+      } else {
+        const message = data.error || data.message || "ARCA no autorizó el comprobante. Revisá el estado fiscal antes de volver a intentar.";
+        if (feedback) feedback.textContent = message;
+        alert(message);
+        if (data.status === "rejected") {
+          form.dataset.fiscalStatus = "rejected";
+          button.disabled = true;
+          button.textContent = "Rechazado · revisar observaciones";
+          if (feedback) feedback.textContent = "El intento fue rechazado y queda registrado. Corregí los datos antes de generar un nuevo intento.";
+        }
+      }
+    } catch (error) {
+      const message = "No se pudo confirmar la respuesta. El resultado puede ser indeterminado: consultá el estado fiscal antes de volver a emitir.";
+      if (feedback) feedback.textContent = message;
+      alert(message);
+      form.dataset.fiscalStatus = "unknown";
+      button.textContent = "Consultar ARCA";
+    } finally {
+      if (form.dataset.fiscalStatus !== "rejected") button.disabled = false;
+      if (button.textContent === "Solicitando CAE…" || button.textContent === "Consultando ARCA…") {
+        button.textContent = originalLabel;
+      }
+    }
+  });
+});
+</script>
+{% endif %}
 {% if sale.requiere_comprobante and sale.tipo_comprobante == 'factura_e' and not sale.comprobante_emitido and current_user.role == 'admin' %}
 <script src="{{ url_for('static', filename='assets/js/fiscal-export-invoice.js') }}" defer></script>
 {% endif %}

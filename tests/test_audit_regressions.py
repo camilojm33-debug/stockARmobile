@@ -226,3 +226,104 @@ def test_service_worker_never_caches_private_html_and_namespaces_api_snapshots()
     assert "sameOfflineIdentity(snapshot.identity, identity)" in worker
     assert "if (event.oldVersion > 0 && event.oldVersion < DB_VERSION)" in worker
     assert "event.target.transaction.objectStore(SNAPSHOT_STORE).clear()" in worker
+
+
+
+def test_pos_checkout_is_online_only_until_safe_offline_sale_flow_exists():
+    worker = (REPO_ROOT / "static" / "service-worker.js").read_text(encoding="utf-8")
+    online_only = worker.split("const CHECKOUT_ONLINE_ONLY_PREFIXES = [", 1)[1].split("];", 1)[0]
+    syncable = worker.split("const SYNCABLE_POST_PREFIXES = [", 1)[1].split("];", 1)[0]
+
+    assert "'/ventas/checkout'" in online_only
+    assert "'/ventas/api/checkout'" in online_only
+    assert "'/ventas/checkout'" not in syncable
+    assert "'/ventas/api/checkout'" not in syncable
+    assert "if (CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => url.pathname.startsWith(prefix)))" in worker
+    assert "La caja necesita conexión para registrar la venta." in worker
+    assert "No pudimos confirmar si el servidor la registró; conservá el carrito" in worker
+
+
+
+def test_sale_detail_distinguishes_arca_cae_from_manual_invoice_mark_and_exposes_action():
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    template = (REPO_ROOT / "templates" / "ventas" / "view.html").read_text(encoding="utf-8")
+
+    assert "latest_fiscal_sale_document = (" in sales
+    assert "latest_fiscal_sale_document=latest_fiscal_sale_document" in sales
+    assert "Autorizado por ARCA" in template
+    assert "Pendiente de CAE" in template
+    assert "Marcado manualmente · CAE no verificado" in template
+    assert "data-fiscal-issue-form" in template
+    assert "url_for('company_billing.arca_fiscal_issue_sale', sale_id=sale.id)" in template
+    assert "Consultar ARCA" in template
+    assert "no se creará una segunda factura" in template
+    assert "Este botón no reenvía un comprobante rechazado." in template
+    assert 'button.disabled = true;' in template
+    assert 'Rechazado · revisar observaciones' in template
+    assert 'if (form.dataset.fiscalStatus !== "rejected") button.disabled = false;' in template
+    assert "{% if not latest_fiscal_sale_document or latest_fiscal_sale_document.status in ['pending', 'unknown'] %}" in template
+
+
+
+def test_pos_success_page_never_equates_sale_success_with_arca_authorization():
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    template = (REPO_ROOT / "templates" / "ventas" / "success.html").read_text(encoding="utf-8")
+
+    assert "latest_fiscal_sale_document=latest_fiscal_sale_document" in sales
+    assert "authorized_fiscal_sale_document=authorized_fiscal_sale_document" in sales
+    assert "Comprobante autorizado por ARCA" in template
+    assert "resultado fiscal pendiente" in template
+    assert "CAE aún no obtenido" in template
+    assert "no es una factura autorizada" in template
+    assert "Ver estado fiscal y gestión de comprobante" in template
+
+
+
+def test_legacy_queued_pos_checkouts_are_quarantined_not_replayed():
+    worker = (REPO_ROOT / "static" / "service-worker.js").read_text(encoding="utf-8")
+    flush = worker.split("async function flushQueue", 1)[1].split(
+        "async function clearPrivateCache", 1
+    )[0]
+
+    quarantine = flush.index("attentionReason: 'checkout_requires_online'")
+    replay = flush.index("fetch(item.url")
+    assert quarantine < replay
+    assert "status: 'needs_attention'" in flush
+    assert "No se enviará automáticamente para evitar una venta duplicada" in flush
+    assert "CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => queuedPathname.startsWith(prefix))" in flush
+
+
+
+def test_export_invoice_ui_limits_production_currency_to_pes():
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    template = (REPO_ROOT / "templates" / "ventas" / "view.html").read_text(encoding="utf-8")
+    script = (REPO_ROOT / "static" / "assets" / "js" / "fiscal-export-invoice.js").read_text(encoding="utf-8")
+
+    assert "fiscal_environment=fiscal_environment" in sales
+    assert "data-environment=\"{{ fiscal_environment or '' }}\"" in template
+    assert "las monedas extranjeras están bloqueadas temporalmente" in template
+    assert "return production ? code === \"PES\"" in script
+    assert "En producción se permite PES" in script
+
+
+
+def test_pos_recent_sales_list_uses_authoritative_arca_document_state():
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    template = (REPO_ROOT / "templates" / "ventas" / "index.html").read_text(encoding="utf-8")
+
+    assert "sale_fiscal_status_by_id = {}" in sales
+    assert "FiscalDocument.source_id.in_(sale_ids)" in sales
+    assert "sale_fiscal_status_by_id=sale_fiscal_status_by_id" in sales
+    assert "CAE autorizado" in template
+    assert "Homologación" in template
+    assert "Pendiente de ARCA" in template
+    assert "Rechazado por ARCA" in template
+    assert "Marcado manual · CAE no verificado" in template
+    assert "Pendiente de CAE" in template
+
+
+def test_sale_detail_marks_authorized_fiscal_environment_explicitly():
+    template = (REPO_ROOT / "templates" / "ventas" / "view.html").read_text(encoding="utf-8")
+    assert "Homologación" in template
+    assert "Producción" in template
+    assert "authorized_export_fiscal_document.environment" in template
