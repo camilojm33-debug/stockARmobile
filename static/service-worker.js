@@ -500,7 +500,7 @@ async function queueWhenOffline(request) {
     if ('sync' in self.registration) {
       await self.registration.sync.register('stockarmobile-sync');
     }
-    return new Response(JSON.stringify({ queued: true }), {
+    return new Response(JSON.stringify({ queued: true, request_uuid: requestUuid }), {
       status: 202,
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
     });
