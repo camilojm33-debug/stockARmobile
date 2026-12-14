@@ -332,7 +332,7 @@ self.addEventListener('fetch', event => {
           return await fetch(request.clone());
         } catch (error) {
           return offlineJsonError(
-            'La caja necesita conexión para registrar la venta. No se registró en el servidor; conservá el carrito y reintentá cuando vuelva Internet.',
+            'La caja necesita conexión para registrar la venta. No pudimos confirmar si el servidor la registró; conservá el carrito y verificá el historial antes de reintentar.',
             503,
           );
         }
