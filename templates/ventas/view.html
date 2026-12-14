@@ -313,7 +313,12 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
         const message = data.error || data.message || "ARCA no autorizó el comprobante. Revisá el estado fiscal antes de volver a intentar.";
         if (feedback) feedback.textContent = message;
         alert(message);
-        if (data.status === "rejected") form.dataset.fiscalStatus = "rejected";
+        if (data.status === "rejected") {
+          form.dataset.fiscalStatus = "rejected";
+          button.disabled = true;
+          button.textContent = "Rechazado · revisar observaciones";
+          if (feedback) feedback.textContent = "El intento fue rechazado y queda registrado. Corregí los datos antes de generar un nuevo intento.";
+        }
       }
     } catch (error) {
       const message = "No se pudo confirmar la respuesta. El resultado puede ser indeterminado: consultá el estado fiscal antes de volver a emitir.";
@@ -322,7 +327,7 @@ document.querySelectorAll("[data-fiscal-issue-form]").forEach(form => {
       form.dataset.fiscalStatus = "unknown";
       button.textContent = "Consultar ARCA";
     } finally {
-      button.disabled = false;
+      if (form.dataset.fiscalStatus !== "rejected") button.disabled = false;
       if (button.textContent === "Solicitando CAE…" || button.textContent === "Consultando ARCA…") {
         button.textContent = originalLabel;
       }
