@@ -257,3 +257,17 @@ def test_sale_detail_distinguishes_arca_cae_from_manual_invoice_mark_and_exposes
     assert "url_for('company_billing.arca_fiscal_issue_sale', sale_id=sale.id)" in template
     assert "Consultar ARCA" in template
     assert "no se creará una segunda factura" in template
+
+
+
+def test_pos_success_page_never_equates_sale_success_with_arca_authorization():
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    template = (REPO_ROOT / "templates" / "ventas" / "success.html").read_text(encoding="utf-8")
+
+    assert "latest_fiscal_sale_document=latest_fiscal_sale_document" in sales
+    assert "authorized_fiscal_sale_document=authorized_fiscal_sale_document" in sales
+    assert "Comprobante autorizado por ARCA" in template
+    assert "resultado fiscal pendiente" in template
+    assert "CAE aún no obtenido" in template
+    assert "no es una factura autorizada" in template
+    assert "Ver estado fiscal y gestión de comprobante" in template
