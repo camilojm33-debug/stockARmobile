@@ -258,6 +258,9 @@ def test_sale_detail_distinguishes_arca_cae_from_manual_invoice_mark_and_exposes
     assert "Consultar ARCA" in template
     assert "no se creará una segunda factura" in template
     assert "Este botón no reenvía un comprobante rechazado." in template
+    assert 'button.disabled = true;' in template
+    assert 'Rechazado · revisar observaciones' in template
+    assert 'if (form.dataset.fiscalStatus !== "rejected") button.disabled = false;' in template
     assert "{% if not latest_fiscal_sale_document or latest_fiscal_sale_document.status in ['pending', 'unknown'] %}" in template
 
 
