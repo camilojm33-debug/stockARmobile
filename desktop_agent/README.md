@@ -36,6 +36,13 @@ Variables de entorno:
 
 El agente escucha solo en `127.0.0.1` por defecto. No debe exponerse directamente a Internet.
 
+- El puente ya no usa CORS comodín: por defecto admite únicamente `https://www.stockarmobile.com` y `https://stockarmobile.com`. Para una instalación de prueba, configurá `STOCKAR_PRINT_ALLOWED_ORIGINS` con los orígenes exactos separados por comas.
+- Las peticiones del navegador con un origen distinto se rechazan también en el servidor; no alcanza con ocultar la respuesta mediante CORS.
+- Las impresoras Ethernet deben configurarse con una IP privada de la LAN. Se rechazan destinos públicos, loopback, link-local y puertos no autorizados.
+- Por defecto se permite el puerto definido por `STOCKAR_PRINTER_PORT` (9100 si no está configurado). Para varios puertos, configurá `STOCKAR_ALLOWED_PRINTER_PORTS=9100,9101`.
+- Cuando `STOCKAR_PRINTER_HOST` está configurado, el agente solo imprime contra esa IP exacta. En caso contrario, limita el destino a IP privadas y a los puertos permitidos.
+- Las opciones y destinos rechazados no se envían a la impresora.
+
 ## Ejemplo de impresión
 
 `POST /print` con JSON:
