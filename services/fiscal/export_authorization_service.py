@@ -439,7 +439,7 @@ class FiscalExportAuthorizationService:
             raise FiscalAuthorizationError(
                 "La emisión WSFEX en moneda extranjera está bloqueada en producción hasta verificar "
                 "automáticamente el tipo vendedor divisa del Banco Nación del día hábil aplicable. "
-                "No se envió el comprobante a ARCA. La conciliación de intentos previos sigue habilitada."
+                "No se envió el comprobante a ARCA ni se creó un intento fiscal."
             )
 
         # All other authorization paths must still satisfy the normal
