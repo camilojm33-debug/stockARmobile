@@ -35,7 +35,7 @@ class WebhookService:
         wanted_reference = str(external_reference or "").strip()
         wanted_preference_id = str(preference_id or "").strip()
         for row in rows:
-            if wanted_preference_id and str(row.event_id or "").strip() != wanted_preference_id:
+            if wanted_preference_id and not wanted_reference and str(row.event_id or "").strip() != wanted_preference_id:
                 continue
             try:
                 payload = json.loads(row.payload_json or "{}")
@@ -1515,6 +1515,41 @@ class WebhookService:
                             or getattr(subscription.plan, "currency", "ARS")
                             or "ARS"
                         ).strip().upper()
+                        if expected_amount is None:
+                            recurring_preapproval_id = str(
+                                subscription_metadata.get("mercadopago_preapproval_id") or ""
+                            ).strip()
+                            if recurring_preapproval_id:
+                                remote_contract = self.mp_service.get_preapproval(recurring_preapproval_id)
+                                if str(remote_contract.get("id") or "").strip() != recurring_preapproval_id:
+                                    raise RuntimeError("Mercado Pago devolvió una autorización distinta al validar el pago recurrente.")
+                                remote_reference = str(remote_contract.get("external_reference") or "").strip()
+                                expected_reference = str(
+                                    subscription_metadata.get("mercadopago_external_reference") or ""
+                                ).strip()
+                                if (
+                                    (remote_reference and external_reference and remote_reference != external_reference)
+                                    or (expected_reference and external_reference and expected_reference != external_reference)
+                                ):
+                                    raise RuntimeError("La autorización recurrente no coincide con la referencia del pago.")
+                                auto_recurring = remote_contract.get("auto_recurring")
+                                auto_recurring = auto_recurring if isinstance(auto_recurring, dict) else {}
+                                try:
+                                    contracted = float(auto_recurring.get("transaction_amount"))
+                                except (TypeError, ValueError, OverflowError):
+                                    contracted = 0.0
+                                remote_currency = str(auto_recurring.get("currency_id") or "ARS").strip().upper()
+                                if contracted > 0 and isfinite(contracted):
+                                    expected_amount = contracted
+                                    expected_currency = remote_currency
+                                    SubscriptionService._set_metadata(
+                                        subscription,
+                                        {
+                                            "mercadopago_contracted_amount": expected_amount,
+                                            "mercadopago_contracted_currency": expected_currency,
+                                        },
+                                    )
+                                    subscription_metadata = SubscriptionService._metadata_dict(subscription)
                     else:
                         try:
                             contracted = float(subscription_metadata.get("mercadopago_qr_contracted_amount"))
@@ -1553,11 +1588,14 @@ class WebhookService:
                                     },
                                 )
 
-                    # Legacy records without a saved contract snapshot fall back
-                    # to their plan price; new QR checkouts persist the exact amount.
-                    if expected_amount is None:
+                    # A legacy recurring contract without a verifiable MP amount
+                    # must not silently inherit today's catalog price.
+                    # Old QR checkouts can usually be recovered from their saved preference.
+                    if expected_amount is None and is_recurring_contract:
+                        validation_errors.append("contract_amount_unverified")
+                    elif expected_amount is None:
                         expected_amount = float(getattr(subscription.plan, "price", 0) or 0)
-                    if abs(expected_amount - incoming_amount) > 0.01:
+                    if expected_amount is not None and abs(expected_amount - incoming_amount) > 0.01:
                         validation_errors.append("amount_mismatch")
                     if expected_currency != incoming_currency:
                         validation_errors.append("currency_mismatch")
