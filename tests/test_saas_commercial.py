@@ -385,6 +385,17 @@ def test_whatsapp_campaign_dispatch_uses_prepared_whatsapp_recipient(app, monkey
         db.session.flush()
         db.session.add(SaaSLeadConsent(lead_id=lead.id, unsubscribe_token="wa-campaign-token"))
 
+        phone_fallback_lead = SaaSLead(
+            company_name="WhatsApp fallback test",
+            contact_name="Wendy",
+            phone="5494444444444",
+            whatsapp_consent_status="opted_in",
+            created_by_user_id=user.id,
+        )
+        db.session.add(phone_fallback_lead)
+        db.session.flush()
+        db.session.add(SaaSLeadConsent(lead_id=phone_fallback_lead.id, unsubscribe_token="wa-phone-fallback-token"))
+
         campaign = SaaSCampaign(
             name="WhatsApp test",
             subject="Hola",
@@ -400,8 +411,8 @@ def test_whatsapp_campaign_dispatch_uses_prepared_whatsapp_recipient(app, monkey
         db.session.commit()
 
         summary = build_campaign_recipients(db.session, campaign.id)
-        assert summary["eligible_whatsapp"] == 1
-        assert campaign.target_count == 1
+        assert summary["eligible_whatsapp"] == 2
+        assert campaign.target_count == 2
         calls = []
 
         def fake_whatsapp(recipient, current_campaign):
@@ -413,7 +424,7 @@ def test_whatsapp_campaign_dispatch_uses_prepared_whatsapp_recipient(app, monkey
             "services.saas_commercial_whatsapp.validate_commercial_whatsapp_template",
             lambda *args, **kwargs: {"ok": True, "status": "APPROVED", "category": "MARKETING", "variable_count": 2, "detail": "approved"},
         )
-        recipient_before = SaaSCampaignRecipient.query.filter_by(campaign_id=campaign.id).first()
+        recipient_before = SaaSCampaignRecipient.query.filter_by(campaign_id=campaign.id).order_by(SaaSCampaignRecipient.id.asc()).first()
         assert recipient_before is not None
         assert recipient_before.status == "pending"
         assert campaign.status == "APROBADA"
@@ -421,7 +432,7 @@ def test_whatsapp_campaign_dispatch_uses_prepared_whatsapp_recipient(app, monkey
         campaign.whatsapp_parameter_fields = "contacto"
         db.session.commit()
         blocked = dispatch_due_campaigns(db.session, per_campaign=50)
-        recipient = SaaSCampaignRecipient.query.filter_by(campaign_id=campaign.id).first()
+        recipient = SaaSCampaignRecipient.query.filter_by(campaign_id=campaign.id).order_by(SaaSCampaignRecipient.id.asc()).first()
         assert blocked["blocked"] == 1
         assert blocked["sent"] == 0
         assert calls == []
@@ -432,15 +443,18 @@ def test_whatsapp_campaign_dispatch_uses_prepared_whatsapp_recipient(app, monkey
         db.session.commit()
         result = dispatch_due_campaigns(db.session, per_campaign=50)
 
-        recipient = SaaSCampaignRecipient.query.filter_by(campaign_id=campaign.id).first()
-        assert result["sent"] == 1, f"dispatch={result}; error={recipient.error_reason if recipient else None}"
-        assert calls == [("5493333333333", "stockarmobile_prospecto_01")]
+        recipient = SaaSCampaignRecipient.query.filter_by(campaign_id=campaign.id).order_by(SaaSCampaignRecipient.id.asc()).first()
+        assert result["sent"] == 2, f"dispatch={result}; error={recipient.error_reason if recipient else None}"
+        assert calls == [
+            ("5493333333333", "stockarmobile_prospecto_01"),
+            ("5494444444444", "stockarmobile_prospecto_01"),
+        ]
         assert recipient.status == "sent"
         assert recipient.provider_message_id == "wamid.test.001"
         assert recipient.provider_status == "accepted"
 
 
-def test_whatsapp_campaign_requires_explicit_whatsapp_number(app):
+def test_whatsapp_campaign_uses_phone_fallback_only_with_whatsapp_optin(app):
     from app import SaaSCampaign, SaaSCampaignRecipient, SaaSLead, User, db
     from services.saas_commercial_service import build_campaign_recipients
 
@@ -511,8 +525,9 @@ def test_whatsapp_campaign_requires_explicit_whatsapp_number(app):
         rows = SaaSCampaignRecipient.query.filter_by(campaign_id=campaign.id).all()
         by_lead = {row.lead_id: row.destination for row in rows}
 
-        assert summary["eligible_whatsapp"] == 2
+        assert summary["eligible_whatsapp"] == 3
         assert by_lead == {
+            phone_only.id: "5491112345678",
             explicit.id: "5491122223333",
             local_mobile.id: "5493624228396",
         }

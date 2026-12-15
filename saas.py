@@ -3276,6 +3276,9 @@ def crm_campaign_audience_all_email(campaign_id):
         user_id=current_user.id,
     )
     db.session.commit()
+    if request.form.get("return_to_recipients") == "1":
+        flash("Filtros quitados. Ya podés revisar y agregar los contactos habilitados.", "success")
+        return redirect(url_for("saas.crm_campaign_select_recipients", campaign_id=campaign_id))
     flash("Filtros quitados. Ahora seleccioná los contactos habilitados para esta campaña.", "success")
     return redirect(url_for("saas.crm_campaign_detail", campaign_id=campaign_id))
 

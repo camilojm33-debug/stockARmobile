@@ -782,9 +782,20 @@ def parse_segment_json(raw: str | None) -> dict:
     return value
 
 
-def _lead_whatsapp_destination(lead) -> str | None:
-    """Return a normalized international destination from an explicit WhatsApp field."""
-    normalized = normalize_whatsapp_destination(getattr(lead, "whatsapp", None))
+def _lead_whatsapp_destination(lead, *, allow_phone_fallback: bool = False) -> str | None:
+    """Return a WhatsApp destination, using phone only when WhatsApp opt-in is explicit.
+
+    This avoids requiring the same mobile number to be copied into both CRM fields.
+    A regular phone number is never used for marketing WhatsApp unless the contact
+    has a recorded WhatsApp opt-in. The explicit WhatsApp field takes priority.
+    """
+    raw_destination = getattr(lead, "whatsapp", None)
+    normalized = normalize_whatsapp_destination(raw_destination)
+    if not normalized and (
+        allow_phone_fallback
+        or _consent_is_eligible("whatsapp", getattr(lead, "whatsapp_consent_status", None))
+    ):
+        normalized = normalize_whatsapp_destination(getattr(lead, "phone", None))
     return normalized if normalized and 11 <= len(normalized) <= 15 else None
 
 
@@ -806,10 +817,18 @@ def _eligible_leads_query(channel: str, filters: dict):
     if channel == "whatsapp":
         from sqlalchemy import and_, func, or_
 
-        query = query.filter(
+        has_whatsapp_number = and_(
             SaaSLead.whatsapp.isnot(None),
             func.length(func.trim(SaaSLead.whatsapp)) > 0,
         )
+        # A phone-only contact is eligible only when WhatsApp marketing consent
+        # is already recorded. The destination helper then validates/normalizes it.
+        has_consented_phone_fallback = and_(
+            SaaSLead.phone.isnot(None),
+            func.length(func.trim(SaaSLead.phone)) > 0,
+            SaaSLead.whatsapp_consent_status == "opted_in",
+        )
+        query = query.filter(or_(has_whatsapp_number, has_consented_phone_fallback))
         return _apply_consent_eligibility(query, SaaSLead, channel)
     raise ValueError("Canal de campaña no soportado.")
 
@@ -838,12 +857,20 @@ def campaign_audience_metrics(db_session, campaign) -> dict:
     from sqlalchemy import and_, func, or_
 
     whatsapp_candidates = query.filter(
-        SaaSLead.whatsapp.isnot(None),
-        func.length(func.trim(SaaSLead.whatsapp)) > 0,
+        or_(
+            and_(
+                SaaSLead.whatsapp.isnot(None),
+                func.length(func.trim(SaaSLead.whatsapp)) > 0,
+            ),
+            and_(
+                SaaSLead.phone.isnot(None),
+                func.length(func.trim(SaaSLead.phone)) > 0,
+            ),
+        )
     )
     whatsapp_available = sum(
         1 for lead in whatsapp_candidates.yield_per(1000)
-        if _lead_whatsapp_destination(lead)
+        if _lead_whatsapp_destination(lead, allow_phone_fallback=True)
     )
     email_optin_candidates = email_candidates.filter(SaaSLead.email_consent_status == "opted_in")
     email_optin = sum(1 for lead in email_optin_candidates.yield_per(1000) if _campaign_email_is_valid(lead))
@@ -1592,7 +1619,7 @@ def dispatch_due_campaigns(db_session, *, limit: int = 20, per_campaign: int = 5
                     recipient.updated_at = utcnow()
                     campaign.skipped_count += 1
                     summary["skipped"] += 1
-                elif recipient.channel == "whatsapp" and normalize_whatsapp_destination(lead.whatsapp) != normalize_whatsapp_destination(recipient.destination):
+                elif recipient.channel == "whatsapp" and _lead_whatsapp_destination(lead) != normalize_whatsapp_destination(recipient.destination):
                     recipient.status = "skipped"
                     recipient.error_reason = "Número de WhatsApp modificado después de preparar la audiencia."
                     recipient.updated_at = utcnow()

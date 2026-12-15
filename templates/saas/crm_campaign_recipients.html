@@ -48,7 +48,7 @@
     <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
       <div>
         <h2 class="h5 fw-bold mb-1">Contactos habilitados</h2>
-        <p class="small text-muted mb-0">Podés buscar, marcar contactos individuales o agregar a todos los que coinciden con los filtros.</p>
+        <p class="small text-muted mb-0">Podés buscar y seleccionar contactos. Si el WhatsApp está vacío, se usa el teléfono solo cuando el permiso de WhatsApp está registrado.</p>
       </div>
       <span class="badge rounded-pill text-bg-light border">{{ existing_count }} ya agregados</span>
     </div>
@@ -70,12 +70,12 @@
 
     {% if audience.total == 0 %}
     <div class="alert alert-warning small mb-3">
-      <strong>La audiencia filtrada está en 0.</strong>
-      Ningún contacto coincide con el rubro, provincia, localidad o segmento guardado en esta campaña.
-      Podés quitar esos filtros y revisar toda la agenda.
+      <strong>No hay contactos con los filtros actuales.</strong>
+      Podés ampliar la búsqueda a toda la agenda habilitada. La campaña seguirá en borrador y no se enviará nada.
       <form method="post" action="{{ url_for('saas.crm_campaign_audience_all_email', campaign_id=campaign.id) }}" class="mt-2">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn btn-sm btn-outline-primary" type="submit"><i class="bi bi-funnel me-1"></i>Quitar filtros y ampliar la audiencia</button>
+        <input type="hidden" name="return_to_recipients" value="1">
+        <button class="btn btn-sm btn-outline-primary" type="submit"><i class="bi bi-funnel me-1"></i>Quitar filtros y ver contactos</button>
       </form>
     </div>
     {% elif (campaign.channel in ['email','both'] and audience.eligible_email == 0) or (campaign.channel in ['whatsapp','both'] and audience.eligible_whatsapp == 0) %}
