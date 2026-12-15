@@ -8,6 +8,7 @@ from app import Company, SaaSLead, SaaSLeadConsent, User, db
 from services.ai_agent.orchestrator_v2 import AgentRuntime
 from services.ai_agent.usage_service import can_use_ai
 from services.saas_commercial_whatsapp import (
+    COMMERCIAL_AGENT_CONFIG_VERSION,
     COMMERCIAL_AGENT_NAME,
     COMMERCIAL_COMPANY_MARKER,
     capture_inbound_lead,
@@ -140,6 +141,22 @@ def test_commercial_conversation_uses_dedicated_agent_and_channel(commercial_dat
     agent = Agent.query.get(conversation.agent_id)
     assert agent is not None
     assert agent.name == COMMERCIAL_AGENT_NAME
+
+
+def test_superadmin_commercial_agent_uses_current_versioned_offer_prompt(commercial_database):
+    from services.ai_agent.orchestrator_v2 import COMMERCIAL_SYSTEM_PROMPT
+
+    company = commercial_database["company"]
+    conversation = get_commercial_conversation(company.id, "549999000444")
+    config = AgentConfiguration.query.filter_by(
+        company_id=company.id,
+        agent_id=conversation.agent_id,
+    ).one()
+
+    assert COMMERCIAL_AGENT_CONFIG_VERSION in config.system_prompt
+    assert "dos familias comerciales" in COMMERCIAL_SYSTEM_PROMPT
+    assert "consultar_oferta_stockarmobile" in COMMERCIAL_SYSTEM_PROMPT
+    assert "modalidad de pago" in COMMERCIAL_SYSTEM_PROMPT
 
 
 def test_commercial_runtime_exposes_only_offer_tool(commercial_database):

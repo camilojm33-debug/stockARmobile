@@ -25,7 +25,7 @@ class PlanService:
         {
             "code": "entrepreneur",
             "name": "Emprendedor",
-            "price": 12999.0,
+            "price": 15598.80,
             "currency": "ARS",
             "duration_days": 30,
             "max_users": 3,
@@ -38,7 +38,7 @@ class PlanService:
         {
             "code": "business",
             "name": "Negocio",
-            "price": 29999.0,
+            "price": 35998.80,
             "currency": "ARS",
             "duration_days": 30,
             "max_users": 8,
@@ -51,7 +51,7 @@ class PlanService:
         {
             "code": "premium",
             "name": "Premium",
-            "price": 54999.0,
+            "price": 65998.80,
             "currency": "ARS",
             "duration_days": 30,
             "max_users": 50,

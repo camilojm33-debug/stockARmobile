@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from io import BytesIO
+from math import isfinite
 from pathlib import Path
 import json
 import os
@@ -1284,7 +1285,7 @@ def _ai_auto_checkout_preview(company, *, requested_preapproval_id=None):
             remembered_url = str(remembered.get("checkout_url") or "").strip()
             remembered_reference = str(remembered.get("external_reference") or "").strip()
 
-    def build_pending_preview(checkout_url):
+    def build_pending_preview(checkout_url, amount=None):
         from urllib.parse import urlparse
         parsed = urlparse(checkout_url)
         allowed_hosts = {
@@ -1298,8 +1299,10 @@ def _ai_auto_checkout_preview(company, *, requested_preapproval_id=None):
         if parsed.scheme != "https" or parsed.hostname not in allowed_hosts:
             return None
         try:
-            amount = AISubscriptionService.plan_amount_ars(plan_code)
-        except (AISubscriptionError, RuntimeError, ValueError):
+            if amount is None or float(amount) <= 0:
+                return None
+            amount = float(amount)
+        except (TypeError, ValueError, OverflowError):
             return None
         return {
             "kind": "ai_subscription",
@@ -1328,7 +1331,7 @@ def _ai_auto_checkout_preview(company, *, requested_preapproval_id=None):
         # when Mercado Pago is unavailable. Cancellation still verifies with MP before
         # changing the subscription, so this never disables the safety checks.
         if remembered_matches and remembered_url and external_reference and remembered_reference == external_reference:
-            preview = build_pending_preview(remembered_url)
+            preview = build_pending_preview(remembered_url, remembered.get("amount"))
             if preview:
                 return preview
         return None
@@ -1363,6 +1366,13 @@ def _ai_auto_checkout_preview(company, *, requested_preapproval_id=None):
         )
         return None
 
+    auto_recurring = remote.get("auto_recurring") if isinstance(remote.get("auto_recurring"), dict) else {}
+    remote_amount = auto_recurring.get("transaction_amount")
+    try:
+        remote_amount = float(remote_amount) if remote_amount is not None else None
+    except (TypeError, ValueError, OverflowError):
+        remote_amount = None
+
     if remote_status == "authorized":
         try:
             remote["external_reference"] = remote_reference
@@ -1383,7 +1393,7 @@ def _ai_auto_checkout_preview(company, *, requested_preapproval_id=None):
             "preapproval_id": preapproval_id,
             "plan_code": plan_code,
             "plan_name": AI_PLAN_BY_CODE[plan_code]["name"],
-            "amount": AISubscriptionService.plan_amount_ars(plan_code),
+            "amount": remote_amount,
             "currency": "ARS",
             "status": "paid",
             "checkout_url": "",
@@ -1420,7 +1430,7 @@ def _ai_auto_checkout_preview(company, *, requested_preapproval_id=None):
             "https://www.mercadopago.com.ar/subscriptions/checkout?"
             + urlencode({"preapproval_id": preapproval_id})
         )
-    preview = build_pending_preview(checkout_url)
+    preview = build_pending_preview(checkout_url, remote_amount)
     if preview is None:
         current_app.logger.warning(
             "Mercado Pago devolvió un enlace IA no permitido company_id=%s preapproval_id=%s",
@@ -1435,6 +1445,7 @@ def _ai_auto_checkout_preview(company, *, requested_preapproval_id=None):
         "external_reference": external_reference or remote_reference,
         "plan_code": plan_code,
         "checkout_url": checkout_url,
+        "amount": preview["amount"],
     }
     return preview
 
@@ -1515,9 +1526,9 @@ def _ensure_ai_qr_checkout_preference(company, payment, plan):
     plan_code = _ai_qr_plan_code(payment)
     if not plan_code or plan_code != str(plan.get("code") or "").strip().lower():
         raise ValueError("El plan del checkout QR IA no coincide con el plan solicitado.")
-    amount = AISubscriptionService.plan_amount_ars(plan_code)
-    if abs(float(payment.amount or 0) - amount) > 0.01:
-        raise ValueError("El importe del checkout QR IA no coincide con el precio oficial.")
+    amount = float(payment.amount or 0)
+    if not isfinite(amount) or amount <= 0:
+        raise ValueError("El checkout QR IA no tiene un importe histórico válido.")
 
     response = MercadoPagoService().create_ai_subscription_qr_preference(
         title=f"StockArMobile IA - {plan.get('name') or plan_code}",

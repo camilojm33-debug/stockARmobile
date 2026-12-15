@@ -2664,6 +2664,7 @@ class SaaSCommercialCheckout(db.Model):
     lead_id = db.Column(db.Integer, db.ForeignKey("saas_leads.id", ondelete="SET NULL"), index=True)
     plan_id = db.Column(db.Integer, db.ForeignKey("plans.id"), nullable=False, index=True)
     plan_code = db.Column(db.String(40), nullable=False, index=True)
+    amount_ars = db.Column(MONEY, nullable=True)
     company_name = db.Column(db.String(160), nullable=False)
     payer_email = db.Column(db.String(160), nullable=False, index=True)
     phone = db.Column(db.String(40), nullable=False)
@@ -3312,6 +3313,7 @@ def index():
     from services.plan_service import PlanService
     from services.referral_service import ReferralService
     from services.subscription_service import SubscriptionService
+    from services.ai_agent.usage_service import AI_PLANS
     from app import LandingTestimonial, ReferralAttribution, ReferralCommission, ReferralSeller
 
     PlanService.ensure_defaults(db.session)
@@ -3457,6 +3459,7 @@ def index():
         render_template(
             "landing/index.html",
             plans=plans,
+            ai_plans=AI_PLANS,
             current_plan_id=current_plan_id,
             recommended_plan_id=getattr(recommended_plan, "id", None),
             trial_plan=trial_plan,

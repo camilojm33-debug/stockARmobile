@@ -54,6 +54,31 @@ def test_commercial_tool_seo_pages_are_public_and_have_unique_metadata(app, path
     assert "Comenzar prueba gratuita" in body
 
 
+def test_landing_shows_current_ai_plan_prices_and_separates_them_from_management_plans(app):
+    response = app.test_client().get("/")
+
+    assert response.status_code == 200
+    body = response.get_data(as_text=True)
+    assert 'id="planes-ia"' in body
+    assert "Planes IA" in body
+    assert "$13.662 / mes" in body
+    assert "$57.468 / mes" in body
+    assert "$81.468 / mes" in body
+    assert "$206.868 / mes" in body
+    assert "15.000 interacciones IA por mes" in body
+    assert "Consultar este plan" in body
+
+
+def test_paid_saas_plan_bootstrap_prices_are_increased_twenty_percent():
+    from services.plan_service import PlanService
+
+    prices = {row["code"]: row["price"] for row in PlanService.PLAN_CATALOG}
+    assert prices["trial"] == 0
+    assert prices["entrepreneur"] == 15598.80
+    assert prices["business"] == 35998.80
+    assert prices["premium"] == 65998.80
+
+
 def test_landing_promotes_commercial_tools_and_plan_comparison(app):
     response = app.test_client().get("/")
 

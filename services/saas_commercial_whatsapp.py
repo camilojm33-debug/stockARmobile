@@ -17,6 +17,14 @@ from stockarmobile.models.conversations import Agent, AgentConfiguration, Conver
 COMMERCIAL_COMPANY_MARKER = "whatsapp_commercial"
 COMMERCIAL_AGENT_NAME = "Comercial IA"
 COMMERCIAL_CHANNEL = "whatsapp_commercial"
+COMMERCIAL_AGENT_CONFIG_VERSION = "stockarmobile-commercial-v2-20261214"
+COMMERCIAL_AGENT_CONFIG_PROMPT = (
+    f"[{COMMERCIAL_AGENT_CONFIG_VERSION}] Comercial IA interno de StockArMobile. "
+    "Consultá siempre consultar_oferta_stockarmobile antes de informar precios, planes, límites o condiciones. "
+    "Presentá por separado los planes de gestión y los planes de agentes IA. "
+    "No consultes datos de comercios clientes, no generes pedidos ni ejecutes cobros. "
+    "Conservá la modalidad de pago configurada por el checkout y no prometas funciones no confirmadas."
+)
 
 
 def _utcnow():
@@ -212,13 +220,12 @@ def ensure_commercial_agent(company_id: int) -> Agent:
             language="es-AR",
             max_tokens=900,
             temperature=0.20,
-            system_prompt=(
-                "Atendé prospectos de StockArMobile. No uses ni consultes datos de comercios clientes. "
-                "No generes pedidos ni cobros. Explicá el producto y guiá al prospecto hacia la contratación. "
-                "Antes de informar precios o planes, consultá la herramienta de oferta comercial."
-            ),
+            system_prompt=COMMERCIAL_AGENT_CONFIG_PROMPT,
         )
         db.session.add(config)
+        db.session.flush()
+    elif config.system_prompt != COMMERCIAL_AGENT_CONFIG_PROMPT:
+        config.system_prompt = COMMERCIAL_AGENT_CONFIG_PROMPT
         db.session.flush()
     return agent
 
@@ -358,7 +365,7 @@ def create_commercial_checkout(*, sender: str, plan_code: str, payer_email: str,
             "status": "pending",
             "checkout_url": pending.checkout_url,
             "preapproval_id": pending.preapproval_id,
-            "amount": amount,
+            "amount": float(pending.amount_ars or 0),
             "currency": plan.currency or "ARS",
             "plan_name": plan.name,
             "checkout_id": pending.id,
@@ -401,6 +408,7 @@ def create_commercial_checkout(*, sender: str, plan_code: str, payer_email: str,
         status="pending",
         activation_token_hash=token_hash,
         activation_token_encrypted=encrypt_secret(token_raw),
+        amount_ars=amount,
     )
     db.session.add(checkout)
     lead.company_name = normalized_name[:160]
@@ -567,6 +575,8 @@ def activate_commercial_checkout(*, preapproval: dict) -> dict | None:
         "mercadopago_preapproval_id": preapproval_id,
         "mercadopago_status": status,
         "payer_email": checkout.payer_email,
+        "contracted_plan_amount_ars": float(checkout.amount_ars or plan.price or 0),
+        "contracted_plan_currency": str(plan.currency or "ARS"),
     })
     subscription.metadata_json = json.dumps(metadata, ensure_ascii=False)
 

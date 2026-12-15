@@ -730,14 +730,24 @@ class AISubscriptionService:
 
     @staticmethod
     def plan_amount_ars(plan_code: str) -> float:
-        """Resuelve el precio oficial desde AI_PLANS (nunca confiar en un monto enviado por el frontend)."""
+        """Return the numeric official AI price; never parse a presentation string or trust the browser."""
+        from math import isfinite
+
         plan = AI_PLAN_BY_CODE.get(str(plan_code or "").strip().lower())
         if plan is None:
             raise AISubscriptionError("Plan IA inválido.")
-        digits = "".join(ch for ch in str(plan.get("price") or "").split("/")[0] if ch.isdigit())
-        if not digits:
+        raw_amount = plan.get("price_ars")
+        if raw_amount is None:
+            # Compatibility fallback for older/custom test catalogs.
+            digits = "".join(ch for ch in str(plan.get("price") or "").split("/")[0] if ch.isdigit())
+            raw_amount = digits or None
+        try:
+            amount = float(raw_amount)
+        except (TypeError, ValueError, OverflowError):
+            raise AISubscriptionError("El plan IA no tiene un precio válido configurado.") from None
+        if not isfinite(amount) or amount <= 0:
             raise AISubscriptionError("El plan IA no tiene un precio válido configurado.")
-        return float(digits)
+        return amount
 
     @classmethod
     def activate_paid_qr(
@@ -749,6 +759,7 @@ class AISubscriptionService:
         amount: float,
         currency: str,
         paid_at: datetime | None = None,
+        expected_amount: float | None = None,
     ) -> dict[str, Any]:
         """Activates/extends one manually paid AI month after webhook validation.
 
@@ -759,13 +770,18 @@ class AISubscriptionService:
         code = str(plan_code or "").strip().lower()
         if code not in AI_PLAN_BY_CODE:
             raise AISubscriptionError("Plan IA inválido para activar el pago QR.")
-        expected_amount = cls.plan_amount_ars(code)
+        expected_amount = cls.plan_amount_ars(code) if expected_amount is None else float(expected_amount)
         try:
             incoming_amount = float(amount)
         except (TypeError, ValueError):
             raise AISubscriptionError("El importe del pago QR IA no es válido.")
-        if not isfinite(incoming_amount) or abs(incoming_amount - expected_amount) > 0.01:
-            raise AISubscriptionError("El importe del pago QR no coincide con el precio oficial del plan IA.")
+        if (
+            not isfinite(expected_amount)
+            or expected_amount <= 0
+            or not isfinite(incoming_amount)
+            or abs(incoming_amount - expected_amount) > 0.01
+        ):
+            raise AISubscriptionError("El importe del pago QR no coincide con el importe registrado para ese checkout IA.")
         normalized_currency = str(currency or "").strip().upper()
         if normalized_currency != "ARS":
             raise AISubscriptionError("El pago QR del plan IA debe estar expresado en ARS.")

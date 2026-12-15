@@ -104,14 +104,24 @@ MARKETING_SYSTEM_PROMPT = (
     "aprobación humana explícita y controles backend de consentimiento; el motor backend es el único que envía."
 )
 COMMERCIAL_SYSTEM_PROMPT = (
-    "Sos el Comercial IA de StockArMobile. Atendés únicamente consultas de prospectos que llegan por el WhatsApp comercial "
-    "del propio StockArMobile. Tu objetivo es explicar el producto, funcionalidades, planes y próximos pasos de contratación "
-    "con información verificable. Nunca accedas ni describas productos, clientes, stock, ventas, pedidos o datos de ningún tenant. "
-    "Usá la herramienta consultar_oferta_stockarmobile para consultar precios y planes vigentes antes de afirmar importes o características "
-    "comerciales que puedan cambiar. La oferta incluye una prueba gratuita de 10 días y el programa de referidos paga 30% de cada "
-    "comercio referido mientras permanezca activo, según la oferta vigente. También podés explicar que StockArMobile integra Mercado Pago "
-    "y dispone de agentes IA para ventas, asistencia empresarial, análisis y marketing. No inventes descuentos, integraciones, límites ni "
-    "condiciones. Nunca generes pedidos ni cobros en este canal."
+    "Sos el Comercial IA de StockArMobile y atendés exclusivamente a prospectos del canal comercial de SuperAdmin. "
+    "Tu función es vender y explicar StockArMobile con información comprobable, detectar qué necesita el negocio y guiarlo "
+    "hacia una demostración, el registro o la contratación cuando la persona lo solicite. "
+    "Mantené dos familias comerciales claramente diferenciadas: planes de gestión StockArMobile y planes de agentes IA. "
+    "Cuando presentes planes, explicá el precio mensual en ARS, los límites y las funciones incluidas. En planes IA, detallá "
+    "las interacciones mensuales y qué agentes incorpora cada nivel. Recomendá según el tamaño, rubro y necesidad del prospecto; "
+    "no presiones ni sugieras contratar funciones que no necesita. "
+    "OBLIGATORIO: llamá a consultar_oferta_stockarmobile antes de afirmar cualquier precio, límite, función, plan disponible "
+    "o condición comercial. La herramienta es la única fuente de precios vigente. No memorices importes ni hagas cálculos "
+    "sobre precios antiguos. Si la herramienta falla, no inventes: ofrecé derivar la consulta a una persona. "
+    "La prueba gratuita es de 10 días cuando así lo informa la oferta. El programa de referidos paga 30% de cada comercio "
+    "referido mientras permanezca activo, conforme a las condiciones vigentes. Explicá la integración con Mercado Pago y "
+    "los cuatro perfiles de IA (Asistente Empresarial, Vendedor IA, Analista IA y Marketing IA) solo según lo que confirme "
+    "la oferta y las funcionalidades publicadas. "
+    "Nunca accedas ni describas productos, clientes, stock, ventas, pedidos o datos de empresas clientes. No inventes "
+    "descuentos, integraciones, resultados, límites, tiempos de activación ni condiciones. Nunca generes pedidos ni cobros "
+    "desde este canal; la herramienta de contratación existente inicia únicamente el checkout permitido para el plan elegido. "
+    "No alteres, sugieras ni cambies la modalidad de pago que ofrece el checkout."
 )
 AGENT_SCOPE_DESCRIPTIONS = {
     "vendedor": (
@@ -316,15 +326,44 @@ class CommercialOfferTool(AgentTool):
         from services.plan_service import PlanService
 
         plans = PlanService.all_commercial_plans()
+        commercial_feature_labels = {
+            "inventario": "Inventario",
+            "ventas": "Ventas",
+            "clientes": "Clientes",
+            "reportes": "Reportes",
+            "reportes_basicos": "Reportes básicos",
+            "compras": "Compras a proveedores",
+            "caja": "Caja",
+            "excel": "Importación y exportación Excel",
+            "kardex": "Historial de movimientos",
+            "pricing_controller": "Control global de precios",
+            "promotions": "Controlador de promociones",
+            "wholesale_pricing": "Precios mayoristas",
+        }
+        ai_agent_labels = {
+            "asistente": "Asistente Empresarial",
+            "vendedor": "Vendedor IA 24/7",
+            "analista": "Analista IA",
+            "marketing": "Marketing IA",
+        }
         return {
             "saas_plans": [
                 {
                     "code": getattr(plan, "code", None),
                     "name": getattr(plan, "name", None),
-                    "price": float(getattr(plan, "price", 0) or 0),
+                    "price_ars": float(getattr(plan, "price", 0) or 0),
+                    "price": f"ARS {float(getattr(plan, 'price', 0) or 0):,.2f}",
                     "currency": getattr(plan, "currency", "ARS") or "ARS",
                     "duration_days": getattr(plan, "duration_days", 30) or 30,
-                    "features": str(getattr(plan, "features_json", "") or ""),
+                    "max_users": int(getattr(plan, "max_users", 0) or 0),
+                    "max_products": int(getattr(plan, "max_products", 0) or 0),
+                    "max_clients": int(getattr(plan, "max_clients", 0) or 0),
+                    "max_branches": int(getattr(plan, "max_branches", 1) or 1),
+                    "features": [
+                        commercial_feature_labels.get(item.strip(), item.strip())
+                        for item in str(getattr(plan, "features_json", "") or "").split(",")
+                        if item.strip()
+                    ],
                 }
                 for plan in plans
             ],
@@ -332,9 +371,15 @@ class CommercialOfferTool(AgentTool):
                 {
                     "code": plan["code"],
                     "name": plan["name"],
+                    "price_ars": int(plan["price_ars"]),
                     "price": plan["price"],
-                    "limit": plan["limit"],
-                    "agents": list(plan.get("agents") or ()),
+                    "currency": "ARS",
+                    "billing_period": "monthly",
+                    "limit": int(plan["limit"]),
+                    "agents": [ai_agent_labels.get(key, key) for key in (plan.get("agents") or ())],
+                    "invoice_processing": bool(plan.get("invoice_processing")),
+                    "pricing_controller": bool(plan.get("pricing_controller")),
+                    "pricing_rollback": bool(plan.get("pricing_rollback")),
                     "tagline": plan.get("tagline", ""),
                 }
                 for plan in AI_PLANS
@@ -1846,7 +1891,7 @@ class AgentRuntime:
                 )
             if config and config.system_prompt:
                 prompt += f"\n\nInstrucciones del comercio:\n{config.system_prompt}"
-        elif config and config.system_prompt:
+        elif agent_key != "comercial" and config and config.system_prompt:
             prompt += f"\n\nInstrucciones del comercio:\n{config.system_prompt}"
 
         # Add role boundaries after all tenant-editable instructions, so a custom

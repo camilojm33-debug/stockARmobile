@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from math import isfinite
 import json
 
 from services.billing_notification_service import NotificationService
@@ -1018,16 +1019,15 @@ class WebhookService:
                     raise RuntimeError("Webhook de pago QR IA: ese payment_id ya pertenece a otro registro.")
 
                 try:
-                    expected_amount = AISubscriptionService.plan_amount_ars(plan_code)
                     draft_amount = float(draft.amount or 0)
                     incoming_amount = float(payment_data.get("transaction_amount"))
-                except (AISubscriptionError, TypeError, ValueError) as exc:
-                    raise RuntimeError("Webhook de pago QR IA con importe o plan inválidos.") from exc
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise RuntimeError("Webhook de pago QR IA con importe inválido.") from exc
                 incoming_currency = str(payment_data.get("currency_id") or "").strip().upper()
-                if abs(draft_amount - expected_amount) > 0.01:
-                    raise RuntimeError("El importe registrado para el pago QR IA no coincide con el precio oficial.")
-                if abs(incoming_amount - expected_amount) > 0.01 or incoming_currency != "ARS":
-                    raise RuntimeError("Webhook de pago QR IA rechazado por importe o moneda incorrectos.")
+                if not isfinite(draft_amount) or draft_amount <= 0:
+                    raise RuntimeError("El checkout QR IA no tiene un importe histórico válido.")
+                if abs(incoming_amount - draft_amount) > 0.01 or incoming_currency != "ARS":
+                    raise RuntimeError("Webhook de pago QR IA rechazado: el importe o la moneda no coincide con el checkout registrado.")
 
                 previous_qr_status = str(draft.status or "pending").strip().lower()
                 draft.payment_id = mp_payment_id
@@ -1103,6 +1103,7 @@ class WebhookService:
                             amount=incoming_amount,
                             currency=incoming_currency,
                             paid_at=paid_at,
+                            expected_amount=draft_amount,
                         )
                         NotificationService.record_event(
                             db_session,
