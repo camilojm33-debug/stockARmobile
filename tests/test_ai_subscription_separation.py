@@ -71,14 +71,26 @@ def _login(client, user):
 
 def _mock_preapproval(monkeypatch, *, created_id="ai-pre-new", init_point="https://mp.test/ai-new"):
     calls = []
+    contracted_amounts = {}
 
     def create_preapproval(self, **kwargs):
         calls.append(("create", kwargs))
-        return {"id": created_id, "init_point": init_point, "status": "pending"}
+        contracted_amounts[created_id] = float(kwargs["amount"])
+        return {
+            "id": created_id,
+            "init_point": init_point,
+            "status": "pending",
+            "auto_recurring": {"transaction_amount": contracted_amounts[created_id]},
+        }
 
     def get_preapproval(self, preapproval_id):
         calls.append(("get", preapproval_id))
-        return {"id": preapproval_id, "init_point": f"https://mp.test/{preapproval_id}", "status": "pending"}
+        return {
+            "id": preapproval_id,
+            "init_point": f"https://mp.test/{preapproval_id}",
+            "status": "pending",
+            "auto_recurring": {"transaction_amount": contracted_amounts.get(preapproval_id)},
+        }
 
     monkeypatch.setattr("services.mercadopago_service.MercadoPagoService.create_preapproval", create_preapproval)
     monkeypatch.setattr("services.mercadopago_service.MercadoPagoService.get_preapproval", get_preapproval)
@@ -3107,6 +3119,7 @@ def test_ai_monthly_checkout_recovers_from_server_state_after_session_is_lost(su
             "status": "pending",
             "external_reference": external_reference,
             "init_point": "https://mp.test/ai-session-recovered",
+            "auto_recurring": {"transaction_amount": AISubscriptionService.plan_amount_ars("vendedor")},
         },
     )
     client = subscription_app.test_client()
@@ -3157,10 +3170,12 @@ def test_ai_monthly_checkout_cancel_restores_manual_trial_without_touching_stand
 
     def create_preapproval(self, **kwargs):
         created["reference"] = kwargs["external_reference"]
+        created["amount"] = float(kwargs["amount"])
         return {
             "id": "ai-pre-cancel-trial",
             "status": "pending",
             "init_point": "https://mp.test/ai-cancel-trial",
+            "auto_recurring": {"transaction_amount": created["amount"]},
         }
 
     def get_preapproval(self, preapproval_id):
@@ -3169,6 +3184,7 @@ def test_ai_monthly_checkout_cancel_restores_manual_trial_without_touching_stand
             "status": "pending",
             "external_reference": created["reference"],
             "init_point": "https://mp.test/ai-cancel-trial",
+            "auto_recurring": {"transaction_amount": created["amount"]},
         }
 
     def cancel_preapproval(self, preapproval_id):
