@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
-from app import Company, FiscalAuthTicket, FiscalConnection, FiscalCredential, db
+from app import Company, FiscalAuthTicket, FiscalConnection, FiscalCredential, FiscalProductionAuthorization, db
 from services.fiscal.certificates import inspect_certificate
 from services.fiscal.connection_service import (
     configure_connection,
@@ -338,6 +338,50 @@ def test_configuring_another_environment_creates_a_separate_profile_and_preserve
     assert homologation.is_selected is True
     assert FiscalCredential.query.filter_by(company_id=company.id, connection_id=homologation.id).count() == 1
     assert FiscalAuthTicket.query.filter_by(company_id=company.id, connection_id=homologation.id).count() == 1
+
+
+def test_per_company_production_authorization_requires_superadmin_and_is_audited(app, monkeypatch):
+    from app import User
+    from services.fiscal.connection_service import set_production_authorization
+
+    monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
+    company = _company("Empresa autorización fiscal", "20-12345678-6")
+    admin = User(username="fiscal_admin", email="fiscal-admin@example.test", role="admin", active=True)
+    admin.set_password("test-password")
+    superadmin = User(username="fiscal_superadmin", email="fiscal-superadmin@example.test", role="superadmin", active=True)
+    superadmin.set_password("test-password")
+    db.session.add_all([admin, superadmin])
+    db.session.flush()
+
+    with pytest.raises(FiscalTenantError, match="SuperAdmin"):
+        set_production_authorization(
+            db.session,
+            company_id=company.id,
+            authorized_by_user_id=admin.id,
+            enabled=True,
+            reason="Intento de auto habilitación",
+        )
+
+    with pytest.raises(FiscalConfigurationError, match="requisitos pendientes"):
+        set_production_authorization(
+            db.session,
+            company_id=company.id,
+            authorized_by_user_id=superadmin.id,
+            enabled=True,
+            reason="Intento sin perfil fiscal completo",
+        )
+
+    status = set_production_authorization(
+        db.session,
+        company_id=company.id,
+        authorized_by_user_id=superadmin.id,
+        enabled=False,
+        reason="Suspensión administrativa preventiva",
+    )
+    db.session.commit()
+
+    assert status["enabled"] is False
+    assert FiscalProductionAuthorization.query.filter_by(company_id=company.id).count() == 1
 
 
 

@@ -3007,10 +3007,8 @@ def crm_campaign_bulk_consent(campaign_id):
         query = query.filter(SaaSLead.email.isnot(None), db.func.length(db.func.trim(SaaSLead.email)) > 0)
     else:
         query = query.filter(
-            db.or_(
-                db.and_(SaaSLead.whatsapp.isnot(None), db.func.length(db.func.trim(SaaSLead.whatsapp)) > 0),
-                db.and_(SaaSLead.phone.isnot(None), db.func.length(db.func.trim(SaaSLead.phone)) > 0),
-            )
+            SaaSLead.whatsapp.isnot(None),
+            db.func.length(db.func.trim(SaaSLead.whatsapp)) > 0,
         )
 
     leads = query.order_by(SaaSLead.id.asc()).all()
@@ -3092,10 +3090,8 @@ def crm_campaign_detail(campaign_id):
         consent_candidates.extend(("email", lead) for lead in candidates if lead.email_consent_status != "opted_in")
     if campaign.channel in {"whatsapp", "both"}:
         candidates = candidate_query.filter(
-            db.or_(
-                db.and_(SaaSLead.whatsapp.isnot(None), db.func.length(db.func.trim(SaaSLead.whatsapp)) > 0),
-                db.and_(SaaSLead.phone.isnot(None), db.func.length(db.func.trim(SaaSLead.phone)) > 0),
-            )
+            SaaSLead.whatsapp.isnot(None),
+            db.func.length(db.func.trim(SaaSLead.whatsapp)) > 0,
         ).order_by(SaaSLead.id.asc()).limit(200).all()
         consent_candidates.extend(("whatsapp", lead) for lead in candidates if lead.whatsapp_consent_status != "opted_in")
 
@@ -4169,10 +4165,8 @@ def crm_leads_bulk_contact_preferences():
         )
     elif action == "opt_in_whatsapp":
         leads_query = leads_query.filter(
-            db.or_(
-                db.and_(SaaSLead.whatsapp.isnot(None), db.func.length(db.func.trim(SaaSLead.whatsapp)) > 0),
-                db.and_(SaaSLead.phone.isnot(None), db.func.length(db.func.trim(SaaSLead.phone)) > 0),
-            )
+            SaaSLead.whatsapp.isnot(None),
+            db.func.length(db.func.trim(SaaSLead.whatsapp)) > 0,
         )
     leads = leads_query.order_by(SaaSLead.id.asc()).all()
     now = utcnow()

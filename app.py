@@ -1654,9 +1654,35 @@ class Company(db.Model):
     business_pin_blocked_until = db.Column(db.DateTime)
     business_pin_updated_at = db.Column(db.DateTime)
     active = db.Column(db.Boolean, default=True, nullable=False)
+    fiscal_production_enabled = db.Column(db.Boolean, default=False, nullable=False)
+    fiscal_production_enabled_at = db.Column(db.DateTime)
+    fiscal_production_enabled_by_user_id = db.Column(
+        db.Integer,
+        db.ForeignKey(
+            "users.id",
+            ondelete="SET NULL",
+            name="fk_companies_fiscal_production_enabled_by_user",
+            use_alter=True,
+        ),
+    )
+    fiscal_production_reason = db.Column(db.Text)
+    fiscal_production_updated_at = db.Column(db.DateTime)
     trial_ends_at = db.Column(db.DateTime)
     license_key = db.Column(db.String(120), index=True)
     created_at = db.Column(db.DateTime, default=utcnow)
+
+
+class FiscalProductionAuthorization(db.Model):
+    """Append-only history of SuperAdmin production-fiscal enablement changes."""
+    __tablename__ = "fiscal_production_authorizations"
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    enabled = db.Column(db.Boolean, nullable=False)
+    previous_status = db.Column(db.Boolean, nullable=False)
+    authorized_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=False, index=True)
+    reason = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=utcnow, nullable=False, index=True)
 
 
 class FiscalDemoDocument(db.Model):

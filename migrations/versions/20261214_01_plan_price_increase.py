@@ -36,8 +36,6 @@ def upgrade():
             ))
 
     if inspector.has_table("plans"):
-        # One Alembic-tracked run. All paid plans (including inactive/custom plans) are uplifted;
-        # free/trial plans are explicitly excluded.
         bind.execute(sa.text(
             """
             UPDATE plans

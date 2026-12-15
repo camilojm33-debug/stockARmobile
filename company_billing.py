@@ -1423,6 +1423,10 @@ def _ai_auto_checkout_preview(company, *, requested_preapproval_id=None):
     if remote_status not in {"pending", "in_process", "paused"}:
         return None
 
+    if remote_amount is None:
+        from services.ai_agent.usage_service import AI_PLAN_BY_CODE
+        remote_amount = float(AI_PLAN_BY_CODE.get(plan_code, {}).get("price_ars") or 0)
+
     checkout_url = str(remote.get("init_point") or "").strip()
     if not checkout_url:
         from urllib.parse import urlencode
