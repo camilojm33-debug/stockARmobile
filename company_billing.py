@@ -2761,6 +2761,14 @@ def create_ai_subscription_checkout():
             if attempt_reference and attempt_plan_code == plan_code:
                 external_reference = attempt_reference
                 current_ai_preferences = AISubscriptionService._ai_prefs(company)
+                # A retry of the same timed-out preapproval must use the exact
+                # amount persisted with its original external_reference.
+                try:
+                    attempt_amount = float(current_ai_preferences.get("mercadopago_create_attempt_amount_ars"))
+                except (TypeError, ValueError, OverflowError):
+                    attempt_amount = 0.0
+                if attempt_amount > 0:
+                    amount = attempt_amount
                 if not isinstance(current_ai_preferences.get("checkout_previous_ai_subscription"), dict):
                     from services.ai_agent.subscription_service import AI_CHECKOUT_SNAPSHOT_KEYS
                     snapshot = {
@@ -2796,6 +2804,8 @@ def create_ai_subscription_checkout():
                     new_fields={
                         "mercadopago_create_attempt_reference": external_reference,
                         "mercadopago_create_attempt_plan_code": plan_code,
+                        "mercadopago_create_attempt_amount_ars": amount,
+                        "mercadopago_create_attempt_currency": "ARS",
                         "checkout_previous_ai_subscription": snapshot,
                     },
                     reason="Intento recurrente IA persistido antes de llamar a Mercado Pago, con estado previo para restauración si se cancela.",
