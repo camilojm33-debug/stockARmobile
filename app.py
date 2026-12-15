@@ -1680,7 +1680,7 @@ class FiscalProductionAuthorization(db.Model):
     company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
     enabled = db.Column(db.Boolean, nullable=False)
     previous_status = db.Column(db.Boolean, nullable=False)
-    authorized_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=False, index=True)
+    authorized_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     reason = db.Column(db.Text, nullable=False)
     created_at = db.Column(db.DateTime, default=utcnow, nullable=False, index=True)
 
