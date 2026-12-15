@@ -4546,9 +4546,9 @@ def test_landing_and_subscription_use_same_plan_catalog():
         "Emprendedor",
         "Negocio",
         "Premium",
-        "12.999",
-        "29.999",
-        "54.999",
+        "15.599",
+        "35.999",
+        "65.999",
         "Elegí la capacidad que necesitás hoy",
         "Controlador de promociones",
     ]:

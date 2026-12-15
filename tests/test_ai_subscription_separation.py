@@ -5,7 +5,7 @@ import pytest
 from flask_login import login_user
 
 import app as stock_app
-from app import Company, Payment, Plan, Subscription, User, db
+from app import Company, Payment, PaymentHistory, Plan, Subscription, User, db
 from services.ai_agent.config_service import update_ai_preferences
 from services.ai_agent.subscription_service import AISubscriptionService
 from services.payment_flow import (
@@ -71,14 +71,26 @@ def _login(client, user):
 
 def _mock_preapproval(monkeypatch, *, created_id="ai-pre-new", init_point="https://mp.test/ai-new"):
     calls = []
+    contracted_amounts = {}
 
     def create_preapproval(self, **kwargs):
         calls.append(("create", kwargs))
-        return {"id": created_id, "init_point": init_point, "status": "pending"}
+        contracted_amounts[created_id] = float(kwargs["amount"])
+        return {
+            "id": created_id,
+            "init_point": init_point,
+            "status": "pending",
+            "auto_recurring": {"transaction_amount": contracted_amounts[created_id]},
+        }
 
     def get_preapproval(self, preapproval_id):
         calls.append(("get", preapproval_id))
-        return {"id": preapproval_id, "init_point": f"https://mp.test/{preapproval_id}", "status": "pending"}
+        return {
+            "id": preapproval_id,
+            "init_point": f"https://mp.test/{preapproval_id}",
+            "status": "pending",
+            "auto_recurring": {"transaction_amount": contracted_amounts.get(preapproval_id)},
+        }
 
     monkeypatch.setattr("services.mercadopago_service.MercadoPagoService.create_preapproval", create_preapproval)
     monkeypatch.setattr("services.mercadopago_service.MercadoPagoService.get_preapproval", get_preapproval)
@@ -1661,8 +1673,8 @@ def test_ai_recurring_payment_authorized_renews_only_ai(subscription_app, monkey
     before = _standard_snapshot(subscription)
     service = WebhookService()
     monkeypatch.setattr(service.mp_service, "validate_webhook_signature", lambda **kwargs: True)
-    monkeypatch.setattr(service.mp_service, "get_authorized_payment", lambda data_id: {"preapproval_id": "ai-pre", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc", "transaction_amount": 13662, "currency_id": "ARS", "debit_date": "2026-09-21T00:00:00Z", "payment": {"id": "pay-ai-ok", "status": "approved"}})
-    monkeypatch.setattr(service.mp_service, "get_preapproval", lambda preapproval_id: {"id": "ai-pre", "status": "authorized", "next_payment_date": "2026-10-20T00:00:00Z", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc"})
+    monkeypatch.setattr(service.mp_service, "get_authorized_payment", lambda data_id: {"preapproval_id": "ai-pre", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc", "transaction_amount": 11385, "currency_id": "ARS", "debit_date": "2026-09-21T00:00:00Z", "payment": {"id": "pay-ai-ok", "status": "approved"}})
+    monkeypatch.setattr(service.mp_service, "get_preapproval", lambda preapproval_id: {"id": "ai-pre", "status": "authorized", "next_payment_date": "2026-10-20T00:00:00Z", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc", "auto_recurring": {"transaction_amount": 11385, "currency_id": "ARS"}})
 
     result = service.process(db_session=db.session, headers={"x-request-id": "rq-ai-pay-ok", "x-signature": "ts=1,v1=abc"}, payload={"id": "evt-ai-pay-ok", "type": "subscription_authorized_payment", "data": {"id": "auth-pay-ok"}})
 
@@ -1691,7 +1703,7 @@ def test_repeated_ai_authorized_payment_does_not_duplicate_payment_or_renewal(su
 
     def get_preapproval(preapproval_id):
         get_preapproval_calls.append(preapproval_id)
-        return {"id": "ai-pre", "status": "authorized", "next_payment_date": "2026-10-20T00:00:00Z", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc"}
+        return {"id": "ai-pre", "status": "authorized", "next_payment_date": "2026-10-20T00:00:00Z", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc", "auto_recurring": {"transaction_amount": 13662, "currency_id": "ARS"}}
 
     monkeypatch.setattr(service.mp_service, "get_preapproval", get_preapproval)
 
@@ -1961,6 +1973,9 @@ def test_standard_authorized_payment_is_amount_checked_invoiced_and_idempotent(s
     from app import Invoice, utcnow
 
     company, user, plan, subscription = _tenant_with_standard_subscription()
+    # The current catalog price has increased, but this existing MP contract
+    # continues charging the amount that was agreed when it was authorized.
+    plan.price = 1200
     external_reference = (
         f"stockarmobile|flow:subscription_auto|company_id:{company.id}|"
         f"subscription_id:{subscription.id}|nonce:standard-payment"
@@ -1997,6 +2012,7 @@ def test_standard_authorized_payment_is_amount_checked_invoiced_and_idempotent(s
             "status": "authorized",
             "next_payment_date": provider_next_payment,
             "external_reference": external_reference,
+            "auto_recurring": {"transaction_amount": 1000, "currency_id": "ARS"},
         },
     )
 
@@ -2077,6 +2093,16 @@ def test_standard_authorized_payment_with_wrong_amount_never_renews(subscription
 
     service = WebhookService()
     monkeypatch.setattr(service.mp_service, "validate_webhook_signature", lambda **kwargs: True)
+    monkeypatch.setattr(
+        service.mp_service,
+        "get_preapproval",
+        lambda _preapproval_id: {
+            "id": "standard-pre-wrong-amount",
+            "status": "authorized",
+            "external_reference": external_reference,
+            "auto_recurring": {"transaction_amount": 1000, "currency_id": "ARS"},
+        },
+    )
     monkeypatch.setattr(
         service.mp_service,
         "get_authorized_payment",
@@ -2322,6 +2348,8 @@ def test_approved_standard_qr_webhook_keeps_automatic_renewal_disabled(subscript
     from app import utcnow
 
     company, user, plan, subscription = _tenant_with_standard_subscription()
+    old_contract_amount = float(plan.price)
+    plan.price = 1200
     external_reference = (
         f"company_id:{company.id}|plan_id:{plan.id}|subscription_id:{subscription.id}|"
         f"user_id:{user.id}|checkout_attempt:qr"
@@ -2330,6 +2358,26 @@ def test_approved_standard_qr_webhook_keeps_automatic_renewal_disabled(subscript
     SubscriptionService._set_metadata(
         subscription,
         {"checkout_method": "qr", "checkout_cancelled": False},
+    )
+    db.session.add(
+        PaymentHistory(
+            company_id=company.id,
+            subscription_id=subscription.id,
+            event="checkout_preference_created",
+            detail="Historic QR checkout created before the catalog price increase",
+            source="mercadopago",
+            status="pending",
+            event_id="pref-standard-qr-old",
+            payload_json=json.dumps({
+                "id": "pref-standard-qr-old",
+                "external_reference": external_reference,
+                "items": [{
+                    "unit_price": old_contract_amount,
+                    "quantity": 1,
+                    "currency_id": "ARS",
+                }],
+            }),
+        )
     )
     db.session.commit()
 
@@ -2343,7 +2391,7 @@ def test_approved_standard_qr_webhook_keeps_automatic_renewal_disabled(subscript
             "status": "approved",
             "date_last_updated": utcnow().isoformat(),
             "date_approved": utcnow().isoformat(),
-            "transaction_amount": float(plan.price),
+            "transaction_amount": old_contract_amount,
             "currency_id": str(plan.currency or "ARS"),
             "payment_method_id": "visa",
             "external_reference": external_reference,
@@ -2352,6 +2400,7 @@ def test_approved_standard_qr_webhook_keeps_automatic_renewal_disabled(subscript
                 "subscription_id": subscription.id,
                 "plan_id": plan.id,
                 "user_id": user.id,
+                "preference_id": "pref-standard-qr-old",
             },
         },
     )
@@ -3107,6 +3156,7 @@ def test_ai_monthly_checkout_recovers_from_server_state_after_session_is_lost(su
             "status": "pending",
             "external_reference": external_reference,
             "init_point": "https://mp.test/ai-session-recovered",
+            "auto_recurring": {"transaction_amount": AISubscriptionService.plan_amount_ars("vendedor")},
         },
     )
     client = subscription_app.test_client()
@@ -3157,10 +3207,12 @@ def test_ai_monthly_checkout_cancel_restores_manual_trial_without_touching_stand
 
     def create_preapproval(self, **kwargs):
         created["reference"] = kwargs["external_reference"]
+        created["amount"] = float(kwargs["amount"])
         return {
             "id": "ai-pre-cancel-trial",
             "status": "pending",
             "init_point": "https://mp.test/ai-cancel-trial",
+            "auto_recurring": {"transaction_amount": created["amount"]},
         }
 
     def get_preapproval(self, preapproval_id):
@@ -3169,6 +3221,7 @@ def test_ai_monthly_checkout_cancel_restores_manual_trial_without_touching_stand
             "status": "pending",
             "external_reference": created["reference"],
             "init_point": "https://mp.test/ai-cancel-trial",
+            "auto_recurring": {"transaction_amount": created["amount"]},
         }
 
     def cancel_preapproval(self, preapproval_id):

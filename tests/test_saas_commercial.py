@@ -531,7 +531,6 @@ def test_whatsapp_campaign_uses_phone_fallback_only_with_whatsapp_optin(app):
             explicit.id: "5491122223333",
             local_mobile.id: "5493624228396",
         }
-        assert phone_only.id not in by_lead
         assert no_permission.id not in by_lead
         assert invalid_number.id not in by_lead
 

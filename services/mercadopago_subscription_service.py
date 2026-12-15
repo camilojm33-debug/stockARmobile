@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from math import isfinite
 import uuid
 
 from services.mercadopago_service import MercadoPagoService
@@ -24,6 +25,23 @@ class MercadoPagoSubscriptionService:
         return SubscriptionService._metadata_dict(subscription)
 
     @staticmethod
+    def _contract_amount_fields(preapproval: dict | None) -> dict:
+        recurring = (preapproval or {}).get("auto_recurring")
+        if not isinstance(recurring, dict):
+            return {}
+        try:
+            amount = float(recurring.get("transaction_amount"))
+        except (TypeError, ValueError, OverflowError):
+            return {}
+        currency = str(recurring.get("currency_id") or "ARS").strip().upper()
+        if not isfinite(amount) or amount <= 0 or not currency:
+            return {}
+        return {
+            "mercadopago_contracted_amount": amount,
+            "mercadopago_contracted_currency": currency,
+        }
+
+    @staticmethod
     def _parse_datetime(value):
         if not value:
             return None
@@ -43,12 +61,30 @@ class MercadoPagoSubscriptionService:
         payer_email = (payer_email or "").strip().lower()
         if not payer_email or "@" not in payer_email:
             raise ValueError("La empresa necesita un email válido para activar el cobro automático de Mercado Pago.")
-        amount = float(plan.price or 0)
-        if amount <= 0:
-            raise ValueError("El plan seleccionado no tiene un importe válido para cobro automático.")
+        try:
+            amount = float(plan.price or 0)
+        except (TypeError, ValueError, OverflowError):
+            amount = 0.0
 
         metadata = cls._metadata(subscription)
         existing_id = str(metadata.get("mercadopago_preapproval_id") or "").strip()
+        contract_currency = str(plan.currency or "ARS").strip().upper()
+        # If the previous request timed out after MP accepted the new preapproval
+        # but before returning its ID, retry the same idempotent attempt at the
+        # same amount. Do not replace its contractual amount with today's catalog.
+        if not existing_id and metadata.get("mercadopago_creation_pending"):
+            try:
+                previous_amount = float(metadata.get("mercadopago_contracted_amount"))
+            except (TypeError, ValueError, OverflowError):
+                previous_amount = 0.0
+            previous_currency = str(
+                metadata.get("mercadopago_contracted_currency") or contract_currency
+            ).strip().upper()
+            if isfinite(previous_amount) and previous_amount > 0:
+                amount = previous_amount
+                contract_currency = previous_currency
+        if not isfinite(amount) or amount <= 0:
+            raise ValueError("El plan seleccionado no tiene un importe válido para cobro automático.")
         existing_reference = str(metadata.get("mercadopago_external_reference") or "").strip()
         terminal_statuses = {"cancelled", "canceled", "expired", "rejected"}
         if existing_id:
@@ -61,6 +97,7 @@ class MercadoPagoSubscriptionService:
                 SubscriptionService._set_metadata(
                     subscription,
                     {
+                        **cls._contract_amount_fields(current),
                         "mercadopago_status": current_status,
                         "checkout_method": "automatic",
                         "checkout_cancelled": False,
@@ -106,6 +143,7 @@ class MercadoPagoSubscriptionService:
                 SubscriptionService._set_metadata(
                     subscription,
                     {
+                        **cls._contract_amount_fields(current),
                         "mercadopago_status": current_status,
                         "mercadopago_external_reference": str(current.get("external_reference") or existing_reference or "").strip() or None,
                         "mercadopago_creation_pending": False,
@@ -143,6 +181,8 @@ class MercadoPagoSubscriptionService:
             attempt_metadata = {
                 "mercadopago_external_reference": external_reference,
                 "mercadopago_creation_pending": True,
+                "mercadopago_contracted_amount": amount,
+                "mercadopago_contracted_currency": contract_currency,
                 "payment_method": "mercadopago_subscription",
                 "checkout_method": "automatic",
                 "checkout_cancelled": False,
@@ -165,7 +205,7 @@ class MercadoPagoSubscriptionService:
             payer_email=payer_email,
             external_reference=external_reference,
             amount=amount,
-            currency=plan.currency or "ARS",
+            currency=contract_currency,
             frequency=1,
             frequency_type="months",
             notification_url=notification_url,
@@ -192,9 +232,14 @@ class MercadoPagoSubscriptionService:
                 "Se conservó el intento para reintentar sin duplicar el contrato."
             )
 
+        contract_fields = cls._contract_amount_fields(response) or {
+            "mercadopago_contracted_amount": amount,
+            "mercadopago_contracted_currency": contract_currency,
+        }
         SubscriptionService._set_metadata(
             subscription,
             {
+                **contract_fields,
                 "mercadopago_preapproval_id": preapproval_id,
                 "mercadopago_status": response_status,
                 "mercadopago_payer_email": payer_email,
@@ -234,6 +279,7 @@ class MercadoPagoSubscriptionService:
 
         status = str(preapproval.get("status") or "").lower()
         metadata = cls._metadata(subscription)
+        metadata.update(cls._contract_amount_fields(preapproval))
         metadata.update(
             {
                 "mercadopago_status": status,
