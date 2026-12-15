@@ -3291,6 +3291,7 @@ def crm_campaign_select_recipients(campaign_id):
     from services.saas_commercial_service import (
         add_selected_campaign_recipients,
         campaign_audience_metrics,
+        campaign_previous_contact_history,
         campaign_selectable_leads,
         parse_segment_json,
     )
@@ -3302,6 +3303,7 @@ def crm_campaign_select_recipients(campaign_id):
         return redirect(url_for("saas.crm_campaign_detail", campaign_id=campaign_id))
 
     search = str(request.values.get("q") or "").strip()[:120]
+    allow_recontact = str(request.values.get("allow_recontact") or "").strip() == "1"
     channels = ["email", "whatsapp"] if campaign.channel == "both" else [campaign.channel]
 
     if request.method == "POST":
@@ -3316,21 +3318,30 @@ def crm_campaign_select_recipients(campaign_id):
         try:
             result = add_selected_campaign_recipients(
                 db.session, campaign.id, selections, search=search, select_all=select_all,
+                allow_recontact=allow_recontact,
             )
             record_audit(
                 action="saas_campaign_recipients_selected",
                 entity="saas_campaign", entity_id=campaign.id,
                 detail=(
                     f"Destinatarios seleccionados: agregados={result['added']}; "
-                    f"total={result['target_count']}; seleccionar_todos={select_all}."
+                    f"omitidos_por_contacto_previo={result['skipped_contacted']}; "
+                    f"total={result['target_count']}; seleccionar_todos={select_all}; "
+                    f"recontacto={allow_recontact}."
                 ),
                 user_id=current_user.id,
             )
             db.session.commit()
             if result["added"]:
+                message = f"Se agregaron {result['added']} destinatarios habilitados. La campaña sigue en Borrador."
+                if result["skipped_contacted"]:
+                    message += f" Se omitieron {result['skipped_contacted']} que ya habían recibido una campaña."
+                flash(message, "success")
+            elif result["skipped_contacted"]:
                 flash(
-                    f"Se agregaron {result['added']} destinatarios habilitados. La campaña sigue en Borrador.",
-                    "success",
+                    f"No se agregaron contactos repetidos: {result['skipped_contacted']} ya habían recibido un mensaje. "
+                    "Activá 'Permitir recontactar' solo si es un seguimiento intencional.",
+                    "warning",
                 )
             else:
                 flash("No se agregaron destinatarios nuevos. Revisá la selección o los permisos de los contactos.", "warning")
@@ -3338,7 +3349,10 @@ def crm_campaign_select_recipients(campaign_id):
             db.session.rollback()
             flash(f"No se pudieron guardar los destinatarios: {exc}", "danger")
         return redirect(url_for(
-            "saas.crm_campaign_select_recipients", campaign_id=campaign.id, q=search or None,
+            "saas.crm_campaign_select_recipients",
+            campaign_id=campaign.id,
+            q=search or None,
+            allow_recontact="1" if allow_recontact else None,
         ))
 
     filters = parse_segment_json(campaign.segment_json)
@@ -3348,16 +3362,24 @@ def crm_campaign_select_recipients(campaign_id):
         for row in SaaSCampaignRecipient.query.filter_by(campaign_id=campaign.id).all()
     }
     rows_by_channel = {"email": [], "whatsapp": []}
+    contacted_count = 0
     totals_by_channel = {
         "email": int(audience.get("eligible_email") or 0),
         "whatsapp": int(audience.get("eligible_whatsapp") or 0),
     }
     for channel in channels:
         rows = campaign_selectable_leads(db.session, campaign, channel, search=search, limit=500)
+        previous_contacts = campaign_previous_contact_history(db.session, campaign.id, channel, rows)
         for lead, destination in rows:
+            previous_contact = previous_contacts.get(int(lead.id))
+            if previous_contact:
+                contacted_count += 1
             rows_by_channel[channel].append({
-                "lead": lead, "destination": destination,
+                "lead": lead,
+                "destination": destination,
                 "already_added": (int(lead.id), channel) in existing,
+                "already_contacted": previous_contact is not None,
+                "previous_contact": previous_contact,
             })
 
     return render_template(
@@ -3365,6 +3387,7 @@ def crm_campaign_select_recipients(campaign_id):
         campaign=campaign, audience=audience, filters=filters, search=search,
         channels=channels, rows_by_channel=rows_by_channel,
         totals_by_channel=totals_by_channel, existing_count=len(existing), result_limit=500,
+        contacted_count=contacted_count, allow_recontact=allow_recontact,
     )
 
 

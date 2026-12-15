@@ -192,6 +192,11 @@ def test_campaign_detail_offers_manual_recipient_selection_and_audience_reset():
     assert 'channels = ["email", "whatsapp"] if campaign.channel == "both"' in source
     assert 'SaaSCampaignRecipient.query.filter_by(campaign_id=campaign.id).count()' in source
     assert 'Removing filters widens the audience' in source
+    assert "campaign_previous_contact_history" in source
+    assert "allow_recontact" in source
+    assert "Contactado previamente" in selector
+    assert "Permitir recontactar (seguimiento)" in selector
+    assert "Agregar todos los habilitados no contactados" in selector
 
 
 def test_commercial_campaign_detail_distinguishes_whatsapp_delivery_states():

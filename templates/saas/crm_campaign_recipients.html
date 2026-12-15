@@ -58,15 +58,35 @@
         <label class="form-label small fw-semibold" for="recipientSearch">Buscar por empresa, contacto, rubro, localidad o dato de contacto</label>
         <input class="form-control" id="recipientSearch" type="search" name="q" value="{{ search }}" placeholder="Ej.: Ferretería Central o contacto@empresa.com">
       </div>
+      {% if allow_recontact %}<input type="hidden" name="allow_recontact" value="1">{% endif %}
       <div class="col-auto">
         <button class="btn btn-outline-primary" type="submit"><i class="bi bi-search me-1"></i>Buscar</button>
       </div>
       {% if search %}
       <div class="col-auto">
-        <a class="btn btn-outline-secondary" href="{{ url_for('saas.crm_campaign_select_recipients', campaign_id=campaign.id) }}">Limpiar búsqueda</a>
+        <a class="btn btn-outline-secondary" href="{{ url_for('saas.crm_campaign_select_recipients', campaign_id=campaign.id, allow_recontact='1' if allow_recontact else None) }}">Limpiar búsqueda</a>
       </div>
       {% endif %}
     </form>
+
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3 p-3 rounded-3 bg-body-tertiary">
+      <div>
+        <div class="fw-semibold">{{ contacted_count }} contactados anteriormente en esta búsqueda</div>
+        <div class="small text-muted">Se muestra la fecha y la campaña del último envío exitoso.</div>
+      </div>
+      <form method="get" action="{{ url_for('saas.crm_campaign_select_recipients', campaign_id=campaign.id) }}" class="m-0">
+        <input type="hidden" name="q" value="{{ search }}">
+        <div class="form-check form-switch">
+          <input class="form-check-input" type="checkbox" role="switch" id="allowRecontact" name="allow_recontact" value="1" {% if allow_recontact %}checked{% endif %} onchange="this.form.submit()">
+          <label class="form-check-label small fw-semibold" for="allowRecontact">Permitir recontactar (seguimiento)</label>
+        </div>
+      </form>
+    </div>
+    {% if allow_recontact %}
+    <div class="alert alert-warning small mb-3">Recontacto habilitado: podés seleccionar contactos que ya recibieron una campaña anterior. Usalo solo para un seguimiento intencional.</div>
+    {% else %}
+    <p class="small text-muted mb-3">Los contactos ya enviados aparecen identificados y quedan excluidos de la selección y de “Agregar todos” para evitar repetir el mensaje.</p>
+    {% endif %}
 
     {% if audience.total == 0 %}
     <div class="alert alert-warning small mb-3">
@@ -90,6 +110,7 @@
     <form method="post" id="campaignRecipientSelectionForm">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="q" value="{{ search }}">
+      <input type="hidden" name="allow_recontact" value="{{ '1' if allow_recontact else '0' }}">
 
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
         <label class="form-check d-flex align-items-center gap-2 mb-0">
@@ -107,7 +128,8 @@
               <i class="bi {{ 'bi-envelope' if channel == 'email' else 'bi-whatsapp' }} me-1"></i>
               {{ 'Email' if channel == 'email' else 'WhatsApp' }}
             </div>
-            <span class="small text-muted">{{ totals_by_channel[channel] }} habilitados para este canal · {{ channel_rows|length }} mostrados</span>
+            {% set contacted_rows = channel_rows|selectattr('already_contacted')|list %}
+            <span class="small text-muted">{{ totals_by_channel[channel] }} habilitados · {{ channel_rows|length }} mostrados · {{ contacted_rows|length }} ya contactados</span>
           </div>
           {% if channel_rows %}
           <div class="recipient-table-wrap">
@@ -118,7 +140,9 @@
                 <tr>
                   <td>
                     {% if row.already_added %}
-                      <input class="form-check-input recipient-check" type="checkbox" checked disabled aria-label="Ya agregado">
+                      <input class="form-check-input recipient-check" type="checkbox" checked disabled aria-label="Ya agregado a esta campaña">
+                    {% elif row.already_contacted and not allow_recontact %}
+                      <input class="form-check-input recipient-check" type="checkbox" disabled title="Ya recibió un mensaje en una campaña anterior">
                     {% else %}
                       <input class="form-check-input recipient-check recipient-row-checkbox" type="checkbox" name="recipient_selection" value="{{ channel }}:{{ row.lead.id }}">
                     {% endif %}
@@ -131,8 +155,17 @@
                   <td>
                     {% if row.already_added %}
                       <span class="badge text-bg-success">Ya agregado</span>
+                    {% elif row.already_contacted %}
+                      <span class="badge text-bg-warning">Contactado previamente</span>
                     {% else %}
                       <span class="badge text-bg-light border">Habilitado</span>
+                    {% endif %}
+                    {% if row.previous_contact %}
+                    <div class="small text-muted mt-1">
+                      {{ row.previous_contact.sent_at.strftime('%d/%m/%Y %H:%M') if row.previous_contact.sent_at else 'Fecha no registrada' }}
+                      {% if row.previous_contact.campaign_name %} · {{ row.previous_contact.campaign_name }}{% endif %}
+                    </div>
+                    {% if allow_recontact and not row.already_added %}<div class="small text-primary">Recontacto habilitado</div>{% endif %}
                     {% endif %}
                   </td>
                 </tr>
@@ -152,10 +185,10 @@
       <div class="d-flex flex-wrap justify-content-between gap-2 pt-2">
         <button class="btn btn-outline-primary" type="submit"><i class="bi bi-check2-square me-1"></i>Agregar seleccionados</button>
         <button class="btn btn-primary" type="submit" name="select_all_eligible" value="1" data-select-all-eligible>
-          <i class="bi bi-people-fill me-1"></i>Agregar todos los habilitados de los filtros
+          <i class="bi bi-people-fill me-1"></i>{{ 'Agregar todos los habilitados (incluye contactados)' if allow_recontact else 'Agregar todos los habilitados no contactados' }}
         </button>
       </div>
-      <p class="small text-muted mt-2 mb-0">Agregar destinatarios no envía el mensaje. Solo se suman contactos con permiso registrado; la confirmación y el envío se realizan después.</p>
+      <p class="small text-muted mt-2 mb-0">Agregar destinatarios no envía el mensaje. Los ya contactados se omiten salvo que habilites expresamente el recontacto; la confirmación y el envío se realizan después.</p>
     </form>
   </section>
 </div>
@@ -165,13 +198,13 @@
   const selectVisible = document.getElementById("selectVisibleRecipients");
   if (!form || !selectVisible) return;
   selectVisible.addEventListener("change", function () {
-    form.querySelectorAll(".recipient-row-checkbox").forEach(function (box) {
+    form.querySelectorAll(".recipient-row-checkbox:not(:disabled)").forEach(function (box) {
       box.checked = selectVisible.checked;
     });
   });
   form.querySelectorAll(".recipient-row-checkbox").forEach(function (box) {
     box.addEventListener("change", function () {
-      const rows = Array.from(form.querySelectorAll(".recipient-row-checkbox"));
+      const rows = Array.from(form.querySelectorAll(".recipient-row-checkbox:not(:disabled)"));
       selectVisible.checked = rows.length > 0 && rows.every(function (item) { return item.checked; });
     });
   });

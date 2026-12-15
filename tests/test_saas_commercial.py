@@ -1552,6 +1552,95 @@ def test_manual_campaign_recipient_selection_only_adds_selected_consented_contac
         assert campaign.target_count == 2
 
 
+def test_campaign_recipient_picker_skips_previous_successful_contact_unless_follow_up_is_enabled(app):
+    from app import SaaSCampaign, SaaSCampaignRecipient, SaaSLead, SaaSLeadConsent, User, db, utcnow
+    from services.saas_commercial_service import (
+        add_selected_campaign_recipients,
+        campaign_previous_contact_history,
+    )
+
+    with app.app_context():
+        user = User(
+            username="campaign-history-admin",
+            email="campaign-history-admin@example.com",
+            role="superadmin",
+            active=True,
+        )
+        user.set_password("test-password")
+        db.session.add(user)
+        db.session.flush()
+
+        lead = SaaSLead(
+            company_name="Comercio ya contactado",
+            contact_name="María",
+            whatsapp="5493624777000",
+            whatsapp_consent_status="opted_in",
+            created_by_user_id=user.id,
+        )
+        db.session.add(lead)
+        db.session.flush()
+        db.session.add(SaaSLeadConsent(lead_id=lead.id, unsubscribe_token="campaign-history-optin"))
+
+        previous_campaign = SaaSCampaign(
+            name="Campaña anterior de diciembre",
+            subject="Presentación",
+            channel="whatsapp",
+            status="ENVIADA",
+            body_html="<p>Hola</p>",
+            created_by_user_id=user.id,
+        )
+        new_campaign = SaaSCampaign(
+            name="Nueva campaña",
+            subject="Novedades",
+            channel="whatsapp",
+            status="BORRADOR",
+            body_html="<p>Novedades</p>",
+            created_by_user_id=user.id,
+        )
+        db.session.add_all([previous_campaign, new_campaign])
+        db.session.flush()
+        sent_at = utcnow()
+        db.session.add(SaaSCampaignRecipient(
+            campaign_id=previous_campaign.id,
+            lead_id=lead.id,
+            channel="whatsapp",
+            destination="5493624777000",
+            status="sent",
+            sent_at=sent_at,
+        ))
+        db.session.commit()
+
+        history = campaign_previous_contact_history(
+            db.session,
+            new_campaign.id,
+            "whatsapp",
+            [(lead, "5493624777000")],
+        )
+        assert history[lead.id]["campaign_name"] == "Campaña anterior de diciembre"
+        assert history[lead.id]["sent_at"] == sent_at
+
+        skipped = add_selected_campaign_recipients(
+            db.session,
+            new_campaign.id,
+            [("whatsapp", lead.id)],
+        )
+        db.session.commit()
+        assert skipped["added"] == 0
+        assert skipped["skipped_contacted"] == 1
+        assert SaaSCampaignRecipient.query.filter_by(campaign_id=new_campaign.id).count() == 0
+
+        follow_up = add_selected_campaign_recipients(
+            db.session,
+            new_campaign.id,
+            [("whatsapp", lead.id)],
+            allow_recontact=True,
+        )
+        db.session.commit()
+        assert follow_up["added"] == 1
+        assert follow_up["skipped_contacted"] == 0
+        assert SaaSCampaignRecipient.query.filter_by(campaign_id=new_campaign.id).count() == 1
+
+
 def test_argentine_whatsapp_numbers_are_normalized_to_international_format():
     from types import SimpleNamespace
     from services.saas_commercial_service import (

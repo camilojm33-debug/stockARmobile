@@ -961,6 +961,93 @@ def campaign_selectable_leads(
     return rows
 
 
+def campaign_previous_contact_history(
+    db_session,
+    campaign_id: int,
+    channel: str,
+    contacts: list[tuple[object, str]],
+) -> dict[int, dict]:
+    """Return each contact's latest successful campaign send for this channel.
+
+    Matching by lead ID protects the same CRM record if its number/email changes;
+    matching by normalized destination also catches duplicate lead records.
+    Failed or skipped attempts are not considered a prior contact.
+    """
+    from app import SaaSCampaign, SaaSCampaignRecipient
+    from sqlalchemy import func, or_
+
+    channel = str(channel or "").strip().lower()
+    if channel not in {"email", "whatsapp"}:
+        raise ValueError("Canal de campaña no soportado.")
+
+    contacts = list(contacts or [])
+    if not contacts:
+        return {}
+
+    lead_ids = {int(lead.id) for lead, _destination in contacts if getattr(lead, "id", None)}
+    normalize_destination = normalize_email if channel == "email" else normalize_whatsapp_destination
+    destinations = {
+        normalized
+        for _lead, destination in contacts
+        if (normalized := normalize_destination(destination))
+    }
+    match_conditions = []
+    if lead_ids:
+        match_conditions.append(SaaSCampaignRecipient.lead_id.in_(sorted(lead_ids)))
+    if destinations:
+        match_conditions.append(SaaSCampaignRecipient.destination.in_(sorted(destinations)))
+    if not match_conditions:
+        return {}
+
+    sent_states = or_(
+        SaaSCampaignRecipient.status.in_(("sent", "delivered", "read")),
+        SaaSCampaignRecipient.delivered_at.isnot(None),
+        SaaSCampaignRecipient.opened_at.isnot(None),
+    )
+    matches = (
+        db_session.query(SaaSCampaignRecipient, SaaSCampaign.name)
+        .join(SaaSCampaign, SaaSCampaign.id == SaaSCampaignRecipient.campaign_id)
+        .filter(
+            SaaSCampaignRecipient.campaign_id != int(campaign_id),
+            SaaSCampaignRecipient.channel == channel,
+            sent_states,
+            or_(*match_conditions),
+        )
+        .order_by(
+            func.coalesce(
+                SaaSCampaignRecipient.sent_at,
+                SaaSCampaignRecipient.created_at,
+            ).desc(),
+            SaaSCampaignRecipient.id.desc(),
+        )
+        .all()
+    )
+
+    by_lead_id: dict[int, dict] = {}
+    by_destination: dict[str, dict] = {}
+    for recipient, campaign_name in matches:
+        item = {
+            "sent_at": recipient.sent_at or recipient.created_at,
+            "campaign_name": campaign_name,
+            "channel": channel,
+        }
+        by_lead_id.setdefault(int(recipient.lead_id), item)
+        normalized_destination = normalize_destination(recipient.destination)
+        if normalized_destination:
+            by_destination.setdefault(normalized_destination, item)
+
+    result: dict[int, dict] = {}
+    for lead, destination in contacts:
+        lead_id = int(lead.id)
+        history = by_lead_id.get(lead_id)
+        if history is None:
+            normalized_destination = normalize_destination(destination)
+            history = by_destination.get(normalized_destination) if normalized_destination else None
+        if history is not None:
+            result[lead_id] = history
+    return result
+
+
 def add_selected_campaign_recipients(
     db_session,
     campaign_id: int,
@@ -968,8 +1055,9 @@ def add_selected_campaign_recipients(
     *,
     search: str = "",
     select_all: bool = False,
+    allow_recontact: bool = False,
 ) -> dict:
-    """Add manually selected, already-consented contacts to a draft campaign."""
+    """Add consented contacts, skipping prior successful sends unless follow-up is explicit."""
     from app import SaaSCampaign, SaaSCampaignEvent, SaaSCampaignRecipient, utcnow
 
     campaign = db_session.get(SaaSCampaign, int(campaign_id))
@@ -999,6 +1087,7 @@ def add_selected_campaign_recipients(
         for row in SaaSCampaignRecipient.query.filter_by(campaign_id=campaign.id).all()
     }
     added = 0
+    skipped_contacted = 0
     now = utcnow()
 
     for channel in channels:
@@ -1011,9 +1100,16 @@ def add_selected_campaign_recipients(
             limit=None,
             lead_ids=ids,
         )
+        previous_contacts = (
+            campaign_previous_contact_history(db_session, campaign.id, channel, candidates)
+            if not allow_recontact else {}
+        )
         for lead, destination in candidates:
             key = (int(lead.id), channel)
             if key in existing:
+                continue
+            if not allow_recontact and int(lead.id) in previous_contacts:
+                skipped_contacted += 1
                 continue
             recipient = SaaSCampaignRecipient(
                 campaign_id=campaign.id,
@@ -1028,7 +1124,12 @@ def add_selected_campaign_recipients(
                 recipient=recipient,
                 event_type="recipient_prepared",
                 metadata_json=json.dumps(
-                    {"lead_score": lead.lead_score, "channel": channel, "selected_manually": not select_all},
+                    {
+                        "lead_score": lead.lead_score,
+                        "channel": channel,
+                        "selected_manually": not select_all,
+                        "recontact_follow_up": bool(allow_recontact),
+                    },
                     ensure_ascii=False,
                 ),
                 created_at=now,
@@ -1042,6 +1143,7 @@ def add_selected_campaign_recipients(
         "added": added,
         "target_count": campaign.target_count,
         "selected": sum(len(ids) for ids in selected_by_channel.values()),
+        "skipped_contacted": skipped_contacted,
     }
 
 
@@ -1061,6 +1163,7 @@ def build_campaign_recipients(db_session, campaign_id: int) -> dict:
         for r in SaaSCampaignRecipient.query.filter_by(campaign_id=campaign.id).all()
     }
     added = 0
+    skipped_contacted = 0
     eligible = {}
     now = utcnow()
 
@@ -1069,15 +1172,23 @@ def build_campaign_recipients(db_session, campaign_id: int) -> dict:
             SaaSLead.lead_score.desc(),
             SaaSLead.id.asc(),
         ).all()
-        if channel == "email":
-            leads = [lead for lead in leads if _campaign_email_is_valid(lead)]
-        else:
-            leads = [lead for lead in leads if _lead_whatsapp_destination(lead)]
-        eligible[channel] = len(leads)
+        candidate_rows = []
         for lead in leads:
             destination = normalize_email(lead.email) if channel == "email" else _lead_whatsapp_destination(lead)
+            if channel == "email" and not _campaign_email_is_valid(lead, destination):
+                continue
+            if destination:
+                candidate_rows.append((lead, destination))
+        eligible[channel] = len(candidate_rows)
+        previous_contacts = campaign_previous_contact_history(
+            db_session, campaign.id, channel, candidate_rows,
+        )
+        for lead, destination in candidate_rows:
             key = (lead.id, channel)
-            if not destination or key in existing:
+            if key in existing:
+                continue
+            if int(lead.id) in previous_contacts:
+                skipped_contacted += 1
                 continue
             recipient = SaaSCampaignRecipient(
                 campaign_id=campaign.id,
@@ -1110,6 +1221,7 @@ def build_campaign_recipients(db_session, campaign_id: int) -> dict:
         "eligible_whatsapp": eligible.get("whatsapp", 0),
         "added": added,
         "target_count": campaign.target_count,
+        "skipped_contacted": skipped_contacted,
     }
 
 
