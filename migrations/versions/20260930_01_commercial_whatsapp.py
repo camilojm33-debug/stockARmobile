@@ -40,13 +40,22 @@ def upgrade():
             '"whatsapp":{"enabled":false,"phone_number_id":"","business_account_id":"",'
             '"display_phone_number":"","template_name":"","template_language":"es_AR"}}}'
         )
+        inspector = sa.inspect(bind)
+        company_columns = {column["name"] for column in inspector.get_columns("companies")}
+        fiscal_default = (
+            ", fiscal_production_enabled"
+            if "fiscal_production_enabled" in company_columns
+            else ""
+        )
+        fiscal_value = " , false" if "fiscal_production_enabled" in company_columns else ""
         bind.execute(
             sa.text(
                 "INSERT INTO companies "
                 "(name, language, timezone, currency, date_format, numbering_format, "
-                "preferences_json, business_pin_failed_attempts, active, created_at) "
+                "preferences_json, business_pin_failed_attempts, active, created_at"
+                f"{fiscal_default}) "
                 "VALUES (:name, :language, :timezone, :currency, :date_format, "
-                ":numbering_format, :preferences_json, 0, true, :created_at)"
+                f":numbering_format, :preferences_json, 0, true, :created_at{fiscal_value})"
             ),
             {
                 "name": COMPANY_NAME,

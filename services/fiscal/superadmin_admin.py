@@ -141,10 +141,13 @@ def _render_panel(company_id=None, form_values=None):
     billing_config = None
     profile_cards = []
     branches = []
+    production_status = None
     if company_id is not None:
         selected_company = _company_or_404(company_id)
         billing_config = BusinessBillingService.load_config(selected_company)
         profile_cards = _profile_cards(selected_company.id)
+        from services.fiscal.connection_service import get_production_authorization_status
+        production_status = get_production_authorization_status(company_id=selected_company.id)
         branches = (
             Branch.query.filter_by(company_id=selected_company.id)
             .order_by(Branch.name.asc())
@@ -157,6 +160,7 @@ def _render_panel(company_id=None, form_values=None):
         filters={"q": q},
         selected_company=selected_company,
         billing_config=billing_config,
+        production_status=production_status,
         profile_cards=profile_cards,
         branches=branches,
         iva_conditions=IVA_CONDITIONS,
@@ -175,6 +179,38 @@ def companies():
 @superadmin_required
 def company_detail(company_id):
     return _render_panel(company_id)
+
+
+@bp.post("/empresas/<int:company_id>/produccion")
+@superadmin_required
+def set_production_authorization(company_id):
+    from app import db
+    from services.fiscal.connection_service import set_production_authorization
+    from services.fiscal.exceptions import FiscalError
+
+    company = _company_or_404(company_id)
+    if not _step_up():
+        flash("Esta acción requiere reautenticación reciente del SuperAdmin.", "warning")
+        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+
+    enabled_raw = str(request.form.get("enabled") or "").strip().lower()
+    enabled = enabled_raw in {"1", "true", "yes", "on"}
+    reason = str(request.form.get("reason") or "").strip()
+    try:
+        set_production_authorization(
+            db.session,
+            company_id=company.id,
+            authorized_by_user_id=current_user.id,
+            enabled=enabled,
+            reason=reason,
+        )
+        db.session.commit()
+    except FiscalError as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+        return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
+    flash("Habilitación fiscal productiva actualizada.", "success")
+    return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
 
 
 @bp.post("/empresas/<int:company_id>/datos")

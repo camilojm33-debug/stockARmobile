@@ -300,8 +300,11 @@ def resolve_connection(*, company_id: int, connection_id: int | None = None, req
             else:
                 raise FiscalConfigurationError("La empresa todavía no configuró una conexión ARCA.")
 
-    if require_ready and connection.environment == "produccion" and not _production_enabled():
-        raise FiscalConfigurationError("La emisión fiscal en producción está bloqueada hasta completar y aprobar la homologación.")
+    if require_ready and connection.environment == "produccion":
+        if not _production_enabled():
+            raise FiscalConfigurationError("La emisión fiscal en producción está bloqueada por la protección global.")
+        if not bool(getattr(company, "fiscal_production_enabled", False)):
+            raise FiscalConfigurationError("La emisión fiscal en producción no está habilitada para esta empresa por SuperAdmin.")
     issuer_cuit = normalize_cuit(getattr(company, "tax_id", None))
     if issuer_cuit != connection.issuer_cuit:
         raise FiscalConfigurationError("La CUIT fiscal de la empresa cambió. Revisá este perfil antes de usarlo.")
@@ -317,6 +320,123 @@ def resolve_connection(*, company_id: int, connection_id: int | None = None, req
         ).first():
             raise FiscalConfigurationError("El perfil ARCA propio no tiene credenciales cargadas.")
     return company, connection
+
+
+def get_production_authorization_status(*, company_id: int) -> dict:
+    from app import Company, FiscalConnection, FiscalCredential, FiscalDocument, FiscalPointOfSale
+
+    company = Company.query.filter_by(id=company_id).first()
+    if company is None:
+        raise FiscalTenantError("Empresa inexistente.")
+    connection = FiscalConnection.query.filter_by(company_id=company_id, is_selected=True).first()
+    if connection is None:
+        connection = FiscalConnection.query.filter_by(company_id=company_id).order_by(FiscalConnection.id.asc()).first()
+    requirements = {
+        "global_protection": _production_enabled(),
+        "company_authorized": bool(getattr(company, "fiscal_production_enabled", False)),
+        "profile_complete": bool(normalize_cuit(getattr(company, "tax_id", None))),
+        "connection_configured": connection is not None,
+        "certificate_valid": False,
+        "issuer_cuit_valid": False,
+        "production_point_of_sale": False,
+        "delegation_confirmed": False,
+        "no_pending_attempts": True,
+    }
+    certificate_summary = None
+    if connection is not None:
+        issuer_cuit = normalize_cuit(getattr(company, "tax_id", None))
+        requirements["issuer_cuit_valid"] = bool(issuer_cuit) and issuer_cuit == connection.issuer_cuit
+        requirements["delegation_confirmed"] = connection.mode != "delegated" or bool(connection.delegation_confirmed_at)
+        pending = FiscalDocument.query.filter(
+            FiscalDocument.company_id == company_id,
+            FiscalDocument.connection_id == connection.id,
+            FiscalDocument.status.in_({"pending", "unknown"}),
+        ).first()
+        requirements["no_pending_attempts"] = pending is None
+        requirements["production_point_of_sale"] = bool(FiscalPointOfSale.query.filter_by(company_id=company_id, connection_id=connection.id, active=True).count())
+        if connection.mode == "delegated":
+            certificate_summary = operator_credential_summary(connection.operator_cuit, connection.environment)
+            requirements["certificate_valid"] = certificate_summary is not None
+        else:
+            credential = FiscalCredential.query.filter_by(company_id=company_id, connection_id=connection.id).first()
+            if credential is not None:
+                now = datetime.now(timezone.utc).replace(tzinfo=None)
+                requirements["certificate_valid"] = credential.certificate_not_before <= now <= credential.certificate_not_after
+                certificate_summary = {
+                    "fingerprint": credential.certificate_fingerprint,
+                    "certificate_cuit": credential.certificate_cuit,
+                    "not_before": credential.certificate_not_before.isoformat(),
+                    "not_after": credential.certificate_not_after.isoformat(),
+                    "source": "company",
+                }
+    return {
+        "company_id": company.id,
+        "company_name": company.name,
+        "enabled": bool(getattr(company, "fiscal_production_enabled", False)),
+        "enabled_at": getattr(company, "fiscal_production_enabled_at", None),
+        "enabled_by_user_id": getattr(company, "fiscal_production_enabled_by_user_id", None),
+        "reason": getattr(company, "fiscal_production_reason", None),
+        "environment": connection.environment if connection is not None else None,
+        "mode": connection.mode if connection is not None else None,
+        "requirements": requirements,
+        "certificate": certificate_summary,
+    }
+
+
+def set_production_authorization(db_session, *, company_id: int, authorized_by_user_id: int, enabled: bool, reason: str):
+    from app import Company, FiscalProductionAuthorization, User, record_audit
+
+    superadmin = User.query.filter_by(id=authorized_by_user_id).first()
+    if superadmin is None or superadmin.role != "superadmin":
+        raise FiscalTenantError("Solo un usuario SuperAdmin puede cambiar la habilitación fiscal productiva.")
+    company = Company.query.filter_by(id=company_id).with_for_update().first()
+    if company is None:
+        raise FiscalTenantError("Empresa inexistente.")
+    clean_reason = (reason or "").strip()
+    if len(clean_reason) < 5:
+        raise FiscalConfigurationError("El motivo debe tener al menos 5 caracteres.")
+
+    previous_status = bool(getattr(company, "fiscal_production_enabled", False))
+    desired_status = bool(enabled)
+    if desired_status:
+        status = get_production_authorization_status(company_id=company_id)
+        blocking = [
+            name for name, value in status["requirements"].items()
+            if name not in {"global_protection", "company_authorized"} and not value
+        ]
+        if blocking:
+            raise FiscalConfigurationError("No se puede habilitar producción: requisitos pendientes: " + ", ".join(blocking))
+
+    now = _utcnow_naive()
+    company.fiscal_production_enabled = desired_status
+    company.fiscal_production_updated_at = now
+    if desired_status:
+        company.fiscal_production_enabled_at = now
+        company.fiscal_production_enabled_by_user_id = authorized_by_user_id
+        company.fiscal_production_reason = clean_reason
+    else:
+        company.fiscal_production_enabled_at = None
+        company.fiscal_production_enabled_by_user_id = authorized_by_user_id
+        company.fiscal_production_reason = clean_reason
+
+    db_session.add(FiscalProductionAuthorization(
+        company_id=company.id,
+        enabled=desired_status,
+        previous_status=previous_status,
+        authorized_by_user_id=authorized_by_user_id,
+        reason=clean_reason,
+        created_at=now,
+    ))
+    record_audit(
+        action="fiscal_production_authorization_changed",
+        entity="company",
+        entity_id=company.id,
+        detail=f"enabled={desired_status}; previous={previous_status}; reason={clean_reason}",
+        user_id=authorized_by_user_id,
+        company_id=company.id,
+    )
+    db_session.flush()
+    return get_production_authorization_status(company_id=company.id)
 
 
 def select_connection(db_session, *, company_id: int, connection_id: int):
@@ -376,11 +496,17 @@ def select_connection(db_session, *, company_id: int, connection_id: int):
     return target
 
 def load_credentials(*, company_id: int, connection_id: int):
-    from app import FiscalConnection, FiscalCredential
+    from app import Company, FiscalConnection, FiscalCredential
 
+    company = Company.query.filter_by(id=company_id).first()
     connection = FiscalConnection.query.filter_by(id=connection_id, company_id=company_id).first()
     if connection is None:
         raise FiscalTenantError("La conexión fiscal no pertenece a esta empresa.")
+    if connection.environment == "produccion":
+        if not _production_enabled():
+            raise FiscalCredentialError("La protección global de producción fiscal está desactivada.")
+        if company is None or not bool(getattr(company, "fiscal_production_enabled", False)):
+            raise FiscalCredentialError("La emisión fiscal productiva no está habilitada para esta empresa.")
     if connection.mode == "delegated":
         # Central operator material is fetched only into process memory from
         # Render secrets. No per-company duplicate of the operator private key.
@@ -409,7 +535,14 @@ def get_or_refresh_ticket(
     The connection's configured primary service remains untouched; each ticket
     is stored under its own (connection, environment, service_name) key.
     """
-    from app import FiscalAuthTicket, FiscalConnection, FiscalCredential
+    from app import Company, FiscalAuthTicket, FiscalConnection, FiscalCredential
+
+    company = Company.query.filter_by(id=company_id).first()
+    if connection.environment == "produccion":
+        if not _production_enabled():
+            raise FiscalConfigurationError("La protección global de producción fiscal está desactivada.")
+        if company is None or not bool(getattr(company, "fiscal_production_enabled", False)):
+            raise FiscalConfigurationError("La emisión fiscal productiva no está habilitada para esta empresa.")
 
     selected_service = str(service_name or connection.service_name or "").strip().lower()
     if selected_service not in {"wsfe", "wsfex"}:
