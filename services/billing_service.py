@@ -76,6 +76,47 @@ class BillingService:
                     ).first()
                     payment_status = str(getattr(payment, "status", "") or "").strip().lower()
                     if payment is None or payment_status in {"pending", "in_process", "authorized"}:
+                        try:
+                            contracted_amount = float(
+                                existing_preference.get("stockarmobile_contracted_amount_ars")
+                            )
+                        except (TypeError, ValueError, OverflowError):
+                            contracted_amount = 0.0
+                        contracted_currency = str(
+                            existing_preference.get("stockarmobile_contracted_currency")
+                            or ""
+                        ).strip().upper()
+                        if contracted_amount <= 0:
+                            items = existing_preference.get("items") or []
+                            try:
+                                contracted_amount = sum(
+                                    float(item.get("unit_price") or 0) * float(item.get("quantity") or 1)
+                                    for item in items
+                                    if isinstance(item, dict)
+                                )
+                                contracted_currency = next(
+                                    (
+                                        str(item.get("currency_id") or "").strip().upper()
+                                        for item in items
+                                        if isinstance(item, dict) and item.get("currency_id")
+                                    ),
+                                    contracted_currency,
+                                )
+                            except (TypeError, ValueError, OverflowError):
+                                contracted_amount = 0.0
+                        if contracted_amount > 0:
+                            contracted_currency = contracted_currency or str(plan.currency or "ARS").strip().upper()
+                            existing_preference["stockarmobile_contracted_amount_ars"] = contracted_amount
+                            existing_preference["stockarmobile_contracted_currency"] = contracted_currency
+                            SubscriptionService._set_metadata(
+                                target_subscription,
+                                {
+                                    "checkout_method": "qr",
+                                    "mercadopago_qr_contracted_amount": contracted_amount,
+                                    "mercadopago_qr_contracted_currency": contracted_currency,
+                                    "mercadopago_qr_preference_id": preference_id,
+                                },
+                            )
                         return {
                             "subscription": target_subscription,
                             "preference": existing_preference,
@@ -158,18 +199,31 @@ class BillingService:
     def checkout_preview_payload(*, preference: dict, plan, company) -> dict:
         checkout_url = preference.get("init_point") or preference.get("sandbox_init_point") or ""
         try:
-            contracted_amount = float(
-                preference.get("stockarmobile_contracted_amount_ars")
-                or getattr(plan, "price", 0)
-                or 0
-            )
+            contracted_amount = float(preference.get("stockarmobile_contracted_amount_ars") or 0)
         except (TypeError, ValueError, OverflowError):
+            contracted_amount = 0.0
+        contracted_currency = str(preference.get("stockarmobile_contracted_currency") or "").strip().upper()
+        if contracted_amount <= 0:
+            items = preference.get("items") or []
+            try:
+                contracted_amount = sum(
+                    float(item.get("unit_price") or 0) * float(item.get("quantity") or 1)
+                    for item in items
+                    if isinstance(item, dict)
+                )
+                contracted_currency = contracted_currency or next(
+                    (
+                        str(item.get("currency_id") or "").strip().upper()
+                        for item in items
+                        if isinstance(item, dict) and item.get("currency_id")
+                    ),
+                    "",
+                )
+            except (TypeError, ValueError, OverflowError):
+                contracted_amount = 0.0
+        if contracted_amount <= 0:
             contracted_amount = float(getattr(plan, "price", 0) or 0)
-        contracted_currency = str(
-            preference.get("stockarmobile_contracted_currency")
-            or getattr(plan, "currency", "ARS")
-            or "ARS"
-        ).strip().upper()
+        contracted_currency = contracted_currency or str(getattr(plan, "currency", "ARS") or "ARS").strip().upper()
         return {
             "preference_id": preference.get("id"),
             "checkout_url": checkout_url,
