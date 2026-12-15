@@ -453,15 +453,66 @@ class WebhookService:
                         or "ARS"
                     ).strip().upper()
 
+                    preapproval_for_ai = None
                     if payment_status == "approved":
-                        expected_amount = AISubscriptionService.plan_amount_ars(str(ai_prefs.get("plan_code") or ""))
+                        stored_reference = str(ai_prefs.get("mercadopago_external_reference") or "").strip()
+                        if stored_reference and external_reference and stored_reference != external_reference:
+                            raise RuntimeError("El pago recurrente IA no coincide con la referencia guardada de Mercado Pago.")
+
+                        expected_amount = None
+                        expected_currency = str(ai_prefs.get("contracted_plan_currency") or "ARS").strip().upper()
+                        try:
+                            stored_amount = float(ai_prefs.get("contracted_plan_amount_ars"))
+                            if stored_amount > 0:
+                                expected_amount = stored_amount
+                        except (TypeError, ValueError, OverflowError):
+                            expected_amount = None
+
+                        if expected_amount is None:
+                            preapproval_for_ai = self.mp_service.get_preapproval(preapproval_id)
+                            if str(preapproval_for_ai.get("id") or "").strip() != preapproval_id:
+                                raise RuntimeError("Mercado Pago devolvió una autorización IA distinta para validar el importe.")
+                            remote_reference = str(preapproval_for_ai.get("external_reference") or "").strip()
+                            if (
+                                remote_reference
+                                and external_reference
+                                and remote_reference != external_reference
+                            ):
+                                raise RuntimeError("La autorización IA recuperada no coincide con la referencia del pago.")
+                            auto_recurring = preapproval_for_ai.get("auto_recurring")
+                            auto_recurring = auto_recurring if isinstance(auto_recurring, dict) else {}
+                            try:
+                                expected_amount = float(auto_recurring.get("transaction_amount"))
+                            except (TypeError, ValueError, OverflowError):
+                                expected_amount = 0.0
+                            expected_currency = str(
+                                auto_recurring.get("currency_id")
+                                or preapproval_for_ai.get("currency_id")
+                                or "ARS"
+                            ).strip().upper()
+                            if expected_amount <= 0:
+                                raise RuntimeError(
+                                    "No se pudo verificar el importe del contrato recurrente IA en Mercado Pago."
+                                )
+                            AISubscriptionService._apply(
+                                ai_company,
+                                admin_user_id=None,
+                                action="ai_subscription_contract_amount_reconciled",
+                                new_fields={
+                                    "contracted_plan_amount_ars": expected_amount,
+                                    "contracted_plan_currency": expected_currency,
+                                },
+                                reason="Importe histórico recuperado del preapproval de Mercado Pago para preservar la validación de renovaciones.",
+                            )
+                            ai_prefs = AISubscriptionService._ai_prefs(ai_company)
+
                         if incoming_amount <= 0 or abs(expected_amount - incoming_amount) > 0.01:
                             raise RuntimeError(
                                 f"Pago recurrente IA rechazado por importe: esperado={expected_amount:.2f}, recibido={incoming_amount:.2f}."
                             )
-                        if incoming_currency != "ARS":
+                        if incoming_currency != expected_currency:
                             raise RuntimeError(
-                                f"Pago recurrente IA rechazado por moneda: esperada=ARS, recibida={incoming_currency or 'vacía'}."
+                                f"Pago recurrente IA rechazado por moneda: esperada={expected_currency}, recibida={incoming_currency or 'vacía'}."
                             )
 
                     persisted_status = payment_status
@@ -536,7 +587,9 @@ class WebhookService:
                         and payment_needs_access_credit
                     )
                     if ai_company is not None and preapproval_id and should_sync_ai_preapproval:
-                        preapproval = self.mp_service.get_preapproval(preapproval_id)
+                        preapproval = preapproval_for_ai or self.mp_service.get_preapproval(preapproval_id)
+                        if str(preapproval.get("id") or "").strip() != preapproval_id:
+                            raise RuntimeError("Mercado Pago devolvió una autorización IA distinta al sincronizar el pago.")
                         if not preapproval.get("external_reference"):
                             preapproval["external_reference"] = external_reference
                         ai_company = AISubscriptionService.sync_from_mercadopago(
