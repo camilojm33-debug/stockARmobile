@@ -23,7 +23,7 @@ from flask_migrate import stamp, upgrade
 
 BASE_REVISION = "20261024_01_release_readiness"
 LEGACY_MULTIBRANCH_REVISION = "20261101_01_multibranch"
-HEAD_REVISION = "20261211_01_fiscal_demo"
+HEAD_REVISION = "20261214_01_plan_price_increase"
 
 
 _VALIDATION_STARTED_AT = time.monotonic()
@@ -214,7 +214,7 @@ def main() -> None:
                 },
             )
 
-        _progress(f"Applying all pending migrations through current branch and receipt configuration revision {HEAD_REVISION}")
+        _progress(f"Applying all pending migrations through pricing and receipt configuration revision {HEAD_REVISION}")
         upgrade(directory="migrations", revision="head")
         _progress("Alembic upgrade returned successfully")
         db.session.remove()
@@ -389,6 +389,14 @@ def main() -> None:
         ).scalar_one()
         if int(premium_limit) != 5:
             raise AssertionError(f"Premium max_branches should be 5, got {premium_limit}")
+
+        plan_prices = dict(
+            db.session.execute(text("SELECT code, price FROM plans WHERE code IN ('business', 'premium')")).all()
+        )
+        if round(float(plan_prices.get("business") or 0), 2) != 35998.80:
+            raise AssertionError(f"Negocio price should be increased to 35998.80, got {plan_prices.get('business')}.")
+        if round(float(plan_prices.get("premium") or 0), 2) != 65998.80:
+            raise AssertionError(f"Premium price should be increased to 65998.80, got {plan_prices.get('premium')}.")
 
         business_features = db.session.execute(
             text("SELECT features_json FROM plans WHERE code = :code"),
