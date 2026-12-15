@@ -5,7 +5,7 @@ import pytest
 from flask_login import login_user
 
 import app as stock_app
-from app import Company, Payment, Plan, Subscription, User, db
+from app import Company, Payment, PaymentHistory, Plan, Subscription, User, db
 from services.ai_agent.config_service import update_ai_preferences
 from services.ai_agent.subscription_service import AISubscriptionService
 from services.payment_flow import (
@@ -1973,6 +1973,9 @@ def test_standard_authorized_payment_is_amount_checked_invoiced_and_idempotent(s
     from app import Invoice, utcnow
 
     company, user, plan, subscription = _tenant_with_standard_subscription()
+    # The current catalog price has increased, but this existing MP contract
+    # continues charging the amount that was agreed when it was authorized.
+    plan.price = 1200
     external_reference = (
         f"stockarmobile|flow:subscription_auto|company_id:{company.id}|"
         f"subscription_id:{subscription.id}|nonce:standard-payment"
@@ -2009,6 +2012,7 @@ def test_standard_authorized_payment_is_amount_checked_invoiced_and_idempotent(s
             "status": "authorized",
             "next_payment_date": provider_next_payment,
             "external_reference": external_reference,
+            "auto_recurring": {"transaction_amount": 1000, "currency_id": "ARS"},
         },
     )
 
@@ -2089,6 +2093,16 @@ def test_standard_authorized_payment_with_wrong_amount_never_renews(subscription
 
     service = WebhookService()
     monkeypatch.setattr(service.mp_service, "validate_webhook_signature", lambda **kwargs: True)
+    monkeypatch.setattr(
+        service.mp_service,
+        "get_preapproval",
+        lambda _preapproval_id: {
+            "id": "standard-pre-wrong-amount",
+            "status": "authorized",
+            "external_reference": external_reference,
+            "auto_recurring": {"transaction_amount": 1000, "currency_id": "ARS"},
+        },
+    )
     monkeypatch.setattr(
         service.mp_service,
         "get_authorized_payment",
@@ -2334,6 +2348,8 @@ def test_approved_standard_qr_webhook_keeps_automatic_renewal_disabled(subscript
     from app import utcnow
 
     company, user, plan, subscription = _tenant_with_standard_subscription()
+    old_contract_amount = float(plan.price)
+    plan.price = 1200
     external_reference = (
         f"company_id:{company.id}|plan_id:{plan.id}|subscription_id:{subscription.id}|"
         f"user_id:{user.id}|checkout_attempt:qr"
@@ -2342,6 +2358,26 @@ def test_approved_standard_qr_webhook_keeps_automatic_renewal_disabled(subscript
     SubscriptionService._set_metadata(
         subscription,
         {"checkout_method": "qr", "checkout_cancelled": False},
+    )
+    db.session.add(
+        PaymentHistory(
+            company_id=company.id,
+            subscription_id=subscription.id,
+            event="checkout_preference_created",
+            detail="Historic QR checkout created before the catalog price increase",
+            source="mercadopago",
+            status="pending",
+            event_id="pref-standard-qr-old",
+            payload_json=json.dumps({
+                "id": "pref-standard-qr-old",
+                "external_reference": external_reference,
+                "items": [{
+                    "unit_price": old_contract_amount,
+                    "quantity": 1,
+                    "currency_id": "ARS",
+                }],
+            }),
+        )
     )
     db.session.commit()
 
@@ -2355,7 +2391,7 @@ def test_approved_standard_qr_webhook_keeps_automatic_renewal_disabled(subscript
             "status": "approved",
             "date_last_updated": utcnow().isoformat(),
             "date_approved": utcnow().isoformat(),
-            "transaction_amount": float(plan.price),
+            "transaction_amount": old_contract_amount,
             "currency_id": str(plan.currency or "ARS"),
             "payment_method_id": "visa",
             "external_reference": external_reference,
@@ -2364,6 +2400,7 @@ def test_approved_standard_qr_webhook_keeps_automatic_renewal_disabled(subscript
                 "subscription_id": subscription.id,
                 "plan_id": plan.id,
                 "user_id": user.id,
+                "preference_id": "pref-standard-qr-old",
             },
         },
     )
