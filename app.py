@@ -1656,7 +1656,15 @@ class Company(db.Model):
     active = db.Column(db.Boolean, default=True, nullable=False)
     fiscal_production_enabled = db.Column(db.Boolean, default=False, nullable=False)
     fiscal_production_enabled_at = db.Column(db.DateTime)
-    fiscal_production_enabled_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"))
+    fiscal_production_enabled_by_user_id = db.Column(
+        db.Integer,
+        db.ForeignKey(
+            "users.id",
+            ondelete="SET NULL",
+            name="fk_companies_fiscal_production_enabled_by_user",
+            use_alter=True,
+        ),
+    )
     fiscal_production_reason = db.Column(db.Text)
     fiscal_production_updated_at = db.Column(db.DateTime)
     trial_ends_at = db.Column(db.DateTime)
