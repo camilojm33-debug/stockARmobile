@@ -8,6 +8,7 @@ per the minimal-footprint design agreed for this feature.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from math import isfinite
 from typing import Any
 
 from services.ai_agent.config_service import get_ai_preferences, update_ai_preferences
@@ -28,6 +29,8 @@ MP_TERMINAL_STATUSES = {"cancelled", "canceled", "expired"}
 # StockArMobile subscriptions remain independent.
 AI_CHECKOUT_SNAPSHOT_KEYS = (
     "plan_code",
+    "contracted_plan_amount_ars",
+    "contracted_plan_currency",
     "status",
     "origin",
     "starts_at",
@@ -243,6 +246,8 @@ class AISubscriptionService:
                     "mercadopago_payer_email": None,
                     "mercadopago_creation_pending": False,
                     "checkout_method": None,
+                    "contracted_plan_amount_ars": None,
+                    "contracted_plan_currency": None,
                     "auto_renew": False,
                     "mercadopago_access_preserved_until": None,
                     "mercadopago_access_preserved_reason": None,
@@ -303,6 +308,8 @@ class AISubscriptionService:
                         "status": current_status if current_status in VALID_STATUSES else "ACTIVA",
                         "origin": "MERCADO_PAGO",
                         "mercadopago_status": new_remote_status or "authorized",
+                        "contracted_plan_amount_ars": amount,
+                        "contracted_plan_currency": "ARS",
                     },
                     reason=f"Cambio de plan IA a {code}; preapproval={preapproval_id}",
                 )
@@ -886,6 +893,8 @@ class AISubscriptionService:
         payer_email: str,
         external_reference: str | None = None,
         checkout_method: str = "automatic",
+        contracted_amount_ars: float | None = None,
+        contracted_currency: str = "ARS",
     ) -> dict[str, Any]:
         """Registra el preapproval recién creado ANTES de redirigir a Mercado Pago. Queda en PENDIENTE hasta que el webhook confirme."""
         code = str(plan_code or "").strip().lower()
@@ -896,6 +905,17 @@ class AISubscriptionService:
         method = str(checkout_method or "").strip().lower()
         if method not in {"qr", "automatic"}:
             raise AISubscriptionError("Método de checkout IA inválido.")
+        try:
+            contracted_amount = float(
+                contracted_amount_ars if contracted_amount_ars is not None else cls.plan_amount_ars(code)
+            )
+        except (TypeError, ValueError, OverflowError):
+            raise AISubscriptionError("El importe contratado del plan IA no es válido.") from None
+        if not isfinite(contracted_amount) or contracted_amount <= 0:
+            raise AISubscriptionError("El importe contratado del plan IA no es válido.")
+        currency = str(contracted_currency or "ARS").strip().upper()
+        if currency != "ARS":
+            raise AISubscriptionError("La moneda contratada del plan IA no es válida.")
         return cls._apply(company, admin_user_id=None, action="ai_subscription_mercadopago_checkout_created", new_fields={
             "plan_code": code,
             "status": "PENDIENTE",
@@ -907,6 +927,8 @@ class AISubscriptionService:
             "mercadopago_create_attempt_plan_code": None,
             "mercadopago_status": "pending",
             "checkout_method": method,
+            "contracted_plan_amount_ars": contracted_amount,
+            "contracted_plan_currency": currency,
         })
 
     @classmethod
@@ -1102,6 +1124,16 @@ class AISubscriptionService:
             "origin": "MERCADO_PAGO",
             "mercadopago_status": mp_status,
         }
+        auto_recurring = (preapproval or {}).get("auto_recurring")
+        if isinstance(auto_recurring, dict):
+            try:
+                provider_amount = float(auto_recurring.get("transaction_amount"))
+            except (TypeError, ValueError, OverflowError):
+                provider_amount = 0.0
+            provider_currency = str(auto_recurring.get("currency_id") or "ARS").strip().upper()
+            if isfinite(provider_amount) and provider_amount > 0 and provider_currency == "ARS":
+                new_fields["contracted_plan_amount_ars"] = provider_amount
+                new_fields["contracted_plan_currency"] = provider_currency
         if mp_status == "authorized":
             new_fields["checkout_previous_ai_subscription"] = None
         has_verified_paid_payment = bool(
