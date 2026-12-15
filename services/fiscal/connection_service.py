@@ -323,29 +323,38 @@ def resolve_connection(*, company_id: int, connection_id: int | None = None, req
 
 
 def get_production_authorization_status(*, company_id: int) -> dict:
-    from app import Company, FiscalConnection, FiscalCredential, FiscalDocument, FiscalPointOfSale
+    """Fail-closed preflight using only the selected production profile.
+
+    A live WSAA ticket is required. This is not a substitute for an explicit
+    WSFEv1 connectivity test, which remains an operational validation.
+    """
+    from app import Company, FiscalConnection, FiscalCredential, FiscalDocument, FiscalPointOfSale, FiscalAuthTicket
 
     company = Company.query.filter_by(id=company_id).first()
     if company is None:
         raise FiscalTenantError("Empresa inexistente.")
-    connection = FiscalConnection.query.filter_by(company_id=company_id, is_selected=True).first()
-    if connection is None:
-        connection = FiscalConnection.query.filter_by(company_id=company_id).order_by(FiscalConnection.id.asc()).first()
+    connection = FiscalConnection.query.filter_by(
+        company_id=company_id, environment="produccion", is_selected=True
+    ).first()
     requirements = {
         "global_protection": _production_enabled(),
         "company_authorized": bool(getattr(company, "fiscal_production_enabled", False)),
         "profile_complete": bool(normalize_cuit(getattr(company, "tax_id", None))),
+        "production_profile_selected": connection is not None,
+        "connection_ready": False,
         "connection_configured": connection is not None,
         "certificate_valid": False,
         "issuer_cuit_valid": False,
         "production_point_of_sale": False,
         "delegation_confirmed": False,
+        "wsaa_ticket_valid": False,
         "no_pending_attempts": True,
     }
     certificate_summary = None
     if connection is not None:
         issuer_cuit = normalize_cuit(getattr(company, "tax_id", None))
         requirements["issuer_cuit_valid"] = bool(issuer_cuit) and issuer_cuit == connection.issuer_cuit
+        requirements["connection_ready"] = connection.status == "ready"
         requirements["delegation_confirmed"] = connection.mode != "delegated" or bool(connection.delegation_confirmed_at)
         pending = FiscalDocument.query.filter(
             FiscalDocument.company_id == company_id,
@@ -353,20 +362,41 @@ def get_production_authorization_status(*, company_id: int) -> dict:
             FiscalDocument.status.in_({"pending", "unknown"}),
         ).first()
         requirements["no_pending_attempts"] = pending is None
-        requirements["production_point_of_sale"] = bool(FiscalPointOfSale.query.filter_by(company_id=company_id, connection_id=connection.id, active=True).count())
+        requirements["production_point_of_sale"] = bool(FiscalPointOfSale.query.filter_by(
+            company_id=company_id, connection_id=connection.id, active=True
+        ).count())
+        ticket = FiscalAuthTicket.query.filter_by(
+            company_id=company_id, connection_id=connection.id,
+            environment="produccion", service_name=connection.service_name or "wsfe",
+        ).filter(FiscalAuthTicket.expires_at > _utcnow_naive()).first()
+        requirements["wsaa_ticket_valid"] = ticket is not None
+
+        expected_cuit = (
+            normalize_cuit(connection.operator_cuit)
+            if connection.mode == "delegated" and connection.operator_cuit
+            else issuer_cuit
+        )
         if connection.mode == "delegated":
-            certificate_summary = operator_credential_summary(connection.operator_cuit, connection.environment)
-            requirements["certificate_valid"] = certificate_summary is not None
-        else:
-            credential = FiscalCredential.query.filter_by(company_id=company_id, connection_id=connection.id).first()
+            certificate_summary = operator_credential_summary(connection.operator_cuit, "produccion") if connection.operator_cuit else None
+            requirements["certificate_valid"] = bool(
+                certificate_summary and certificate_summary.get("certificate_cuit") == expected_cuit
+            )
+        elif connection.mode == "own":
+            credential = FiscalCredential.query.filter_by(
+                company_id=company_id, connection_id=connection.id
+            ).first()
             if credential is not None:
-                now = datetime.now(timezone.utc).replace(tzinfo=None)
-                requirements["certificate_valid"] = credential.certificate_not_before <= now <= credential.certificate_not_after
+                now = _utcnow_naive()
+                requirements["certificate_valid"] = bool(
+                    credential.certificate_not_before and credential.certificate_not_after
+                    and credential.certificate_not_before <= now <= credential.certificate_not_after
+                    and normalize_cuit(credential.certificate_cuit) == expected_cuit
+                )
                 certificate_summary = {
                     "fingerprint": credential.certificate_fingerprint,
                     "certificate_cuit": credential.certificate_cuit,
-                    "not_before": credential.certificate_not_before.isoformat(),
-                    "not_after": credential.certificate_not_after.isoformat(),
+                    "not_before": credential.certificate_not_before.isoformat() if credential.certificate_not_before else None,
+                    "not_after": credential.certificate_not_after.isoformat() if credential.certificate_not_after else None,
                     "source": "company",
                 }
     return {
@@ -381,7 +411,6 @@ def get_production_authorization_status(*, company_id: int) -> dict:
         "requirements": requirements,
         "certificate": certificate_summary,
     }
-
 
 def set_production_authorization(db_session, *, company_id: int, authorized_by_user_id: int, enabled: bool, reason: str):
     from app import Company, FiscalProductionAuthorization, User, record_audit
