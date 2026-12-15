@@ -2863,6 +2863,8 @@ def create_ai_subscription_checkout():
                 payer_email=payer_email,
                 external_reference=external_reference,
                 checkout_method=payment_method,
+                contracted_amount_ars=amount,
+                contracted_currency="ARS",
             )
 
             if remote_status == "authorized":
