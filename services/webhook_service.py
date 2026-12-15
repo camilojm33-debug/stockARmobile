@@ -17,6 +17,71 @@ class WebhookService:
     def __init__(self):
         self.mp_service = MercadoPagoService()
 
+    @staticmethod
+    def _preference_contract_amount(*, company_id: int, subscription_id: int, external_reference: str, preference_id: str | None, plan) -> dict | None:
+        """Recover the original QR price from the persisted checkout preference history."""
+        from app import PaymentHistory
+
+        rows = (
+            PaymentHistory.query
+            .filter_by(
+                company_id=company_id,
+                subscription_id=subscription_id,
+                event="checkout_preference_created",
+            )
+            .order_by(PaymentHistory.id.desc())
+            .all()
+        )
+        wanted_reference = str(external_reference or "").strip()
+        wanted_preference_id = str(preference_id or "").strip()
+        for row in rows:
+            if wanted_preference_id and str(row.event_id or "").strip() != wanted_preference_id:
+                continue
+            try:
+                payload = json.loads(row.payload_json or "{}")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            saved_reference = str(payload.get("external_reference") or "").strip()
+            if wanted_reference and saved_reference and saved_reference != wanted_reference:
+                continue
+            try:
+                amount = float(payload.get("stockarmobile_contracted_amount_ars"))
+            except (TypeError, ValueError, OverflowError):
+                amount = 0.0
+            currency = str(
+                payload.get("stockarmobile_contracted_currency")
+                or ""
+            ).strip().upper()
+            if amount <= 0:
+                items = payload.get("items") or []
+                total = 0.0
+                item_currency = ""
+                if isinstance(items, list):
+                    try:
+                        for item in items:
+                            if not isinstance(item, dict):
+                                continue
+                            unit_price = float(item.get("unit_price") or 0)
+                            quantity = float(item.get("quantity") or 1)
+                            if unit_price <= 0 or quantity <= 0:
+                                total = 0.0
+                                break
+                            total += unit_price * quantity
+                            item_currency = str(item.get("currency_id") or item_currency or "").strip().upper()
+                    except (TypeError, ValueError, OverflowError):
+                        total = 0.0
+                amount = total
+                currency = item_currency
+            if amount > 0 and isfinite(amount):
+                return {
+                    "amount": amount,
+                    "currency": currency or str(getattr(plan, "currency", "ARS") or "ARS").strip().upper(),
+                    "preference_id": str(row.event_id or "").strip() or None,
+                }
+        return None
+
     def _event_key(self, payload: dict) -> str:
         # Mercado Pago assigns a unique notification ID to each webhook delivery.
         # The resource ID must not be the generic dedupe key because the same
@@ -628,12 +693,46 @@ class WebhookService:
                     incoming_amount = 0.0
                 incoming_currency = str(authorized.get("currency_id") or payment_info.get("currency_id") or "").strip().upper()
 
-                # Never unlock or extend access from a recurring payment whose
-                # amount or currency does not match the tenant's plan.
+                # Validate against the amount Mercado Pago actually contracted.
+                # The catalog can change while an already-authorized subscription
+                # keeps collecting the original agreed price.
+                preapproval_for_standard = None
                 if payment_status == "approved":
-                    expected_amount = float(getattr(subscription.plan, "price", 0) or 0)
-                    expected_currency = str(getattr(subscription.plan, "currency", "ARS") or "ARS").strip().upper()
-                    if expected_amount <= 0 or incoming_amount <= 0 or abs(expected_amount - incoming_amount) > 0.01:
+                    expected_amount = None
+                    expected_currency = str(subscription_metadata.get("mercadopago_contracted_currency") or "ARS").strip().upper()
+                    try:
+                        stored_amount = float(subscription_metadata.get("mercadopago_contracted_amount"))
+                        if stored_amount > 0:
+                            expected_amount = stored_amount
+                    except (TypeError, ValueError, OverflowError):
+                        expected_amount = None
+
+                    if expected_amount is None:
+                        preapproval_for_standard = self.mp_service.get_preapproval(preapproval_id)
+                        if str(preapproval_for_standard.get("id") or "").strip() != preapproval_id:
+                            raise RuntimeError("Mercado Pago devolvió una autorización distinta al recuperar el importe contratado.")
+                        remote_reference = str(preapproval_for_standard.get("external_reference") or "").strip()
+                        if remote_reference and external_reference and remote_reference != external_reference:
+                            raise RuntimeError("La autorización recuperada de Mercado Pago no coincide con la referencia del pago.")
+                        auto_recurring = preapproval_for_standard.get("auto_recurring")
+                        auto_recurring = auto_recurring if isinstance(auto_recurring, dict) else {}
+                        try:
+                            expected_amount = float(auto_recurring.get("transaction_amount"))
+                        except (TypeError, ValueError, OverflowError):
+                            expected_amount = 0.0
+                        expected_currency = str(auto_recurring.get("currency_id") or "ARS").strip().upper()
+                        if expected_amount <= 0 or not isfinite(expected_amount):
+                            raise RuntimeError("No se pudo verificar el importe del contrato recurrente en Mercado Pago.")
+                        SubscriptionService._set_metadata(
+                            subscription,
+                            {
+                                "mercadopago_contracted_amount": expected_amount,
+                                "mercadopago_contracted_currency": expected_currency,
+                            },
+                        )
+                        subscription_metadata = SubscriptionService._metadata_dict(subscription)
+
+                    if incoming_amount <= 0 or abs(expected_amount - incoming_amount) > 0.01:
                         raise RuntimeError(
                             f"Pago recurrente de Mercado Pago rechazado por importe: esperado={expected_amount:.2f}, recibido={incoming_amount:.2f}."
                         )
@@ -706,7 +805,7 @@ class WebhookService:
                     # either order. Query MP's current contract state and persist
                     # its next billing boundary before renewing locally, so the
                     # same payment never adds an extra plan duration.
-                    preapproval = self.mp_service.get_preapproval(preapproval_id)
+                    preapproval = preapproval_for_standard or self.mp_service.get_preapproval(preapproval_id)
                     if str(preapproval.get("id") or "").strip() != preapproval_id:
                         raise RuntimeError("Mercado Pago devolvió una autorización distinta para el pago recurrente.")
                     remote_reference = str(preapproval.get("external_reference") or "").strip()
@@ -1395,12 +1494,71 @@ class WebhookService:
                     validation_errors.append("user_mismatch_reference")
 
                 if payment_status == "approved":
-                    expected_amount = float(getattr(subscription.plan, "price", 0) or 0)
+                    subscription_metadata = SubscriptionService._metadata_dict(subscription)
                     incoming_amount = float(payment.amount or 0)
+                    incoming_currency = str(payment.currency or "").strip().upper()
+                    is_recurring_contract = (
+                        flow == "subscription_auto"
+                        or str(getattr(payment, "provider", "") or "").strip().lower() == "mercadopago_subscription"
+                        or str(subscription_metadata.get("checkout_method") or "").strip().lower() == "automatic"
+                    )
+                    expected_amount = None
+                    if is_recurring_contract:
+                        try:
+                            contracted = float(subscription_metadata.get("mercadopago_contracted_amount"))
+                            if contracted > 0:
+                                expected_amount = contracted
+                        except (TypeError, ValueError, OverflowError):
+                            expected_amount = None
+                        expected_currency = str(
+                            subscription_metadata.get("mercadopago_contracted_currency")
+                            or getattr(subscription.plan, "currency", "ARS")
+                            or "ARS"
+                        ).strip().upper()
+                    else:
+                        try:
+                            contracted = float(subscription_metadata.get("mercadopago_qr_contracted_amount"))
+                            if contracted > 0:
+                                expected_amount = contracted
+                        except (TypeError, ValueError, OverflowError):
+                            expected_amount = None
+                        expected_currency = str(
+                            subscription_metadata.get("mercadopago_qr_contracted_currency")
+                            or getattr(subscription.plan, "currency", "ARS")
+                            or "ARS"
+                        ).strip().upper()
+
+                        if expected_amount is None:
+                            preference_id = (
+                                (payment_data.get("metadata") or {}).get("preference_id")
+                                or payment_data.get("preference_id")
+                                or getattr(payment, "preference_id", None)
+                            )
+                            recovered = self._preference_contract_amount(
+                                company_id=company.id,
+                                subscription_id=subscription.id,
+                                external_reference=external_reference,
+                                preference_id=preference_id,
+                                plan=subscription.plan,
+                            )
+                            if recovered:
+                                expected_amount = recovered["amount"]
+                                expected_currency = recovered["currency"]
+                                SubscriptionService._set_metadata(
+                                    subscription,
+                                    {
+                                        "mercadopago_qr_contracted_amount": expected_amount,
+                                        "mercadopago_qr_contracted_currency": expected_currency,
+                                        "mercadopago_qr_preference_id": recovered.get("preference_id"),
+                                    },
+                                )
+
+                    # Legacy records without a saved contract snapshot fall back
+                    # to their plan price; new QR checkouts persist the exact amount.
+                    if expected_amount is None:
+                        expected_amount = float(getattr(subscription.plan, "price", 0) or 0)
                     if abs(expected_amount - incoming_amount) > 0.01:
                         validation_errors.append("amount_mismatch")
-                    expected_currency = str(getattr(subscription.plan, "currency", "ARS") or "ARS").upper()
-                    incoming_currency = str(payment.currency or "").upper()
                     if expected_currency != incoming_currency:
                         validation_errors.append("currency_mismatch")
 
