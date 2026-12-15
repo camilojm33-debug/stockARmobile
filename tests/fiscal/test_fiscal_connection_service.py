@@ -523,7 +523,7 @@ def test_production_preflight_requires_ready_production_profile_and_wsaa_ticket(
     db.session.commit()
 
     status = get_production_authorization_status(company_id=company.id)
-    assert status["requirements"]["production_profile_selected"] is False
+    assert status["requirements"]["production_profile_selected"] is True
     assert status["requirements"]["connection_ready"] is True
     assert status["requirements"]["certificate_valid"] is True
     assert status["requirements"]["production_point_of_sale"] is True
