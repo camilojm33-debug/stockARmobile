@@ -125,6 +125,11 @@ class BillingService:
             user_id=user.id,
         )
 
+        preference_payload = {
+            **(preference or {}),
+            "stockarmobile_contracted_amount_ars": amount,
+            "stockarmobile_contracted_currency": str(plan.currency or "ARS").strip().upper(),
+        }
         NotificationService.record_event(
             db_session,
             company_id=company.id,
@@ -134,21 +139,43 @@ class BillingService:
             source="mercadopago",
             status="pending",
             event_id=str(preference.get("id") or ""),
-            payload=preference,
+            payload=preference_payload,
             user_id=user.id,
         )
-        SubscriptionService._set_metadata(target_subscription, {"checkout_method": "qr", "checkout_cancelled": False})
+        SubscriptionService._set_metadata(
+            target_subscription,
+            {
+                "checkout_method": "qr",
+                "checkout_cancelled": False,
+                "mercadopago_qr_contracted_amount": amount,
+                "mercadopago_qr_contracted_currency": str(plan.currency or "ARS").strip().upper(),
+                "mercadopago_qr_preference_id": str(preference.get("id") or "").strip() or None,
+            },
+        )
         return {"subscription": target_subscription, "preference": preference}
 
     @staticmethod
     def checkout_preview_payload(*, preference: dict, plan, company) -> dict:
         checkout_url = preference.get("init_point") or preference.get("sandbox_init_point") or ""
+        try:
+            contracted_amount = float(
+                preference.get("stockarmobile_contracted_amount_ars")
+                or getattr(plan, "price", 0)
+                or 0
+            )
+        except (TypeError, ValueError, OverflowError):
+            contracted_amount = float(getattr(plan, "price", 0) or 0)
+        contracted_currency = str(
+            preference.get("stockarmobile_contracted_currency")
+            or getattr(plan, "currency", "ARS")
+            or "ARS"
+        ).strip().upper()
         return {
             "preference_id": preference.get("id"),
             "checkout_url": checkout_url,
             "plan_name": getattr(plan, "name", "Plan"),
-            "amount": float(getattr(plan, "price", 0) or 0),
-            "currency": getattr(plan, "currency", "ARS") or "ARS",
+            "amount": contracted_amount,
+            "currency": contracted_currency,
             "company_name": getattr(company, "name", ""),
             "qr_data_uri": BillingService._qr_data_uri(checkout_url) if checkout_url else "",
         }
