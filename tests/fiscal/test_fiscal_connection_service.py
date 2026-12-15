@@ -488,3 +488,53 @@ def test_selecting_another_profile_is_blocked_while_an_unresolved_attempt_exists
     assert own.is_selected is True
     assert delegated.is_selected is False
     assert certificate and private_key
+
+
+def test_production_preflight_does_not_accept_homologation_profile(app, monkeypatch):
+    from services.fiscal.connection_service import get_production_authorization_status
+
+    monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
+    monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
+    company = _company("Empresa solo homologación", "20-12345678-6")
+    profile = configure_connection(db.session, company=company, user_id=None, mode="own", environment="homologacion")
+    cert, key = _make_certificate("20-12345678-6")
+    store_credentials(db.session, company_id=company.id, connection_id=profile.id, certificate_pem=cert, private_key_pem=key)
+    db.session.commit()
+
+    status = get_production_authorization_status(company_id=company.id)
+    assert status["environment"] is None
+    assert status["requirements"]["production_profile_selected"] is False
+    assert status["requirements"]["connection_ready"] is False
+    assert status["requirements"]["certificate_valid"] is False
+    assert status["requirements"]["production_point_of_sale"] is False
+
+
+def test_production_preflight_requires_ready_production_profile_and_wsaa_ticket(app, monkeypatch):
+    from app import FiscalPointOfSale, User
+    from services.fiscal.connection_service import get_production_authorization_status, set_production_authorization
+
+    monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
+    monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
+    company = _company("Empresa producción sin ticket", "20-12345678-6")
+    profile = configure_connection(db.session, company=company, user_id=None, mode="own", environment="produccion")
+    cert, key = _make_certificate("20-12345678-6")
+    store_credentials(db.session, company_id=company.id, connection_id=profile.id, certificate_pem=cert, private_key_pem=key)
+    db.session.add(FiscalPointOfSale(company_id=company.id, connection_id=profile.id, pos_number=1, active=True))
+    db.session.commit()
+
+    status = get_production_authorization_status(company_id=company.id)
+    assert status["requirements"]["production_profile_selected"] is False
+    assert status["requirements"]["connection_ready"] is True
+    assert status["requirements"]["certificate_valid"] is True
+    assert status["requirements"]["production_point_of_sale"] is True
+    assert status["requirements"]["wsaa_ticket_valid"] is False
+
+    admin = User(username="prod_preflight_admin", email="prod-preflight@example.test", role="superadmin", active=True)
+    admin.set_password("test-password")
+    db.session.add(admin)
+    db.session.flush()
+    with pytest.raises(FiscalConfigurationError, match="requisitos pendientes"):
+        set_production_authorization(
+            db.session, company_id=company.id, authorized_by_user_id=admin.id,
+            enabled=True, reason="Preflight sin ticket WSAA",
+        )
