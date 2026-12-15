@@ -1673,8 +1673,8 @@ def test_ai_recurring_payment_authorized_renews_only_ai(subscription_app, monkey
     before = _standard_snapshot(subscription)
     service = WebhookService()
     monkeypatch.setattr(service.mp_service, "validate_webhook_signature", lambda **kwargs: True)
-    monkeypatch.setattr(service.mp_service, "get_authorized_payment", lambda data_id: {"preapproval_id": "ai-pre", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc", "transaction_amount": 13662, "currency_id": "ARS", "debit_date": "2026-09-21T00:00:00Z", "payment": {"id": "pay-ai-ok", "status": "approved"}})
-    monkeypatch.setattr(service.mp_service, "get_preapproval", lambda preapproval_id: {"id": "ai-pre", "status": "authorized", "next_payment_date": "2026-10-20T00:00:00Z", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc"})
+    monkeypatch.setattr(service.mp_service, "get_authorized_payment", lambda data_id: {"preapproval_id": "ai-pre", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc", "transaction_amount": 11385, "currency_id": "ARS", "debit_date": "2026-09-21T00:00:00Z", "payment": {"id": "pay-ai-ok", "status": "approved"}})
+    monkeypatch.setattr(service.mp_service, "get_preapproval", lambda preapproval_id: {"id": "ai-pre", "status": "authorized", "next_payment_date": "2026-10-20T00:00:00Z", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc", "auto_recurring": {"transaction_amount": 11385, "currency_id": "ARS"}})
 
     result = service.process(db_session=db.session, headers={"x-request-id": "rq-ai-pay-ok", "x-signature": "ts=1,v1=abc"}, payload={"id": "evt-ai-pay-ok", "type": "subscription_authorized_payment", "data": {"id": "auth-pay-ok"}})
 
@@ -1703,7 +1703,7 @@ def test_repeated_ai_authorized_payment_does_not_duplicate_payment_or_renewal(su
 
     def get_preapproval(preapproval_id):
         get_preapproval_calls.append(preapproval_id)
-        return {"id": "ai-pre", "status": "authorized", "next_payment_date": "2026-10-20T00:00:00Z", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc"}
+        return {"id": "ai-pre", "status": "authorized", "next_payment_date": "2026-10-20T00:00:00Z", "external_reference": f"ai_subscription:true|company_id:{company.id}|plan_code:inicio|nonce:abc", "auto_recurring": {"transaction_amount": 13662, "currency_id": "ARS"}}
 
     monkeypatch.setattr(service.mp_service, "get_preapproval", get_preapproval)
 
