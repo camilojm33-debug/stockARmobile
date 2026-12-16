@@ -7467,6 +7467,8 @@ def arca_fiscal_connection_status():
             "wsaa_authenticated": False,
             "wsfev1_test_passed": False,
             "points_ready_for_active_branches": False,
+            "wsfex_ticket_fingerprint_match": False,
+            "export_point_of_sale_readiness": None,
             "connections": [],
             "connection": None,
             "active_connection_id": None,
@@ -7535,6 +7537,9 @@ def arca_fiscal_connection_status():
         point_readiness = get_point_of_sale_readiness(
             company_id=company_id, connection_id=profile.id
         )
+        export_point_readiness = get_point_of_sale_readiness(
+            company_id=company_id, connection_id=profile.id, export=True
+        )
         unresolved = FiscalDocument.query.filter(
             FiscalDocument.company_id == company_id,
             FiscalDocument.connection_id == profile.id,
@@ -7561,6 +7566,9 @@ def arca_fiscal_connection_status():
             "wsfex_authenticated": wsfex_ticket_fingerprint_match,
             "wsfex_ticket_fingerprint_match": wsfex_ticket_fingerprint_match,
             "wsfex_ticket_expires_at": active_wsfex_ticket.expires_at.isoformat() if active_wsfex_ticket else None,
+            "export_point_of_sale_readiness": export_point_readiness,
+            "export_points_ready_for_active_branches": bool(export_point_readiness["ready"]),
+            "wsfex_functional_test_passed": False,
             "wsfev1_test_passed": wsfev1_test_passed,
             "last_successful_test_at": profile.last_successful_test_at.isoformat() if profile.last_successful_test_at else None,
             "point_of_sale_readiness": point_readiness,
@@ -7605,6 +7613,9 @@ def arca_fiscal_connection_status():
         "wsfex_authenticated": selected["wsfex_authenticated"] if selected else False,
         "wsfex_ticket_fingerprint_match": selected["wsfex_ticket_fingerprint_match"] if selected else False,
         "wsfex_ticket_expires_at": selected["wsfex_ticket_expires_at"] if selected else None,
+        "export_point_of_sale_readiness": selected["export_point_of_sale_readiness"] if selected else None,
+        "export_points_ready_for_active_branches": selected["export_points_ready_for_active_branches"] if selected else False,
+        "wsfex_functional_test_passed": selected["wsfex_functional_test_passed"] if selected else False,
         "wsfev1_test_passed": selected["wsfev1_test_passed"] if selected else False,
         "last_successful_test_at": selected["last_successful_test_at"] if selected else None,
         "points_ready_for_active_branches": selected["points_ready_for_active_branches"] if selected else False,
