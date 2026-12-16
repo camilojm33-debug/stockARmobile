@@ -32,6 +32,10 @@ IMPORT_FIELDS = (
     "city",
     "province",
     "postal_code",
+    "fiscal_legal_name",
+    "fiscal_doc_type",
+    "fiscal_doc_number",
+    "fiscal_iva_condition_id",
     "birthday",
     "balance",
     "credit_limit",
@@ -54,6 +58,10 @@ DISPLAY_HEADERS = {
     "city": "ciudad",
     "province": "provincia",
     "postal_code": "codigo_postal",
+    "fiscal_legal_name": "razon_social_fiscal",
+    "fiscal_doc_type": "tipo_documento_fiscal",
+    "fiscal_doc_number": "numero_documento_fiscal",
+    "fiscal_iva_condition_id": "condicion_iva_receptor_id",
     "birthday": "fecha_nacimiento",
     "balance": "saldo",
     "credit_limit": "limite_credito",
@@ -76,6 +84,10 @@ ALIASES = {
     "city": {"city", "ciudad", "localidad"},
     "province": {"province", "provincia", "estado"},
     "postal_code": {"postal code", "postal_code", "codigo postal", "código postal", "cp"},
+    "fiscal_legal_name": {"fiscal legal name", "fiscal_legal_name", "razon social fiscal", "razón social fiscal", "nombre fiscal", "denominacion fiscal"},
+    "fiscal_doc_type": {"fiscal doc type", "fiscal_doc_type", "tipo documento fiscal", "tipo de documento fiscal", "tipo documento arca"},
+    "fiscal_doc_number": {"fiscal doc number", "fiscal_doc_number", "numero documento fiscal", "número documento fiscal", "documento fiscal", "numero documento arca"},
+    "fiscal_iva_condition_id": {"fiscal iva condition id", "fiscal_iva_condition_id", "condicion iva receptor id", "condición iva receptor id", "condicion frente al iva id"},
     "birthday": {"birthday", "cumpleanos", "cumpleaños", "fecha nacimiento", "fecha de nacimiento", "nacimiento"},
     "balance": {"balance", "saldo", "cuenta corriente", "deuda", "saldo actual"},
     "credit_limit": {"credit limit", "credit_limit", "limite credito", "límite crédito", "limite de credito", "límite de crédito", "credito maximo"},
@@ -186,6 +198,30 @@ def parse_consent(value: Any, field_label: str, *, default: str = "unknown") -> 
     raise ClientImportError(
         f"Consentimiento inválido en {field_label}: {value!r}. Usá unknown, opted_in u opted_out."
     )
+
+
+def parse_optional_positive_int(value: Any, field_label: str) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        parsed = int(str(value).strip())
+    except (TypeError, ValueError) as exc:
+        raise ClientImportError(f"Valor inválido en {field_label}: {value!r}. Usá un número entero positivo.") from exc
+    if parsed <= 0:
+        raise ClientImportError(f"Valor inválido en {field_label}: debe ser un número entero positivo.")
+    return parsed
+
+
+def parse_fiscal_document_number(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    raw = normalize_text(value)
+    digits = re.sub(r"\D", "", raw)
+    if not digits or len(digits) > 20:
+        raise ClientImportError("Número de documento fiscal inválido. Revisá la columna numero_documento_fiscal.")
+    return digits
 
 
 def parse_date(value: Any, field_label: str) -> date | None:
@@ -334,6 +370,10 @@ def build_records(upload) -> list[dict[str, Any]]:
                     "city": normalize_text(_cell(raw_row, positions, "city")) or None,
                     "province": normalize_text(_cell(raw_row, positions, "province")) or None,
                     "postal_code": normalize_text(_cell(raw_row, positions, "postal_code")) or None,
+                    "fiscal_legal_name": normalize_text(_cell(raw_row, positions, "fiscal_legal_name")) or None,
+                    "fiscal_doc_type": parse_optional_positive_int(_cell(raw_row, positions, "fiscal_doc_type"), "tipo_documento_fiscal"),
+                    "fiscal_doc_number": parse_fiscal_document_number(_cell(raw_row, positions, "fiscal_doc_number")),
+                    "fiscal_iva_condition_id": parse_optional_positive_int(_cell(raw_row, positions, "fiscal_iva_condition_id"), "condicion_iva_receptor_id"),
                     "birthday": parse_date(_cell(raw_row, positions, "birthday"), "fecha_nacimiento"),
                     "balance": parse_numeric(_cell(raw_row, positions, "balance"), "saldo", default=Decimal("0.00")),
                     "credit_limit": parse_numeric(_cell(raw_row, positions, "credit_limit"), "limite_credito", default=Decimal("0.00")),
@@ -464,6 +504,10 @@ def create_workbook(*, clients, client_stats, include_guide: bool = True) -> Byt
             client.city or "",
             client.province or "",
             client.postal_code or "",
+            getattr(client, "fiscal_legal_name", None) or "",
+            getattr(client, "fiscal_doc_type", None) or "",
+            getattr(client, "fiscal_doc_number", None) or "",
+            getattr(client, "fiscal_iva_condition_id", None) or "",
             client.birthday.isoformat() if client.birthday else "",
             float(client.balance or 0),
             float(client.credit_limit or 0),
@@ -483,8 +527,9 @@ def create_workbook(*, clients, client_stats, include_guide: bool = True) -> Byt
 
     widths = {
         1: 10, 2: 28, 3: 30, 4: 20, 5: 20, 6: 34, 7: 20, 8: 20, 9: 14,
-        10: 16, 11: 14, 12: 16, 13: 34, 14: 34, 15: 24, 16: 26, 17: 24, 18: 34,
-        19: 18, 20: 12, 21: 12, 22: 18, 23: 14, 24: 20,
+        10: 28, 11: 18, 12: 24, 13: 24, 14: 16, 15: 14, 16: 16, 17: 34,
+        18: 34, 19: 24, 20: 26, 21: 24, 22: 34, 23: 18, 24: 12, 25: 12,
+        26: 18, 27: 14, 28: 20,
     }
     for col_idx, width in widths.items():
         sheet.column_dimensions[get_column_letter(col_idx)].width = width
@@ -497,6 +542,7 @@ def create_workbook(*, clients, client_stats, include_guide: bool = True) -> Byt
             ("Importación de clientes", "Usá la hoja Clientes para cargar nuevos clientes o actualizar existentes."),
             ("Identificación", "Para actualizar con precisión, conservá el id exportado. Sin id se intenta coincidir por email, WhatsApp o teléfono."),
             ("Campos obligatorios", "nombre es obligatorio."),
+            ("Datos fiscales ARCA", "razon_social_fiscal, tipo_documento_fiscal, numero_documento_fiscal y condicion_iva_receptor_id son importables/exportables. Los IDs deben ser enteros positivos; el número de documento se normaliza a dígitos."),
             ("Fechas", "fecha_nacimiento: DD/MM/AAAA o AAAA-MM-DD."),
             ("Valores Sí/No", "cuenta_corriente_habilitada y activo aceptan Sí/No, 1/0, true/false."),
             ("Consentimientos", "consentimiento_email y consentimiento_whatsapp aceptan unknown, opted_in u opted_out. Para importar opted_in en WhatsApp, completá evidencia_consentimiento_whatsapp."),
