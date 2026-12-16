@@ -693,8 +693,17 @@
       const points = data.points_of_sale || [];
       const delegated = connection.mode === "delegated";
       const delegationPending = delegated && !connection.delegation_confirmed;
+      const certificateNotBefore = credential && credential.not_before
+        ? Date.parse(credential.not_before + 'Z')
+        : NaN;
+      const certificateNotAfter = credential && credential.not_after
+        ? Date.parse(credential.not_after + 'Z')
+        : NaN;
       const credentialValid = Boolean(
-        credential && credential.not_after && Date.parse(credential.not_after + 'Z') > Date.now()
+        Number.isFinite(certificateNotBefore) &&
+        Number.isFinite(certificateNotAfter) &&
+        certificateNotBefore <= Date.now() &&
+        certificateNotAfter > Date.now()
       );
       const wsaaTicketValid = Boolean(data.wsaa_authenticated);
       const wsfeTestPassed = Boolean(data.wsfev1_test_passed);
