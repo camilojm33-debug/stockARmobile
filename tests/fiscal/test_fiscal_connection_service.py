@@ -546,7 +546,6 @@ def test_production_authorization_can_be_completed_through_read_only_preflight(a
         get_production_authorization_status, get_or_refresh_ticket,
         select_connection, set_production_authorization,
     )
-    from services.fiscal.credential_vault import encrypt_secret
 
     monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
     monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
