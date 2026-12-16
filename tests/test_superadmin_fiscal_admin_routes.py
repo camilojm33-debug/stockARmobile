@@ -245,7 +245,7 @@ def _mock_fiscal_connection_calls(monkeypatch, company_id, connection_id):
     )
     monkeypatch.setattr(
         connection_service, "load_credentials",
-        lambda **kwargs: {"certificate_pem": b"cert", "private_key_pem": b"key"},
+        lambda **kwargs: {"certificate_pem": b"cert", "private_key_pem": b"key", "fingerprint": "f" * 64},
     )
     monkeypatch.setattr(
         connection_service, "get_or_refresh_ticket",
@@ -659,3 +659,46 @@ def test_superadmin_fiscal_form_retains_values_after_incorrect_step_up_password(
         company = db.session.get(Company, company_id)
         assert company.name == "Empresa original"
         assert company.tax_id == "20123456786"
+
+
+def test_production_connection_test_can_run_before_company_activation_and_records_evidence(app, monkeypatch):
+    from app import Company, FiscalConnection, db
+    from services.fiscal import wsfev1_client
+
+    monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
+    company_id, admin_id, connection_id = _records(app, status="ready")
+    company = db.session.get(Company, company_id)
+    connection = db.session.get(FiscalConnection, connection_id)
+    connection.environment = "produccion"
+    company.fiscal_production_enabled = False
+    db.session.commit()
+
+    _mock_fiscal_connection_calls(monkeypatch, company_id, connection_id)
+
+    class ReadOnlyWSFE:
+        def __init__(self, environment):
+            assert environment == "produccion"
+
+        def available_invoice_types(self, auth):
+            assert auth["Token"] == "test-token"
+            return {"ResultGet": {"DocTipo": []}}
+
+        def available_points(self, auth):
+            return {"ResultGet": {"PtoVenta": [{"Nro": 7, "Bloqueado": "N", "FchBaja": ""}]}}
+
+    monkeypatch.setattr(wsfev1_client, "WSFEv1Client", ReadOnlyWSFE)
+    client = app.test_client()
+    _login_superadmin(client, admin_id)
+    response = client.post(
+        f"/superadmin/fiscal/empresas/{company_id}/perfiles/{connection_id}/probar",
+        data={"step_up_password": "test-password"},
+    )
+
+    assert response.status_code == 302
+    db.session.refresh(connection)
+    assert connection.last_successful_test_at is not None
+    assert connection.last_successful_test_fingerprint == "f" * 64
+    assert company.fiscal_production_enabled is False
+    detail = _detail_for_action(app, "superadmin_fiscal_connection_test", company_id)
+    assert detail["result"] == "success"
+    assert detail["certificate_fingerprint"] == "f" * 64
