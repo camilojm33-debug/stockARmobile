@@ -1444,6 +1444,9 @@ class FiscalConnection(db.Model):
     operator_cuit = db.Column(db.String(11))
     service_name = db.Column(db.String(40), nullable=False, default="wsfe")
     status = db.Column(db.String(24), nullable=False, default="pending_credentials")
+    # A successful read-only WSAA/WSFEv1 preflight is bound to the tested certificate.
+    last_successful_test_at = db.Column(db.DateTime)
+    last_successful_test_fingerprint = db.Column(db.String(128))
     is_selected = db.Column(db.Boolean, nullable=False, default=False)
     delegation_confirmed_at = db.Column(db.DateTime)
     issuance_lock_key = db.Column(db.String(128))
