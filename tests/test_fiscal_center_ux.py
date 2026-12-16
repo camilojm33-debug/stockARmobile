@@ -14,7 +14,8 @@ def test_fiscal_center_exposes_guided_setup_and_tenant_scoped_sections():
     assert 'data-setup-step="authentication"' in template
     assert 'data-setup-step="points"' in template
     assert "aria-live=\"polite\"" in template
-    assert "point.active && point.branch_id" in template
+    assert "points_ready_for_active_branches" in template
+    assert "falta prueba WSFEv1" in template
     assert "WSFE se verifica por separado" in template
     assert "no acredita una consulta WSFE vigente" in template
     assert 'id="arca-recover-lock"' in template
@@ -213,3 +214,28 @@ def test_fiscal_center_guides_delegated_profiles_without_asking_the_tenant_to_up
     assert "el comercio no debe cargarla." in template.lower()
     assert "el certificado central del operador está validado y vigente" in template.lower()
     assert template.count('modeSelect.addEventListener("change"') == 1
+
+
+def test_fiscal_production_preflight_requires_one_active_pos_per_active_branch():
+    source = (ROOT / "services/fiscal/connection_service.py").read_text(encoding="utf-8")
+    start = source.index("def get_point_of_sale_readiness(")
+    end = source.index("\n\ndef configure_connection", start)
+    helper = source[start:end]
+
+    assert "Branch.query.filter_by(company_id=company_id, active=True)" in helper
+    assert "len(matches) == 1" in helper
+    assert "missing_branch_ids" in helper
+    assert "ambiguous_branch_ids" in helper
+    assert "export" in helper
+
+
+def test_fiscal_status_binds_wsaa_and_wsfe_readiness_to_current_certificate():
+    source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
+    start = source.index("def arca_fiscal_connection_status():")
+    end = source.index('@bp.post("/facturacion/arca/api/conexion")', start)
+    route = source[start:end]
+
+    assert "active_ticket.certificate_fingerprint == current_fingerprint" in route
+    assert "profile.last_successful_test_fingerprint == current_fingerprint" in route
+    assert "wsfev1_test_passed" in route
+    assert "points_ready_for_active_branches" in route
