@@ -991,7 +991,7 @@ def import_excel():
                     product.discount = data["discount"]
 
                 fiscal_columns_present = any(
-                    field in positions for field in (
+                    data[field] is not None for field in (
                         "fiscal_iva_treatment", "fiscal_iva_rate_id", "fiscal_price_includes_iva"
                     )
                 )
