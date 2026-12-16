@@ -1001,14 +1001,26 @@ def import_excel():
                     product.fiscal_iva_rate_id = data["fiscal_iva_rate_id"]
                 if data["fiscal_price_includes_iva"] is not None:
                     product.fiscal_price_includes_iva = data["fiscal_price_includes_iva"]
-                if fiscal_columns_present and product.fiscal_iva_treatment == "gravado":
-                    if product.fiscal_iva_rate_id not in {3, 4, 5, 6, 8, 9}:
+                if fiscal_columns_present:
+                    if product.fiscal_iva_treatment == "gravado":
+                        if product.fiscal_iva_rate_id not in {3, 4, 5, 6, 8, 9}:
+                            raise ValueError(
+                                f"Fila {data['row_number']}: un producto gravado requiere una alícuota ARCA válida."
+                            )
+                        if product.fiscal_price_includes_iva not in (True, False):
+                            raise ValueError(
+                                f"Fila {data['row_number']}: indicá Sí/No en precio_incluye_iva_fiscal."
+                            )
+                    elif product.fiscal_iva_treatment in {"exento", "no_gravado"}:
+                        if data["fiscal_iva_rate_id"] is not None or data["fiscal_price_includes_iva"] is not None:
+                            raise ValueError(
+                                f"Fila {data['row_number']}: productos exentos o no gravados no deben incluir alícuota ni marca de IVA en precio."
+                            )
+                        product.fiscal_iva_rate_id = None
+                        product.fiscal_price_includes_iva = None
+                    elif data["fiscal_iva_rate_id"] is not None or data["fiscal_price_includes_iva"] is not None:
                         raise ValueError(
-                            f"Fila {data['row_number']}: un producto gravado requiere una alícuota ARCA válida."
-                        )
-                    if product.fiscal_price_includes_iva not in (True, False):
-                        raise ValueError(
-                            f"Fila {data['row_number']}: indicá Sí/No en precio_incluye_iva_fiscal."
+                            f"Fila {data['row_number']}: configurá primero el tratamiento fiscal gravado, exento o no_gravado."
                         )
 
                 product.margin = float(product.price or 0) - float(product.cost_price or 0)
