@@ -2,7 +2,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "20261215_03_fiscal_auth_integrity"
+revision = "20261215_03_fiscal_authfix"
 down_revision = "20261215_02_merge_heads"
 branch_labels = None
 depends_on = None
