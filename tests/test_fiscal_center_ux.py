@@ -222,7 +222,8 @@ def test_fiscal_production_preflight_requires_one_active_pos_per_active_branch()
     end = source.index("\n\ndef configure_connection", start)
     helper = source[start:end]
 
-    assert "Branch.query.filter_by(company_id=company_id, active=True)" in helper
+    assert "Branch.query.filter_by(company_id=company_id)" in helper
+    assert "[branch for branch in branch_rows if bool(branch.active)]" in helper
     assert "len(matches) == 1" in helper
     assert "missing_branch_ids" in helper
     assert "ambiguous_branch_ids" in helper
