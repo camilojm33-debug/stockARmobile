@@ -239,3 +239,23 @@ def test_fiscal_status_binds_wsaa_and_wsfe_readiness_to_current_certificate():
     assert "profile.last_successful_test_fingerprint == current_fingerprint" in route
     assert "wsfev1_test_passed" in route
     assert "points_ready_for_active_branches" in route
+
+
+def test_fiscal_pos_selector_offers_only_active_branches_and_flags_legacy_assignments():
+    route_source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
+    route_start = route_source.index("def business_billing_hub():")
+    route_end = route_source.index('@bp.route("/facturacion/fiscal", methods=["POST"])', route_start)
+    route = route_source[route_start:route_end]
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+    helper_source = (ROOT / "services/fiscal/connection_service.py").read_text(encoding="utf-8")
+    helper_start = helper_source.index("def get_point_of_sale_readiness(")
+    helper_end = helper_source.index("\\n\\ndef configure_connection", helper_start)
+    helper = helper_source[helper_start:helper_end]
+
+    assert "Branch.query.filter_by(company_id=company.id, active=True)" in route
+    assert "fiscal_branches=fiscal_branches" in route
+    assert "{% for branch in fiscal_branches %}" in template
+    assert "{% for branch in company.branches %}" not in template
+    assert "Asignación anterior: sucursal inactiva" in template
+    assert "inactive_branch_assignments" in helper
+    assert "Elegí la sucursal activa" in template
