@@ -567,7 +567,7 @@ def test_production_authorization_can_be_completed_through_read_only_preflight(a
     assert production.is_selected is False
     assert company.fiscal_production_enabled is False
 
-    with pytest.raises(FiscalConfigurationError, match="no está habilitada"):
+    with pytest.raises(FiscalCredentialError, match="no está habilitada"):
         load_credentials(company_id=company.id, connection_id=production.id)
 
     credentials = load_credentials(
