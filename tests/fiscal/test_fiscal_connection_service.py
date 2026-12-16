@@ -490,6 +490,55 @@ def test_selecting_another_profile_is_blocked_while_an_unresolved_attempt_exists
     assert certificate and private_key
 
 
+def test_pos_readiness_requires_one_point_per_active_branch_and_checks_exports(app):
+    from app import Branch, FiscalExportPointOfSale, FiscalPointOfSale
+    from services.fiscal.connection_service import get_point_of_sale_readiness
+
+    company = _company("Empresa con sucursales fiscales", "20-12345678-6")
+    connection = configure_connection(
+        db.session, company=company, user_id=None, mode="own", environment="homologacion"
+    )
+    first = Branch(company_id=company.id, name="Centro", code="CENTRO", active=True)
+    second = Branch(company_id=company.id, name="Norte", code="NORTE", active=True)
+    inactive = Branch(company_id=company.id, name="Cerrada", code="CERRADA", active=False)
+    db.session.add_all([first, second, inactive])
+    db.session.flush()
+
+    db.session.add(FiscalPointOfSale(
+        company_id=company.id, connection_id=connection.id,
+        branch_id=first.id, pos_number=11, active=True,
+    ))
+    db.session.add(FiscalExportPointOfSale(
+        company_id=company.id, connection_id=connection.id,
+        branch_id=first.id, pos_number=91, active=True,
+    ))
+    db.session.flush()
+
+    domestic = get_point_of_sale_readiness(company_id=company.id, connection_id=connection.id)
+    export = get_point_of_sale_readiness(company_id=company.id, connection_id=connection.id, export=True)
+    assert domestic["ready"] is False
+    assert domestic["missing_branch_ids"] == [second.id]
+    assert export["ready"] is False
+    assert export["missing_branch_ids"] == [second.id]
+
+    db.session.add(FiscalPointOfSale(
+        company_id=company.id, connection_id=connection.id,
+        branch_id=second.id, pos_number=12, active=True,
+    ))
+    db.session.add(FiscalExportPointOfSale(
+        company_id=company.id, connection_id=connection.id,
+        branch_id=second.id, pos_number=92, active=True,
+    ))
+    db.session.flush()
+
+    domestic = get_point_of_sale_readiness(company_id=company.id, connection_id=connection.id)
+    export = get_point_of_sale_readiness(company_id=company.id, connection_id=connection.id, export=True)
+    assert domestic["ready"] is True
+    assert export["ready"] is True
+    assert domestic["branch_count"] == 2
+    assert export["branch_count"] == 2
+
+
 def test_production_preflight_does_not_accept_homologation_profile(app, monkeypatch):
     from services.fiscal.connection_service import get_production_authorization_status
 
@@ -624,6 +673,17 @@ def test_production_authorization_can_be_completed_through_read_only_preflight(a
         db.session, company_id=company.id, connection_id=production.id
     )
     assert selected.is_selected is True
+    ticket_row = FiscalAuthTicket.query.filter_by(
+        company_id=company.id, connection_id=production.id,
+        environment="produccion", service_name="wsfe",
+    ).first()
+    assert ticket_row is not None
+    ticket_row.certificate_fingerprint = "old-certificate-fingerprint"
+    db.session.flush()
+    stale_status = get_production_authorization_status(company_id=company.id)
+    assert stale_status["requirements"]["wsaa_ticket_valid"] is False
+    ticket_row.certificate_fingerprint = credentials["fingerprint"]
+    db.session.flush()
     status = get_production_authorization_status(company_id=company.id)
     assert status["requirements"]["production_profile_selected"] is True
     assert status["requirements"]["certificate_valid"] is True
