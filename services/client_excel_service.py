@@ -200,7 +200,9 @@ def parse_consent(value: Any, field_label: str, *, default: str = "unknown") -> 
     )
 
 
-def parse_optional_positive_int(value: Any, field_label: str) -> int | None:
+def parse_optional_positive_int(
+    value: Any, field_label: str, *, allowed_values: set[int] | None = None
+) -> int | None:
     if value in (None, ""):
         return None
     try:
@@ -212,7 +214,37 @@ def parse_optional_positive_int(value: Any, field_label: str) -> int | None:
         raise ClientImportError(f"Valor inválido en {field_label}: {value!r}. Usá un número entero positivo.") from exc
     if parsed <= 0:
         raise ClientImportError(f"Valor inválido en {field_label}: debe ser un número entero positivo.")
+    if allowed_values is not None and parsed not in allowed_values:
+        allowed = ", ".join(str(item) for item in sorted(allowed_values))
+        raise ClientImportError(f"Valor no admitido en {field_label}: {parsed}. Valores permitidos: {allowed}.")
     return parsed
+
+
+def validate_fiscal_receiver_fields(record: dict[str, Any]) -> None:
+    doc_type = record.get("fiscal_doc_type")
+    doc_number = record.get("fiscal_doc_number")
+    iva_condition = record.get("fiscal_iva_condition_id")
+
+    if doc_number and not doc_type:
+        raise ClientImportError("Hay un número de documento fiscal sin tipo de documento. Completá ambas columnas.")
+    if doc_type and doc_number:
+        if doc_type in {80, 86, 87}:
+            if len(doc_number) != 11:
+                raise ClientImportError("CUIT, CUIL y CDI deben tener exactamente 11 dígitos.")
+            from services.fiscal.certificates import normalize_cuit
+            try:
+                normalize_cuit(doc_number)
+            except Exception as exc:
+                raise ClientImportError("El CUIT/CUIL/CDI del cliente no supera la validación de dígito verificador.") from exc
+        elif doc_type == 96 and not 7 <= len(doc_number) <= 8:
+            raise ClientImportError("El DNI del cliente debe tener 7 u 8 dígitos.")
+        elif doc_type == 99 and doc_number != "0":
+            raise ClientImportError("Consumidor final debe usar número de documento 0.")
+
+    if doc_type == 99 and iva_condition not in (None, 5):
+        raise ClientImportError("Consumidor final debe tener condición IVA 5.")
+    if iva_condition == 5 and doc_type not in (None, 99):
+        raise ClientImportError("La condición IVA 5 debe usarse con documento Consumidor Final.")
 
 
 def parse_fiscal_document_number(value: Any) -> str | None:
@@ -361,8 +393,7 @@ def build_records(upload) -> list[dict[str, Any]]:
                 raise ClientImportError(
                     f"Fila {row_number}: registrá evidencia del consentimiento de WhatsApp antes de habilitar campañas."
                 )
-            records.append(
-                {
+            record = {
                     "row_number": row_number,
                     "id": client_id,
                     "name": name,
@@ -374,9 +405,17 @@ def build_records(upload) -> list[dict[str, Any]]:
                     "province": normalize_text(_cell(raw_row, positions, "province")) or None,
                     "postal_code": normalize_text(_cell(raw_row, positions, "postal_code")) or None,
                     "fiscal_legal_name": normalize_text(_cell(raw_row, positions, "fiscal_legal_name")) or None,
-                    "fiscal_doc_type": parse_optional_positive_int(_cell(raw_row, positions, "fiscal_doc_type"), "tipo_documento_fiscal"),
+                    "fiscal_doc_type": parse_optional_positive_int(
+                        _cell(raw_row, positions, "fiscal_doc_type"),
+                        "tipo_documento_fiscal",
+                        allowed_values={80, 86, 87, 96, 99},
+                    ),
                     "fiscal_doc_number": parse_fiscal_document_number(_cell(raw_row, positions, "fiscal_doc_number")),
-                    "fiscal_iva_condition_id": parse_optional_positive_int(_cell(raw_row, positions, "fiscal_iva_condition_id"), "condicion_iva_receptor_id"),
+                    "fiscal_iva_condition_id": parse_optional_positive_int(
+                        _cell(raw_row, positions, "fiscal_iva_condition_id"),
+                        "condicion_iva_receptor_id",
+                        allowed_values={1, 4, 5, 6, 7, 8, 9, 10, 13, 15, 16},
+                    ),
                     "birthday": parse_date(_cell(raw_row, positions, "birthday"), "fecha_nacimiento"),
                     "balance": parse_numeric(_cell(raw_row, positions, "balance"), "saldo", default=Decimal("0.00")),
                     "credit_limit": parse_numeric(_cell(raw_row, positions, "credit_limit"), "limite_credito", default=Decimal("0.00")),
@@ -388,7 +427,8 @@ def build_records(upload) -> list[dict[str, Any]]:
                     "account_current_enabled": parse_bool(_cell(raw_row, positions, "account_current_enabled"), "cuenta_corriente_habilitada", default=False),
                     "active": parse_bool(_cell(raw_row, positions, "active"), "activo", default=True),
                 }
-            )
+            validate_fiscal_receiver_fields(record)
+            records.append(record)
         if not records:
             raise ClientImportError("No se encontraron clientes para importar.")
         return records
