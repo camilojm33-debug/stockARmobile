@@ -702,3 +702,46 @@ def test_production_connection_test_can_run_before_company_activation_and_record
     detail = _detail_for_action(app, "superadmin_fiscal_connection_test", company_id)
     assert detail["result"] == "success"
     assert detail["certificate_fingerprint"] == "f" * 64
+
+
+def test_production_points_can_be_synchronized_before_company_activation(app, monkeypatch):
+    from app import Company, FiscalConnection, FiscalPointOfSale, db
+    from services.fiscal import wsfev1_client
+
+    monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
+    company_id, admin_id, connection_id = _records(app, status="ready")
+    company = db.session.get(Company, company_id)
+    connection = db.session.get(FiscalConnection, connection_id)
+    connection.environment = "produccion"
+    company.fiscal_production_enabled = False
+    db.session.commit()
+
+    _mock_fiscal_connection_calls(monkeypatch, company_id, connection_id)
+
+    class ProductionWSFE:
+        def __init__(self, environment):
+            assert environment == "produccion"
+
+        def available_points(self, auth):
+            return {"ResultGet": {"PtoVenta": [
+                {"Nro": 7, "Bloqueado": "N", "FchBaja": ""},
+                {"Nro": 8, "Bloqueado": "S", "FchBaja": ""},
+            ]}}
+
+    monkeypatch.setattr(wsfev1_client, "WSFEv1Client", ProductionWSFE)
+    client = app.test_client()
+    _login_superadmin(client, admin_id)
+    response = client.post(
+        f"/superadmin/fiscal/empresas/{company_id}/perfiles/{connection_id}/puntos/sincronizar",
+        data={"step_up_password": "test-password"},
+    )
+
+    assert response.status_code == 302
+    points = {
+        point.pos_number: point.active
+        for point in FiscalPointOfSale.query.filter_by(
+            company_id=company_id, connection_id=connection_id
+        ).all()
+    }
+    assert points == {7: True, 8: False}
+    assert company.fiscal_production_enabled is False
