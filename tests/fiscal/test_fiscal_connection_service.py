@@ -597,7 +597,12 @@ def test_production_authorization_can_be_completed_through_read_only_preflight(a
     )
     assert ticket["token"] == "synthetic-production-token"
 
-    # Simulate a successful read-only WSFEv1 response after WSAA authentication.
+    # A live WSAA ticket alone is insufficient: selection must wait for the
+    # successful WSFEv1 test marker bound to the current certificate.
+    with pytest.raises(FiscalConfigurationError, match="prueba WSAA/WSFEv1"):
+        select_connection(db.session, company_id=company.id, connection_id=production.id)
+
+    # Simulate a successful read-only WSFEv1 response after WSAA authentication. read-only WSFEv1 response after WSAA authentication.
     production.last_successful_test_at = datetime.now(timezone.utc).replace(tzinfo=None)
     production.last_successful_test_fingerprint = credentials["fingerprint"]
     db.session.add(FiscalPointOfSale(
