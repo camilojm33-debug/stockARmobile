@@ -520,6 +520,7 @@
           <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-outline-primary" id="arca-test-connection" type="button"><i class="bi bi-activity me-1"></i>Probar conexión con ARCA</button><button class="btn btn-outline-secondary" id="arca-sync-pos" type="button"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar puntos de venta</button><button class="btn btn-outline-secondary" id="arca-recover-lock" type="button"><i class="bi bi-shield-check me-1"></i>Conciliar bloqueo fiscal</button><button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button></div>
           <label class="form-label small mt-2" for="arca-recovery-reason">Motivo de conciliación</label><select class="form-select form-select-sm" id="arca-recovery-reason"><option value="">Seleccionar motivo</option><option value="resultado_indeterminado">Resultado indeterminado</option><option value="proceso_interrumpido">Proceso interrumpido</option><option value="verificacion_manual">Verificación manual</option></select>
           <div class="form-text mt-2">La prueba consulta WSAA y WSFEv1 en el ambiente elegido. Si falla, el sistema mostrará el diagnóstico devuelto por ARCA.</div>
+          <div class="small mt-2" id="arca-export-readiness" aria-live="polite">Exportación (Factura E): pendiente de diagnóstico WSFEX.</div>
         </div>
         <div id="arca-homologation-pos-preflight" class="alert alert-info mb-4">
           <div class="fw-semibold mb-1">Comprobar un punto de venta en homologación</div>
@@ -541,7 +542,7 @@
           <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start mb-2"><div><span class="arca-eyebrow">CERTIFICADO DEL COMERCIO</span><h4 class="h6 fw-bold mb-1">Cargar certificado y clave privada</h4><p class="small text-muted mb-0">Esta sección se utiliza solo con certificado propio.</p></div><span class="badge text-bg-light border"><i class="bi bi-lock-fill me-1"></i>Cifrado al guardar</span></div>
           <div class="arca-guidance mb-3"><i class="bi bi-shield-lock-fill" aria-hidden="true"></i><div><strong>Las credenciales se protegen en el servidor.</strong><span>Se envían por HTTPS, se validan y se cifran antes de almacenarse. La clave privada no vuelve a mostrarse y nunca debe compartirse por WhatsApp o correo.</span></div></div>
           <div class="row g-3">
-            <div class="col-lg-6"><label class="form-label fw-semibold" for="arca-certificate-file">Certificado público (.crt / .pem)</label><input class="form-control" id="arca-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file,text/plain"><div class="form-text">Archivo público emitido por ARCA para la CUIT operadora.</div></div>
+            <div class="col-lg-6"><label class="form-label fw-semibold" for="arca-certificate-file">Certificado público (.crt / .pem)</label><input class="form-control" id="arca-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file,text/plain"><div class="form-text">Archivo público emitido por ARCA para la CUIT emisora del comercio (modo de certificado propio).</div></div>
             <div class="col-lg-6"><label class="form-label fw-semibold" for="arca-private-key-file">Clave privada (.key / .pem)</label><input class="form-control" id="arca-private-key-file" type="file" accept=".key,.pem,application/x-pem-file,text/plain"><div class="form-text">Debe corresponder exactamente al certificado. No la pegues en el chat.</div></div>
             <div class="col-12 d-flex justify-content-end"><button class="btn btn-primary" id="arca-upload-credentials" type="button"><i class="bi bi-shield-check me-1"></i>Validar y guardar credenciales cifradas</button></div>
           </div>
@@ -692,15 +693,27 @@
       const points = data.points_of_sale || [];
       const delegated = connection.mode === "delegated";
       const delegationPending = delegated && !connection.delegation_confirmed;
+      const certificateNotBefore = credential && credential.not_before
+        ? Date.parse(credential.not_before + 'Z')
+        : NaN;
+      const certificateNotAfter = credential && credential.not_after
+        ? Date.parse(credential.not_after + 'Z')
+        : NaN;
       const credentialValid = Boolean(
-        credential && credential.not_after && Date.parse(credential.not_after + 'Z') > Date.now()
+        Number.isFinite(certificateNotBefore) &&
+        Number.isFinite(certificateNotAfter) &&
+        certificateNotBefore <= Date.now() &&
+        certificateNotAfter > Date.now()
       );
+      const wsaaTicketValid = Boolean(data.wsaa_authenticated);
+      const wsfeTestPassed = Boolean(data.wsfev1_test_passed);
+      const pointsReady = Boolean(data.points_ready_for_active_branches);
       const complete = {
         profile: fiscalProfileComplete,
         connection: Boolean(data.configured) && !delegationPending,
         certificate: credentialValid,
-        authentication: Boolean(data.wsaa_authenticated),
-        points: points.some(point => point.active && point.branch_id)
+        authentication: wsaaTicketValid && wsfeTestPassed,
+        points: pointsReady
       };
       const ordered = ["profile", "connection", "certificate", "authentication", "points"];
       const completedCount = ordered.filter(key => complete[key]).length;
@@ -767,15 +780,37 @@
       document.getElementById("arca-metric-mode").textContent = data.configured ? ((connection.mode === "delegated" ? "Operador delegado" : "Certificado propio") + " · " + (connection.environment || "")) : "Elegí una modalidad";
       document.getElementById("arca-metric-certificate").textContent = complete.certificate ? "Validación local" : "Pendiente o vencido";
       document.getElementById("arca-metric-expiry").textContent = credential ? ("Vence " + (credential.not_after || "fecha no disponible")) : "Sin certificado cargado";
-      document.getElementById("arca-metric-points").textContent = points.length ? (points.length + " sincronizados") : "Sin sincronizar";
-      document.getElementById("arca-pos-count").textContent = points.length + (points.length === 1 ? " punto sincronizado" : " puntos sincronizados");
+      const posReadiness = data.point_of_sale_readiness || {};
+      const exportStatus = document.getElementById("arca-export-readiness");
+      if (exportStatus) {
+        const ticketText = data.wsfex_ticket_fingerprint_match
+          ? "ticket WSFEX vigente con el certificado actual"
+          : "ticket WSFEX pendiente o debe renovarse";
+        const pointsText = data.export_points_ready_for_active_branches
+          ? "puntos E asignados a todas las sucursales"
+          : "revisar puntos E por sucursal";
+        exportStatus.textContent = "Factura E / WSFEX: " + ticketText + "; " + pointsText + ". La prueba funcional WSFEX todavía no está acreditada.";
+        exportStatus.className = "small mt-2 " + (
+          data.wsfex_ticket_fingerprint_match && data.export_points_ready_for_active_branches
+            ? "text-warning" : "text-muted"
+        );
+      }
+      document.getElementById("arca-metric-points").textContent = pointsReady
+        ? (points.length + " sincronizados · sucursales cubiertas")
+        : (points.length + " sincronizados · revisar asignaciones");
+      document.getElementById("arca-pos-count").textContent = pointsReady
+        ? (points.length + (points.length === 1 ? " punto" : " puntos") + " · una asignación por sucursal")
+        : (points.length + " puntos · " + ((posReadiness.missing_branch_ids || []).length) + " sucursales sin punto único");
       const indicator = document.getElementById("arca-status-indicator");
       if (!data.configured) {
         indicator.className = "arca-status-indicator is-pending";
         indicator.textContent = "Sin configurar";
-      } else if (connection.status === "ready" && data.wsaa_authenticated) {
+      } else if (connection.status === "ready" && wsaaTicketValid && wsfeTestPassed) {
         indicator.className = "arca-status-indicator is-success";
-        indicator.textContent = "Autenticado";
+        indicator.textContent = "WSAA vigente · WSFEv1 probado";
+      } else if (connection.status === "ready" && wsaaTicketValid) {
+        indicator.className = "arca-status-indicator is-pending";
+        indicator.textContent = "WSAA vigente · falta prueba WSFEv1";
       } else if (connection.status === "error") {
         indicator.className = "arca-status-indicator is-error";
         indicator.textContent = "Requiere revisión";
@@ -939,7 +974,14 @@
         connection: profile,
         credentials: profile ? profile.credentials : null,
         wsaa_authenticated: profile ? profile.wsaa_authenticated : false,
+        wsfev1_test_passed: profile ? profile.wsfev1_test_passed : false,
+        point_of_sale_readiness: profile ? profile.point_of_sale_readiness : null,
+        points_ready_for_active_branches: profile ? profile.points_ready_for_active_branches : false,
         wsfex_authenticated: profile ? profile.wsfex_authenticated : false,
+        wsfex_ticket_fingerprint_match: profile ? profile.wsfex_ticket_fingerprint_match : false,
+        export_point_of_sale_readiness: profile ? profile.export_point_of_sale_readiness : null,
+        export_points_ready_for_active_branches: profile ? profile.export_points_ready_for_active_branches : false,
+        wsfex_functional_test_passed: profile ? profile.wsfex_functional_test_passed : false,
         points_of_sale: profile ? profile.points_of_sale : [],
         export_points_of_sale: profile ? profile.export_points_of_sale : [],
         recent_activity: profile ? profile.recent_activity : []

@@ -489,11 +489,27 @@ def test_connection(company_id, connection_id):
     if not _step_up():
         return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
     try:
-        _, connection = resolve_connection(company_id=company.id, connection_id=connection.id, require_ready=True)
-        credentials = load_credentials(company_id=company.id, connection_id=connection.id)
+        preauthorization_probe = (
+            connection.environment == "produccion"
+            and not bool(getattr(company, "fiscal_production_enabled", False))
+        )
+        _, connection = resolve_connection(
+            company_id=company.id,
+            connection_id=connection.id,
+            require_ready=not preauthorization_probe,
+        )
+        if connection.status != "ready":
+            from services.fiscal.exceptions import FiscalConfigurationError
+            raise FiscalConfigurationError("El perfil ARCA todavía no está listo.")
+        credentials = load_credentials(
+            company_id=company.id,
+            connection_id=connection.id,
+            allow_pre_authorization_probe=preauthorization_probe,
+        )
         ticket = get_or_refresh_ticket(
             db.session, company_id=company.id, connection=connection,
             credentials=credentials, wsaa_client=WSAAClient(),
+            allow_pre_authorization_probe=preauthorization_probe,
         )
         auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
         client = WSFEv1Client(environment=connection.environment)
@@ -505,9 +521,16 @@ def test_connection(company_id, connection_id):
             if connection.environment != "homologacion" or not client.is_empty_points_result_error(exc):
                 raise
             warning = "WSAA y WSFEv1 respondieron; ARCA no devolvió puntos de venta en homologación (código 602)."
+        tested_fingerprint = credentials.get("fingerprint")
+        if connection.environment == "produccion" and not tested_fingerprint:
+            from services.fiscal.exceptions import FiscalCredentialError
+            raise FiscalCredentialError("No se pudo identificar el certificado usado en la prueba productiva.")
+        connection.last_successful_test_at = datetime.utcnow()
+        connection.last_successful_test_fingerprint = tested_fingerprint
         _audit(company, "superadmin_fiscal_connection_test", {
             "connection_id": connection.id, "environment": connection.environment,
             "mode": connection.mode, "result": "success", "points_warning": warning,
+            "certificate_fingerprint": tested_fingerprint,
         })
         db.session.commit()
         flash(warning or "Prueba completada: WSAA autenticó y WSFEv1 respondió correctamente.", "warning" if warning else "success")
@@ -574,11 +597,27 @@ def sync_points(company_id, connection_id):
     if not _step_up():
         return redirect(url_for("fiscal_admin.company_detail", company_id=company.id))
     try:
-        _, connection = resolve_connection(company_id=company.id, connection_id=connection.id, require_ready=True)
-        credentials = load_credentials(company_id=company.id, connection_id=connection.id)
+        preauthorization_probe = (
+            connection.environment == "produccion"
+            and not bool(getattr(company, "fiscal_production_enabled", False))
+        )
+        _, connection = resolve_connection(
+            company_id=company.id,
+            connection_id=connection.id,
+            require_ready=not preauthorization_probe,
+        )
+        if connection.status != "ready":
+            from services.fiscal.exceptions import FiscalConfigurationError
+            raise FiscalConfigurationError("El perfil ARCA todavía no está listo.")
+        credentials = load_credentials(
+            company_id=company.id,
+            connection_id=connection.id,
+            allow_pre_authorization_probe=preauthorization_probe,
+        )
         ticket = get_or_refresh_ticket(
             db.session, company_id=company.id, connection=connection,
             credentials=credentials, wsaa_client=WSAAClient(),
+            allow_pre_authorization_probe=preauthorization_probe,
         )
         auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
         response = WSFEv1Client(environment=connection.environment).available_points(auth=auth)

@@ -633,7 +633,11 @@ def export_excel():
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Productos"
-    headers = ["barcode", "name", "category", "brand", "supplier", "cost_price", "price", "stock", "min_stock", "sale_type", "unit_measure", "discount"]
+    headers = [
+        "barcode", "name", "category", "brand", "supplier", "cost_price", "price",
+        "stock", "min_stock", "sale_type", "unit_measure", "discount",
+        "fiscal_iva_treatment", "fiscal_iva_rate_id", "fiscal_price_includes_iva",
+    ]
     _append_product_xlsx_row_as_text(sheet, headers)
     for product in scope_query_to_company(Product.query.filter_by(active=True), Product).order_by(Product.name).all():
         _append_product_xlsx_row_as_text(
@@ -651,6 +655,9 @@ def export_excel():
                 product.sale_type or "unidad",
                 product.unit_measure or "u",
                 float(product.discount or 0),
+                product.fiscal_iva_treatment or "",
+                product.fiscal_iva_rate_id or "",
+                ("Sí" if product.fiscal_price_includes_iva else "No") if product.fiscal_price_includes_iva is not None else "",
             ]
         )
     buffer = BytesIO()
@@ -712,6 +719,18 @@ def import_excel():
             "sale_type": {"sale type", "sale_type", "tipo venta", "tipo de venta"},
             "unit_measure": {"unit measure", "unit_measure", "unidad medida", "unidad de medida", "unidad"},
             "discount": {"discount", "descuento"},
+            "fiscal_iva_treatment": {
+                "fiscal iva treatment", "fiscal_iva_treatment", "tratamiento fiscal iva",
+                "tratamiento iva fiscal", "tratamiento fiscal", "iva fiscal",
+            },
+            "fiscal_iva_rate_id": {
+                "fiscal iva rate id", "fiscal_iva_rate_id", "alicuota iva arca",
+                "alicuota fiscal iva", "id alicuota arca",
+            },
+            "fiscal_price_includes_iva": {
+                "fiscal price includes iva", "fiscal_price_includes_iva",
+                "precio incluye iva fiscal", "incluye iva fiscal",
+            },
         }
 
         def normalize_header(value):
@@ -805,6 +824,20 @@ def import_excel():
             value = row[index]
             return default if value is None else value
 
+        def fiscal_bool(value, field):
+            if value in (None, ""):
+                return None
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, (int, float)) and value in (0, 1):
+                return bool(value)
+            normalized = normalize_header(value)
+            if normalized in {"si", "s", "yes", "true", "1", "incluido", "incluye"}:
+                return True
+            if normalized in {"no", "n", "false", "0", "excluido", "no incluye"}:
+                return False
+            raise ValueError(f"Valor inválido en {field}: {value!r}. Usá Sí/No.")
+
         def numeric(value, field, default=0.0):
             if value in (None, ""):
                 return default
@@ -846,6 +879,19 @@ def import_excel():
                 continue
             seen_barcodes.add(barcode)
 
+            fiscal_treatment = (
+                normalize_header(cell(row, "fiscal_iva_treatment")).replace(" ", "_")
+                if cell(row, "fiscal_iva_treatment") not in (None, "") else None
+            )
+            if fiscal_treatment and fiscal_treatment not in {"gravado", "exento", "no_gravado"}:
+                raise ValueError(
+                    f"Fila {row_number}: tratamiento fiscal inválido. Usá gravado, exento o no_gravado."
+                )
+            fiscal_rate = numeric(cell(row, "fiscal_iva_rate_id"), "alícuota IVA ARCA", None)
+            if fiscal_rate is not None and (not float(fiscal_rate).is_integer() or int(fiscal_rate) not in {3, 4, 5, 6, 8, 9}):
+                raise ValueError(f"Fila {row_number}: alícuota ARCA inválida. Usá los IDs 3, 4, 5, 6, 8 o 9.")
+            fiscal_includes = fiscal_bool(cell(row, "fiscal_price_includes_iva"), "precio incluye IVA fiscal")
+
             records.append(
                 {
                     "row_number": row_number,
@@ -861,6 +907,9 @@ def import_excel():
                     "sale_type": str(cell(row, "sale_type", "")).strip(),
                     "unit_measure": str(cell(row, "unit_measure", "")).strip(),
                     "discount": numeric(cell(row, "discount"), "descuento", None),
+                    "fiscal_iva_treatment": fiscal_treatment,
+                    "fiscal_iva_rate_id": int(fiscal_rate) if fiscal_rate is not None else None,
+                    "fiscal_price_includes_iva": fiscal_includes,
                 }
             )
 
@@ -940,6 +989,39 @@ def import_excel():
                     product.unit_measure = _default_unit(product.sale_type)
                 if data["discount"] is not None:
                     product.discount = data["discount"]
+
+                fiscal_columns_present = any(
+                    data[field] is not None for field in (
+                        "fiscal_iva_treatment", "fiscal_iva_rate_id", "fiscal_price_includes_iva"
+                    )
+                )
+                if data["fiscal_iva_treatment"] is not None:
+                    product.fiscal_iva_treatment = data["fiscal_iva_treatment"]
+                if data["fiscal_iva_rate_id"] is not None:
+                    product.fiscal_iva_rate_id = data["fiscal_iva_rate_id"]
+                if data["fiscal_price_includes_iva"] is not None:
+                    product.fiscal_price_includes_iva = data["fiscal_price_includes_iva"]
+                if fiscal_columns_present:
+                    if product.fiscal_iva_treatment == "gravado":
+                        if product.fiscal_iva_rate_id not in {3, 4, 5, 6, 8, 9}:
+                            raise ValueError(
+                                f"Fila {data['row_number']}: un producto gravado requiere una alícuota ARCA válida."
+                            )
+                        if product.fiscal_price_includes_iva not in (True, False):
+                            raise ValueError(
+                                f"Fila {data['row_number']}: indicá Sí/No en precio_incluye_iva_fiscal."
+                            )
+                    elif product.fiscal_iva_treatment in {"exento", "no_gravado"}:
+                        if data["fiscal_iva_rate_id"] is not None or data["fiscal_price_includes_iva"] is not None:
+                            raise ValueError(
+                                f"Fila {data['row_number']}: productos exentos o no gravados no deben incluir alícuota ni marca de IVA en precio."
+                            )
+                        product.fiscal_iva_rate_id = None
+                        product.fiscal_price_includes_iva = None
+                    elif data["fiscal_iva_rate_id"] is not None or data["fiscal_price_includes_iva"] is not None:
+                        raise ValueError(
+                            f"Fila {data['row_number']}: configurá primero el tratamiento fiscal gravado, exento o no_gravado."
+                        )
 
                 product.margin = float(product.price or 0) - float(product.cost_price or 0)
                 product.profit_percent = (

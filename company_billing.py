@@ -7450,7 +7450,9 @@ def arca_fiscal_connection_status():
         FiscalAuthTicket, FiscalConnection, FiscalCredential,
         FiscalDocument, FiscalDocumentEvent, FiscalPointOfSale, FiscalExportPointOfSale,
     )
-    from services.fiscal.connection_service import operator_credential_summary
+    from services.fiscal.connection_service import (
+        get_point_of_sale_readiness, operator_credential_summary,
+    )
 
     company_id = getattr(current_user, "company_id", None)
     connections = (
@@ -7463,6 +7465,10 @@ def arca_fiscal_connection_status():
             "configured": False,
             "status": "not_configured",
             "wsaa_authenticated": False,
+            "wsfev1_test_passed": False,
+            "points_ready_for_active_branches": False,
+            "wsfex_ticket_fingerprint_match": False,
+            "export_point_of_sale_readiness": None,
             "connections": [],
             "connection": None,
             "active_connection_id": None,
@@ -7483,7 +7489,8 @@ def arca_fiscal_connection_status():
             credential_summary = {
                 "fingerprint": credential.certificate_fingerprint,
                 "certificate_cuit": credential.certificate_cuit,
-                "not_after": credential.certificate_not_after.isoformat(),
+                "not_before": credential.certificate_not_before.isoformat() if credential.certificate_not_before else None,
+                "not_after": credential.certificate_not_after.isoformat() if credential.certificate_not_after else None,
                 "source": "company",
             }
 
@@ -7510,6 +7517,30 @@ def arca_fiscal_connection_status():
             environment=profile.environment,
             service_name="wsfex",
         ).filter(FiscalAuthTicket.expires_at > now).first()
+        current_fingerprint = (
+            credential_summary.get("fingerprint") if credential_summary else None
+        )
+        wsaa_ticket_fingerprint_match = bool(
+            active_ticket is not None
+            and current_fingerprint
+            and active_ticket.certificate_fingerprint == current_fingerprint
+        )
+        wsfex_ticket_fingerprint_match = bool(
+            active_wsfex_ticket is not None
+            and current_fingerprint
+            and active_wsfex_ticket.certificate_fingerprint == current_fingerprint
+        )
+        wsfev1_test_passed = bool(
+            profile.last_successful_test_at is not None
+            and current_fingerprint
+            and profile.last_successful_test_fingerprint == current_fingerprint
+        )
+        point_readiness = get_point_of_sale_readiness(
+            company_id=company_id, connection_id=profile.id
+        )
+        export_point_readiness = get_point_of_sale_readiness(
+            company_id=company_id, connection_id=profile.id, export=True
+        )
         unresolved = FiscalDocument.query.filter(
             FiscalDocument.company_id == company_id,
             FiscalDocument.connection_id == profile.id,
@@ -7530,8 +7561,19 @@ def arca_fiscal_connection_status():
             "has_unresolved_attempt": unresolved is not None,
             "unresolved_document_id": unresolved.id if unresolved else None,
             "credentials": credential_summary,
-            "wsaa_authenticated": active_ticket is not None,
-            "wsfex_authenticated": active_wsfex_ticket is not None,
+            "wsaa_authenticated": wsaa_ticket_fingerprint_match,
+            "wsaa_ticket_fingerprint_match": wsaa_ticket_fingerprint_match,
+            "wsaa_ticket_expires_at": active_ticket.expires_at.isoformat() if active_ticket else None,
+            "wsfex_authenticated": wsfex_ticket_fingerprint_match,
+            "wsfex_ticket_fingerprint_match": wsfex_ticket_fingerprint_match,
+            "wsfex_ticket_expires_at": active_wsfex_ticket.expires_at.isoformat() if active_wsfex_ticket else None,
+            "export_point_of_sale_readiness": export_point_readiness,
+            "export_points_ready_for_active_branches": bool(export_point_readiness["ready"]),
+            "wsfex_functional_test_passed": False,
+            "wsfev1_test_passed": wsfev1_test_passed,
+            "last_successful_test_at": profile.last_successful_test_at.isoformat() if profile.last_successful_test_at else None,
+            "point_of_sale_readiness": point_readiness,
+            "points_ready_for_active_branches": bool(point_readiness["ready"]),
             "points_of_sale": [{
                 "id": point.id,
                 "number": point.pos_number,
@@ -7567,7 +7609,18 @@ def arca_fiscal_connection_status():
         } if selected else None,
         "credentials": selected["credentials"] if selected else None,
         "wsaa_authenticated": selected["wsaa_authenticated"] if selected else False,
+        "wsaa_ticket_fingerprint_match": selected["wsaa_ticket_fingerprint_match"] if selected else False,
+        "wsaa_ticket_expires_at": selected["wsaa_ticket_expires_at"] if selected else None,
         "wsfex_authenticated": selected["wsfex_authenticated"] if selected else False,
+        "wsfex_ticket_fingerprint_match": selected["wsfex_ticket_fingerprint_match"] if selected else False,
+        "wsfex_ticket_expires_at": selected["wsfex_ticket_expires_at"] if selected else None,
+        "export_point_of_sale_readiness": selected["export_point_of_sale_readiness"] if selected else None,
+        "export_points_ready_for_active_branches": selected["export_points_ready_for_active_branches"] if selected else False,
+        "wsfex_functional_test_passed": selected["wsfex_functional_test_passed"] if selected else False,
+        "wsfev1_test_passed": selected["wsfev1_test_passed"] if selected else False,
+        "last_successful_test_at": selected["last_successful_test_at"] if selected else None,
+        "points_ready_for_active_branches": selected["points_ready_for_active_branches"] if selected else False,
+        "point_of_sale_readiness": selected["point_of_sale_readiness"] if selected else None,
         "points_of_sale": selected["points_of_sale"] if selected else [],
         "export_points_of_sale": selected["export_points_of_sale"] if selected else [],
         "recent_activity": selected["recent_activity"] if selected else [],
@@ -7730,9 +7783,13 @@ def arca_fiscal_confirm_delegation():
 @bp.post("/facturacion/arca/api/probar")
 @business_billing_admin_required
 def arca_fiscal_test_connection():
+    """Run a read-only WSAA/WSFEv1 preflight; never requests a CAE or emits an invoice."""
+    from datetime import datetime, timezone
     from app import db
     from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
-    from services.fiscal.exceptions import FiscalAuthorizationError, FiscalError
+    from services.fiscal.exceptions import FiscalAuthorizationError, FiscalConfigurationError, FiscalError
+    from services.fiscal.wsaa_client import WSAAClient
+    from services.fiscal.wsfev1_client import WSFEv1Client
 
     company_id = getattr(current_user, "company_id", None)
     payload = request.get_json(silent=True) or {}
@@ -7742,20 +7799,32 @@ def arca_fiscal_test_connection():
         company, connection = resolve_connection(
             company_id=company_id,
             connection_id=connection_id,
-            require_ready=True,
+            require_ready=False,
         )
-        credentials = load_credentials(company_id=company_id, connection_id=connection.id)
+        preauthorization_probe = (
+            connection.environment == "produccion"
+            and not bool(getattr(company, "fiscal_production_enabled", False))
+        )
+        if connection.status != "ready":
+            raise FiscalConfigurationError("El perfil ARCA todavía no está listo.")
+        credentials = load_credentials(
+            company_id=company_id,
+            connection_id=connection.id,
+            allow_pre_authorization_probe=preauthorization_probe,
+        )
         ticket = get_or_refresh_ticket(
             db.session,
             company_id=company_id,
             connection=connection,
             credentials=credentials,
-            wsaa_client=__import__("services.fiscal.wsaa_client", fromlist=["WSAAClient"]).WSAAClient(),
+            wsaa_client=WSAAClient(),
+            allow_pre_authorization_probe=preauthorization_probe,
         )
         auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
-        client = __import__("services.fiscal.wsfev1_client", fromlist=["WSFEv1Client"]).WSFEv1Client(environment=connection.environment)
+        client = WSFEv1Client(environment=connection.environment)
 
-        # Validate the authenticated WSFEv1 service without issuing a document.
+        # FEParamGet calls are read-only: no FECAESolicitar, POS creation,
+        # numbering reservation, PDF generation or invoice emission is invoked.
         client.available_invoice_types(auth=auth)
 
         points_warning = None
@@ -7775,6 +7844,8 @@ def arca_fiscal_test_connection():
                 "no invalida la conexión. La etapa de puntos de venta seguirá pendiente."
             )
 
+        connection.last_successful_test_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        connection.last_successful_test_fingerprint = credentials.get("fingerprint")
         db.session.commit()
         return jsonify({
             "success": True,
@@ -7785,10 +7856,12 @@ def arca_fiscal_test_connection():
             "operator_cuit": connection.operator_cuit,
             "available_points_count": len(points),
             "points_query_warning": points_warning,
+            "wsfev1_test_passed": True,
+            "certificate_fingerprint_bound": bool(credentials.get("fingerprint")),
+            "read_only": True,
             "message": (
-                "WSAA autenticó con el certificado "
-                + ("del operador delegado" if connection.mode == "delegated" else "propio del comercio")
-                + " y WSFEv1 respondió correctamente utilizando la CUIT emisora del comercio."
+                "Prueba de solo lectura completada: WSAA autenticó y WSFEv1 respondió. "
+                "No se emitió ningún comprobante ni se solicitó un CAE."
             ),
         })
     except FiscalError as exc:
@@ -7798,6 +7871,7 @@ def arca_fiscal_test_connection():
         db.session.rollback()
         current_app.logger.exception("Falló prueba de conexión ARCA para company_id=%s", company_id)
         return jsonify({"success": False, "error": "No se pudo completar la prueba de conexión ARCA."}), 502
+
 
 @bp.post("/facturacion/arca/api/puntos-de-venta/verificar-homologacion")
 @business_billing_admin_required

@@ -1444,6 +1444,9 @@ class FiscalConnection(db.Model):
     operator_cuit = db.Column(db.String(11))
     service_name = db.Column(db.String(40), nullable=False, default="wsfe")
     status = db.Column(db.String(24), nullable=False, default="pending_credentials")
+    # A successful read-only WSAA/WSFEv1 preflight is bound to the tested certificate.
+    last_successful_test_at = db.Column(db.DateTime)
+    last_successful_test_fingerprint = db.Column(db.String(128))
     is_selected = db.Column(db.Boolean, nullable=False, default=False)
     delegation_confirmed_at = db.Column(db.DateTime)
     issuance_lock_key = db.Column(db.String(128))
@@ -1495,6 +1498,8 @@ class FiscalAuthTicket(db.Model):
     encrypted_sign = db.Column(db.LargeBinary, nullable=False)
     key_version = db.Column(db.String(40), nullable=False)
     expires_at = db.Column(db.DateTime, nullable=False)
+    # Prevent returning a WSAA ticket minted with a previous certificate.
+    certificate_fingerprint = db.Column(db.String(128))
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
 
@@ -1680,7 +1685,7 @@ class FiscalProductionAuthorization(db.Model):
     company_id = db.Column(db.Integer, db.ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True)
     enabled = db.Column(db.Boolean, nullable=False)
     previous_status = db.Column(db.Boolean, nullable=False)
-    authorized_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=False, index=True)
+    authorized_by_user_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     reason = db.Column(db.Text, nullable=False)
     created_at = db.Column(db.DateTime, default=utcnow, nullable=False, index=True)
 

@@ -116,15 +116,52 @@
       {% if production_status.enabled %}<span class="badge text-bg-success">Habilitada por SuperAdmin</span>{% else %}<span class="badge text-bg-secondary">Producción bloqueada</span>{% endif %}
     </div>
     <div class="card-body">
+      {% set req = production_status.requirements %}
+      {% set can_enable = req.global_protection and req.profile_complete and req.production_profile_selected and req.connection_ready and req.connection_configured and req.certificate_valid and req.issuer_cuit_valid and req.production_point_of_sale and req.delegation_confirmed and req.wsaa_ticket_valid and req.wsfev1_test_passed and req.no_pending_attempts %}
+      {% set requirement_labels = {
+        'global_protection': 'Bloqueo global de producción',
+        'company_authorized': 'Autorización de esta empresa',
+        'profile_complete': 'CUIT de empresa cargada',
+        'production_profile_selected': 'Perfil productivo seleccionado',
+        'connection_ready': 'Conexión lista',
+        'connection_configured': 'Perfil configurado',
+        'certificate_valid': 'Certificado vigente y CUIT coincidente',
+        'issuer_cuit_valid': 'CUIT emisora coincidente',
+        'production_point_of_sale': 'Un punto fiscal activo por sucursal',
+        'delegation_confirmed': 'Delegación confirmada',
+        'wsaa_ticket_valid': 'Ticket WSAA vigente con certificado actual',
+        'wsfev1_test_passed': 'Prueba WSFEv1 aprobada con certificado actual',
+        'no_pending_attempts': 'Sin comprobantes pendientes o indeterminados'
+      } %}
+      {% if not req.global_protection %}
+      <div class="alert alert-warning" role="alert">
+        <strong>Bloqueo global activo.</strong> La emisión productiva está protegida a nivel de plataforma. Primero debe habilitarse globalmente desde la configuración operativa; habilitar esta empresa no puede superar ese bloqueo.
+      </div>
+      {% endif %}
       <div class="row g-2 mb-3">
-        {% for name, value in production_status.requirements.items() %}
-        <div class="col-md-4"><span class="badge {% if value %}text-bg-success{% else %}text-bg-danger{% endif %}">{{ name }}</span></div>
+        {% for name, value in req.items() %}
+        <div class="col-md-4">
+          <span class="badge {% if value %}text-bg-success{% else %}text-bg-danger{% endif %}">{{ requirement_labels.get(name, name.replace('_', ' ')|capitalize) }}: {{ 'OK' if value else 'Pendiente' }}</span>
+        </div>
         {% endfor %}
       </div>
-      {% if production_status.certificate %}<div class="small text-muted mb-3">Certificado: {{ production_status.certificate.certificate_cuit or production_status.certificate.cuit or 'Sin CUIT' }} · Vigencia hasta {{ production_status.certificate.not_after or 'Sin datos' }}</div>{% endif %}
+      {% if production_status.point_of_sale_readiness %}
+      <div class="border rounded-3 p-3 mb-3">
+        <div class="fw-semibold mb-2">Asignación de puntos de venta por sucursal</div>
+        {% for assignment in production_status.point_of_sale_readiness.assignments %}
+        <div class="small d-flex justify-content-between gap-2 py-1">
+          <span>{{ assignment.branch_name }}</span>
+          <span class="{% if assignment.ready %}text-success{% else %}text-danger{% endif %}">
+            {% if assignment.ready %}Punto {{ assignment.point_numbers[0] }}{% elif not assignment.point_numbers %}Falta asignar un punto{% else %}Hay {{ assignment.point_numbers|length }} puntos activos; debe quedar uno solo{% endif %}
+          </span>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if production_status.certificate %}<div class="small text-muted mb-3">Certificado: {{ production_status.certificate.certificate_cuit or production_status.certificate.cuit or 'Sin CUIT' }} · Vigencia {{ production_status.certificate.not_before or 'Sin inicio' }} a {{ production_status.certificate.not_after or 'Sin vencimiento' }}</div>{% endif %}
       <form method="post" action="{{ url_for('fiscal_admin.set_production_authorization', company_id=selected_company.id) }}" class="row g-2 align-items-end">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <div class="col-md-3"><label class="form-label">Estado</label><select class="form-select" name="enabled"><option value="true" {% if production_status.enabled %}selected{% endif %}>Habilitar producción</option><option value="false" {% if not production_status.enabled %}selected{% endif %}>Suspender producción</option></select></div>
+        <div class="col-md-3"><label class="form-label">Estado</label><select class="form-select" name="enabled"><option value="true" {% if production_status.enabled %}selected{% endif %} {% if not can_enable and not production_status.enabled %}disabled{% endif %}>Habilitar producción{% if not can_enable %} (requisitos pendientes){% endif %}</option><option value="false" {% if not production_status.enabled %}selected{% endif %}>Suspender producción</option></select></div>
         <div class="col-md-4"><label class="form-label">Motivo</label><input class="form-control" name="reason" minlength="5" maxlength="500" required></div>
         <div class="col-md-3"><label class="form-label">Contraseña SuperAdmin</label><input class="form-control" type="password" name="step_up_password" autocomplete="current-password" required></div>
         <div class="col-md-2"><button class="btn btn-primary w-100" type="submit">Aplicar</button></div>

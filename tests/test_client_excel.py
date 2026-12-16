@@ -169,3 +169,63 @@ def test_client_excel_template_is_exposed_in_client_screen():
     assert "Importar Excel" in html
     assert "Descargar plantilla" in html
     assert 'enctype="multipart/form-data"' in html
+
+
+def test_client_excel_import_and_export_include_fiscal_identity_fields():
+    upload = _upload(
+        [[
+            "Comercial SRL",
+            "Comercial SRL",
+            80,
+            "20123456786",
+            1,
+        ]],
+        [
+            "Nombre",
+            "Razón Social Fiscal",
+            "Tipo Documento Fiscal",
+            "Número Documento Fiscal",
+            "Condición IVA Receptor ID",
+        ],
+    )
+    record = build_records(upload)[0]
+    assert record["fiscal_legal_name"] == "Comercial SRL"
+    assert record["fiscal_doc_type"] == 80
+    assert record["fiscal_doc_number"] == "20123456786"
+    assert record["fiscal_iva_condition_id"] == 1
+
+    client = SimpleNamespace(
+        id=21,
+        name="Comercial SRL",
+        email=None,
+        phone=None,
+        whatsapp=None,
+        address=None,
+        city=None,
+        province=None,
+        postal_code=None,
+        fiscal_legal_name="Comercial SRL",
+        fiscal_doc_type=80,
+        fiscal_doc_number="20123456786",
+        fiscal_iva_condition_id=1,
+        birthday=None,
+        balance=0,
+        credit_limit=0,
+        notes=None,
+        observations=None,
+        email_marketing_consent="unknown",
+        whatsapp_marketing_consent="unknown",
+        account_current_enabled=False,
+        active=True,
+    )
+    buffer = create_workbook(clients=[client], client_stats={})
+    from openpyxl import load_workbook
+    workbook = load_workbook(buffer, read_only=True, data_only=True)
+    sheet = workbook["Clientes"]
+    headers = [cell.value for cell in next(sheet.iter_rows(min_row=1, max_row=1))]
+    row = [cell.value for cell in next(sheet.iter_rows(min_row=2, max_row=2))]
+    assert row[headers.index("razon_social_fiscal")] == "Comercial SRL"
+    assert row[headers.index("tipo_documento_fiscal")] == 80
+    assert str(row[headers.index("numero_documento_fiscal")]) == "20123456786"
+    assert row[headers.index("condicion_iva_receptor_id")] == 1
+    workbook.close()

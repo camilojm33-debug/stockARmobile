@@ -90,7 +90,7 @@ jobs:
       PGCONNECT_TIMEOUT: "10"
     services:
       postgres:
-        image: postgres:18
+        image: public.ecr.aws/docker/library/postgres:18
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
