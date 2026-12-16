@@ -26,13 +26,31 @@ def get_point_of_sale_readiness(*, company_id: int, connection_id: int, export: 
     from app import Branch, FiscalPointOfSale, FiscalExportPointOfSale
 
     point_model = FiscalExportPointOfSale if export else FiscalPointOfSale
-    branches = (
-        Branch.query.filter_by(company_id=company_id, active=True)
+    branch_rows = (
+        Branch.query.filter_by(company_id=company_id)
         .order_by(Branch.id.asc()).all()
     )
+    branches = [branch for branch in branch_rows if bool(branch.active)]
+    inactive_branches = {
+        branch.id: branch for branch in branch_rows if not bool(branch.active)
+    }
     points = point_model.query.filter_by(
         company_id=company_id, connection_id=connection_id, active=True
     ).order_by(point_model.pos_number.asc()).all()
+
+    # Keep legacy assignments visible for diagnosis, but never count an
+    # inactive branch as satisfying an active branch's readiness requirement.
+    inactive_branch_assignments = []
+    for branch_id, branch in inactive_branches.items():
+        assigned_points = [
+            point for point in points if point.branch_id == branch_id
+        ]
+        if assigned_points:
+            inactive_branch_assignments.append({
+                "branch_id": branch_id,
+                "branch_name": branch.name,
+                "point_numbers": [int(point.pos_number) for point in assigned_points],
+            })
 
     assignments = []
     missing_branch_ids = []
@@ -72,6 +90,7 @@ def get_point_of_sale_readiness(*, company_id: int, connection_id: int, export: 
         "missing_branch_ids": missing_branch_ids,
         "ambiguous_branch_ids": ambiguous_branch_ids,
         "assignments": assignments,
+        "inactive_branch_assignments": inactive_branch_assignments,
     }
 
 

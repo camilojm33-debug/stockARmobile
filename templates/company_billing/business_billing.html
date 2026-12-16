@@ -578,8 +578,10 @@
     const credentialPanel = document.getElementById("arca-own-credential-panel");
     const delegatedCredentialNotice = document.getElementById("arca-delegated-credential-notice");
     const modeSelect = document.getElementById("arca-mode");
+    // Keep the assignment selector aligned with backend fiscal readiness:
+    // inactive historical branches must never be selectable for a live ARCA POS.
     const branches = [
-      {% for branch in company.branches %}
+      {% for branch in fiscal_branches %}
       {id: {{ branch.id }}, name: {{ branch.name|tojson }}},
       {% endfor %}
     ];
@@ -753,6 +755,27 @@
         nextDetail.textContent = next.detail;
         nextLink.textContent = next.action + " →";
         nextLink.href = next.href;
+
+        if (next.key === "points") {
+          const readiness = data.point_of_sale_readiness || {};
+          const inactiveAssignments = readiness.inactive_branch_assignments || [];
+          const incompleteAssignments = (readiness.assignments || []).filter(item => !item.ready);
+          if (inactiveAssignments.length) {
+            const stale = inactiveAssignments.map(item =>
+              item.branch_name + " (punto " + (item.point_numbers || []).join(", ") + ")"
+            ).join("; ");
+            nextDetail.textContent = "Hay puntos asociados a sucursales inactivas: " + stale +
+              ". Elegí la sucursal activa equivalente en la tabla; la asignación anterior no completa esta etapa.";
+          } else if (incompleteAssignments.length) {
+            const missing = incompleteAssignments.map(item => {
+              const name = item.branch_name || "Sucursal";
+              const numbers = (item.point_numbers || []).join(", ");
+              return name + (numbers ? " (puntos " + numbers + ")" : "");
+            }).join("; ");
+            nextDetail.textContent = "Todavía falta una asignación única de punto activo para: " + missing +
+              ". Seleccioná una sucursal activa en cada fila y esperá la confirmación de guardado.";
+          }
+        }
 
         if (next.key === "connection" && delegationPending) {
           nextTitle.textContent = "Completá la delegación formal";
@@ -1061,8 +1084,26 @@
           option.textContent = branch.name;
           select.appendChild(option);
         });
-        select.value = point.branch_id ? String(point.branch_id) : "";
+        const selectedBranchId = point.branch_id ? String(point.branch_id) : "";
+        const hasActiveBranchAssignment = selectedBranchId &&
+          branches.some(branch => String(branch.id) === selectedBranchId);
+        if (selectedBranchId && !hasActiveBranchAssignment) {
+          const legacyAssignment = document.createElement("option");
+          legacyAssignment.value = selectedBranchId;
+          legacyAssignment.textContent = "Asignación anterior: sucursal inactiva";
+          legacyAssignment.disabled = true;
+          select.appendChild(legacyAssignment);
+        }
+        select.value = selectedBranchId;
         select.disabled = !point.active;
+        mapping.appendChild(select);
+        if (selectedBranchId && !hasActiveBranchAssignment) {
+          const warning = document.createElement("div");
+          warning.className = "small text-warning mt-1";
+          warning.textContent = "Este punto quedó vinculado a una sucursal inactiva. Elegí la sucursal activa para corregir la asignación.";
+          mapping.appendChild(warning);
+        }
+        select.setAttribute("aria-label", "Sucursal activa para el punto ARCA " + String(point.number).padStart(5, "0"));
         select.addEventListener("change", async () => {
           select.disabled = true;
           beginSetupOperation("points", "Guardando sucursal…", "Guardando la sucursal asociada al punto de venta…");
@@ -1080,7 +1121,6 @@
             select.disabled = !point.active;
           }
         });
-        mapping.appendChild(select);
         row.append(number, status, mapping);
         body.appendChild(row);
       });

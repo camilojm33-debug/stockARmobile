@@ -512,12 +512,23 @@ def test_pos_readiness_requires_one_point_per_active_branch_and_checks_exports(a
         company_id=company.id, connection_id=connection.id,
         branch_id=first.id, pos_number=91, active=True,
     ))
+    # Legacy data can retain an active POS linked to an inactive branch.
+    # It must be surfaced for repair and must not satisfy an active branch.
+    db.session.add(FiscalPointOfSale(
+        company_id=company.id, connection_id=connection.id,
+        branch_id=inactive.id, pos_number=13, active=True,
+    ))
     db.session.flush()
 
     domestic = get_point_of_sale_readiness(company_id=company.id, connection_id=connection.id)
     export = get_point_of_sale_readiness(company_id=company.id, connection_id=connection.id, export=True)
     assert domestic["ready"] is False
     assert domestic["missing_branch_ids"] == [second.id]
+    assert domestic["inactive_branch_assignments"] == [{
+        "branch_id": inactive.id,
+        "branch_name": "Cerrada",
+        "point_numbers": [13],
+    }]
     assert export["ready"] is False
     assert export["missing_branch_ids"] == [second.id]
 

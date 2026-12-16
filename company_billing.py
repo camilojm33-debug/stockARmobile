@@ -5812,10 +5812,18 @@ def _billing_collect_filters():
 @bp.route("/facturacion")
 @business_billing_view_required
 def business_billing_hub():
-    from app import Company, User
+    from app import Branch, Company, User
 
     company_id = getattr(current_user, "company_id", None)
     company = Company.query.filter_by(id=company_id).first_or_404()
+    # The fiscal POS wizard must offer exactly the same active branches
+    # considered by get_point_of_sale_readiness(). Historical/inactive
+    # branches can otherwise look selectable while readiness rejects them.
+    fiscal_branches = (
+        Branch.query.filter_by(company_id=company.id, active=True)
+        .order_by(Branch.name.asc(), Branch.id.asc())
+        .all()
+    )
     config = _billing_business_config(company)
     filters = _billing_collect_filters()
     rows = BusinessBillingService.list_documents(company.id, config, filters)
@@ -5841,6 +5849,7 @@ def business_billing_hub():
     return render_template(
         "company_billing/business_billing.html",
         company=company,
+        fiscal_branches=fiscal_branches,
         config=config,
         dashboard=dashboard,
         rows=rows,
