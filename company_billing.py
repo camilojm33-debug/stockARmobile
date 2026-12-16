@@ -8150,17 +8150,21 @@ def arca_fiscal_sync_export_points_of_sale():
     payload = request.get_json(silent=True) or {}
     raw_connection_id = payload.get("connection_id")
     connection = None
+    stage = "validar_perfil"
     try:
         connection_id = int(raw_connection_id) if raw_connection_id not in (None, "") else None
         _company, connection = resolve_connection(
             company_id=company_id, connection_id=connection_id, require_ready=True
         )
+        stage = "cargar_credenciales"
         credentials = load_credentials(company_id=company_id, connection_id=connection.id)
+        stage = "solicitar_ticket_wsaa_wsfex"
         ticket = get_or_refresh_ticket(
             db.session, company_id=company_id, connection=connection,
             credentials=credentials, wsaa_client=WSAAClient(), service_name="wsfex",
         )
         auth = {"Token": ticket["token"], "Sign": ticket["sign"], "Cuit": connection.issuer_cuit}
+        stage = "consultar_catalogo_puntos_wsfex"
         response = WSFEXv1Client(environment=connection.environment).available_points(auth=auth)
         result = extract_fex_block(response, "FEXResultGet") or {}
         raw_points = None
@@ -8236,6 +8240,15 @@ def arca_fiscal_sync_export_points_of_sale():
         })
     except FiscalError as exc:
         db.session.rollback()
+        current_app.logger.warning(
+            "Sincronización FEEWS rechazada: company_id=%s connection_id=%s "
+            "environment=%s stage=%s error_type=%s",
+            company_id,
+            connection.id if connection is not None else connection_id,
+            connection.environment if connection is not None else "unknown",
+            stage,
+            type(exc).__name__,
+        )
         return jsonify({"success": False, "error": str(exc)}), 400
     except Exception:
         db.session.rollback()
