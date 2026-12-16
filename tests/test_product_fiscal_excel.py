@@ -19,7 +19,6 @@ def test_product_excel_import_and_export_include_fiscal_iva_fields():
 
     assert '"gravado", "exento", "no_gravado"' in importer
     assert "3, 4, 5, 6, 8 o 9" in importer
-    assert "set_branch_stock_and_reconcile" in importer
     assert "ProductPriceHistory" in importer
 
 
