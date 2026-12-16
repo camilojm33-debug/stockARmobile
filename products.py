@@ -879,9 +879,6 @@ def import_excel():
                 continue
             seen_barcodes.add(barcode)
 
-            if records and records[-1]["barcode"] == barcode:
-                pass
-
             fiscal_treatment = (
                 normalize_header(cell(row, "fiscal_iva_treatment")).replace(" ", "_")
                 if cell(row, "fiscal_iva_treatment") not in (None, "") else None
