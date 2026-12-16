@@ -671,3 +671,65 @@ def test_production_test_evidence_is_invalidated_when_own_certificate_rotates(ap
     )
     assert profile.last_successful_test_at is None
     assert profile.last_successful_test_fingerprint is None
+
+
+def test_delegated_wsaa_ticket_is_refreshed_when_operator_certificate_rotates(app, monkeypatch):
+    import base64
+    from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials
+
+    monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
+    monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setenv("ARCA_CREDENTIALS_KEY_VERSION", "v1")
+    operator_cuit = "30-76543210-9"
+
+    cert_a, key_a = _make_certificate(operator_cuit)
+    monkeypatch.setenv("ARCA_OPERATOR_CUIT", operator_cuit)
+    monkeypatch.setenv("ARCA_OPERATOR_CERTIFICATE_B64_PRODUCCION", base64.b64encode(cert_a.encode("ascii")).decode("ascii"))
+    monkeypatch.setenv("ARCA_OPERATOR_PRIVATE_KEY_B64_PRODUCCION", base64.b64encode(key_a.encode("ascii")).decode("ascii"))
+
+    company = _company("Empresa delegada con rotación", "20-12345678-6")
+    connection = configure_connection(
+        db.session, company=company, user_id=None, mode="delegated", environment="produccion"
+    )
+    confirm_delegation(db.session, company_id=company.id, connection_id=connection.id)
+    first_credentials = load_credentials(
+        company_id=company.id, connection_id=connection.id,
+        allow_pre_authorization_probe=True,
+    )
+
+    class CountingWSAA:
+        def __init__(self):
+            self.calls = 0
+
+        def login(self, **kwargs):
+            self.calls += 1
+            return {
+                "token": f"operator-token-{self.calls}",
+                "sign": f"operator-sign-{self.calls}",
+                "expires_at": datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=8),
+            }
+
+    wsaa = CountingWSAA()
+    first_ticket = get_or_refresh_ticket(
+        db.session, company_id=company.id, connection=connection,
+        credentials=first_credentials, wsaa_client=wsaa,
+        allow_pre_authorization_probe=True,
+    )
+    assert first_ticket["token"] == "operator-token-1"
+
+    cert_b, key_b = _make_certificate(operator_cuit)
+    monkeypatch.setenv("ARCA_OPERATOR_CERTIFICATE_B64_PRODUCCION", base64.b64encode(cert_b.encode("ascii")).decode("ascii"))
+    monkeypatch.setenv("ARCA_OPERATOR_PRIVATE_KEY_B64_PRODUCCION", base64.b64encode(key_b.encode("ascii")).decode("ascii"))
+    second_credentials = load_credentials(
+        company_id=company.id, connection_id=connection.id,
+        allow_pre_authorization_probe=True,
+    )
+    assert second_credentials["fingerprint"] != first_credentials["fingerprint"]
+
+    second_ticket = get_or_refresh_ticket(
+        db.session, company_id=company.id, connection=connection,
+        credentials=second_credentials, wsaa_client=wsaa,
+        allow_pre_authorization_probe=True,
+    )
+    assert second_ticket["token"] == "operator-token-2"
+    assert wsaa.calls == 2
