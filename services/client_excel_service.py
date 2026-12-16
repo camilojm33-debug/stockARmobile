@@ -204,7 +204,10 @@ def parse_optional_positive_int(value: Any, field_label: str) -> int | None:
     if value in (None, ""):
         return None
     try:
-        parsed = int(str(value).strip())
+        if isinstance(value, float) and value.is_integer():
+            parsed = int(value)
+        else:
+            parsed = int(str(value).strip())
     except (TypeError, ValueError) as exc:
         raise ClientImportError(f"Valor inválido en {field_label}: {value!r}. Usá un número entero positivo.") from exc
     if parsed <= 0:
