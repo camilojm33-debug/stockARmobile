@@ -7489,7 +7489,8 @@ def arca_fiscal_connection_status():
             credential_summary = {
                 "fingerprint": credential.certificate_fingerprint,
                 "certificate_cuit": credential.certificate_cuit,
-                "not_after": credential.certificate_not_after.isoformat(),
+                "not_before": credential.certificate_not_before.isoformat() if credential.certificate_not_before else None,
+                "not_after": credential.certificate_not_after.isoformat() if credential.certificate_not_after else None,
                 "source": "company",
             }
 
