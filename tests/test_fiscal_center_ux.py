@@ -249,7 +249,7 @@ def test_fiscal_pos_selector_offers_only_active_branches_and_flags_legacy_assign
     template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
     helper_source = (ROOT / "services/fiscal/connection_service.py").read_text(encoding="utf-8")
     helper_start = helper_source.index("def get_point_of_sale_readiness(")
-    helper_end = helper_source.index("\\n\\ndef configure_connection", helper_start)
+    helper_end = helper_source.index("def configure_connection", helper_start)
     helper = helper_source[helper_start:helper_end]
 
     assert "Branch.query.filter_by(company_id=company.id, active=True)" in route
