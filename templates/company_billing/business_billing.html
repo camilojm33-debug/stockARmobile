@@ -541,7 +541,7 @@
           <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start mb-2"><div><span class="arca-eyebrow">CERTIFICADO DEL COMERCIO</span><h4 class="h6 fw-bold mb-1">Cargar certificado y clave privada</h4><p class="small text-muted mb-0">Esta sección se utiliza solo con certificado propio.</p></div><span class="badge text-bg-light border"><i class="bi bi-lock-fill me-1"></i>Cifrado al guardar</span></div>
           <div class="arca-guidance mb-3"><i class="bi bi-shield-lock-fill" aria-hidden="true"></i><div><strong>Las credenciales se protegen en el servidor.</strong><span>Se envían por HTTPS, se validan y se cifran antes de almacenarse. La clave privada no vuelve a mostrarse y nunca debe compartirse por WhatsApp o correo.</span></div></div>
           <div class="row g-3">
-            <div class="col-lg-6"><label class="form-label fw-semibold" for="arca-certificate-file">Certificado público (.crt / .pem)</label><input class="form-control" id="arca-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file,text/plain"><div class="form-text">Archivo público emitido por ARCA para la CUIT operadora.</div></div>
+            <div class="col-lg-6"><label class="form-label fw-semibold" for="arca-certificate-file">Certificado público (.crt / .pem)</label><input class="form-control" id="arca-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file,text/plain"><div class="form-text">Archivo público emitido por ARCA para la CUIT emisora del comercio (modo de certificado propio).</div></div>
             <div class="col-lg-6"><label class="form-label fw-semibold" for="arca-private-key-file">Clave privada (.key / .pem)</label><input class="form-control" id="arca-private-key-file" type="file" accept=".key,.pem,application/x-pem-file,text/plain"><div class="form-text">Debe corresponder exactamente al certificado. No la pegues en el chat.</div></div>
             <div class="col-12 d-flex justify-content-end"><button class="btn btn-primary" id="arca-upload-credentials" type="button"><i class="bi bi-shield-check me-1"></i>Validar y guardar credenciales cifradas</button></div>
           </div>
@@ -695,12 +695,15 @@
       const credentialValid = Boolean(
         credential && credential.not_after && Date.parse(credential.not_after + 'Z') > Date.now()
       );
+      const wsaaTicketValid = Boolean(data.wsaa_authenticated);
+      const wsfeTestPassed = Boolean(data.wsfev1_test_passed);
+      const pointsReady = Boolean(data.points_ready_for_active_branches);
       const complete = {
         profile: fiscalProfileComplete,
         connection: Boolean(data.configured) && !delegationPending,
         certificate: credentialValid,
-        authentication: Boolean(data.wsaa_authenticated),
-        points: points.some(point => point.active && point.branch_id)
+        authentication: wsaaTicketValid && wsfeTestPassed,
+        points: pointsReady
       };
       const ordered = ["profile", "connection", "certificate", "authentication", "points"];
       const completedCount = ordered.filter(key => complete[key]).length;
@@ -767,15 +770,23 @@
       document.getElementById("arca-metric-mode").textContent = data.configured ? ((connection.mode === "delegated" ? "Operador delegado" : "Certificado propio") + " · " + (connection.environment || "")) : "Elegí una modalidad";
       document.getElementById("arca-metric-certificate").textContent = complete.certificate ? "Validación local" : "Pendiente o vencido";
       document.getElementById("arca-metric-expiry").textContent = credential ? ("Vence " + (credential.not_after || "fecha no disponible")) : "Sin certificado cargado";
-      document.getElementById("arca-metric-points").textContent = points.length ? (points.length + " sincronizados") : "Sin sincronizar";
-      document.getElementById("arca-pos-count").textContent = points.length + (points.length === 1 ? " punto sincronizado" : " puntos sincronizados");
+      const posReadiness = data.point_of_sale_readiness || {};
+      document.getElementById("arca-metric-points").textContent = pointsReady
+        ? (points.length + " sincronizados · sucursales cubiertas")
+        : (points.length + " sincronizados · revisar asignaciones");
+      document.getElementById("arca-pos-count").textContent = pointsReady
+        ? (points.length + (points.length === 1 ? " punto" : " puntos") + " · una asignación por sucursal")
+        : (points.length + " puntos · " + ((posReadiness.missing_branch_ids || []).length) + " sucursales sin punto único");
       const indicator = document.getElementById("arca-status-indicator");
       if (!data.configured) {
         indicator.className = "arca-status-indicator is-pending";
         indicator.textContent = "Sin configurar";
-      } else if (connection.status === "ready" && data.wsaa_authenticated) {
+      } else if (connection.status === "ready" && wsaaTicketValid && wsfeTestPassed) {
         indicator.className = "arca-status-indicator is-success";
-        indicator.textContent = "Autenticado";
+        indicator.textContent = "WSAA vigente · WSFEv1 probado";
+      } else if (connection.status === "ready" && wsaaTicketValid) {
+        indicator.className = "arca-status-indicator is-pending";
+        indicator.textContent = "WSAA vigente · falta prueba WSFEv1";
       } else if (connection.status === "error") {
         indicator.className = "arca-status-indicator is-error";
         indicator.textContent = "Requiere revisión";
