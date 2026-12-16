@@ -538,3 +538,137 @@ def test_production_preflight_requires_ready_production_profile_and_wsaa_ticket(
             db.session, company_id=company.id, authorized_by_user_id=admin.id,
             enabled=True, reason="Preflight sin ticket WSAA",
         )
+
+
+def test_production_authorization_can_be_completed_through_read_only_preflight(app, monkeypatch):
+    from app import FiscalAuthTicket, FiscalPointOfSale, User
+    from services.fiscal.connection_service import (
+        get_production_authorization_status, get_or_refresh_ticket,
+        select_connection, set_production_authorization,
+    )
+    from services.fiscal.credential_vault import encrypt_secret
+
+    monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
+    monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setenv("ARCA_CREDENTIALS_KEY_VERSION", "v1")
+
+    company = _company("Empresa preflight productivo", "20-12345678-6")
+    homologation = configure_connection(
+        db.session, company=company, user_id=None, mode="own", environment="homologacion"
+    )
+    production = configure_connection(
+        db.session, company=company, user_id=None, mode="own", environment="produccion"
+    )
+    certificate, private_key = _make_certificate("20-12345678-6")
+    store_credentials(
+        db.session, company_id=company.id, connection_id=production.id,
+        certificate_pem=certificate, private_key_pem=private_key,
+    )
+    assert homologation.is_selected is True
+    assert production.is_selected is False
+    assert company.fiscal_production_enabled is False
+
+    with pytest.raises(FiscalConfigurationError, match="no está habilitada"):
+        load_credentials(company_id=company.id, connection_id=production.id)
+
+    credentials = load_credentials(
+        company_id=company.id, connection_id=production.id,
+        allow_pre_authorization_probe=True,
+    )
+
+    class FakeWSAA:
+        def login(self, **kwargs):
+            assert kwargs["environment"] == "produccion"
+            return {
+                "token": "synthetic-production-token",
+                "sign": "synthetic-production-sign",
+                "expires_at": datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=8),
+            }
+
+    with pytest.raises(FiscalConfigurationError, match="no está habilitada"):
+        get_or_refresh_ticket(
+            db.session, company_id=company.id, connection=production,
+            credentials=credentials, wsaa_client=FakeWSAA(),
+        )
+
+    ticket = get_or_refresh_ticket(
+        db.session, company_id=company.id, connection=production,
+        credentials=credentials, wsaa_client=FakeWSAA(),
+        allow_pre_authorization_probe=True,
+    )
+    assert ticket["token"] == "synthetic-production-token"
+
+    # Simulate a successful read-only WSFEv1 response after WSAA authentication.
+    production.last_successful_test_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    production.last_successful_test_fingerprint = credentials["fingerprint"]
+    db.session.add(FiscalPointOfSale(
+        company_id=company.id, connection_id=production.id, pos_number=7, active=True,
+    ))
+    db.session.flush()
+
+    with pytest.raises(FiscalConfigurationError, match="requisitos pendientes"):
+        user = User(username="preflight_superadmin", email="preflight-superadmin@example.test", role="superadmin", active=True)
+        user.set_password("test-password")
+        db.session.add(user)
+        db.session.flush()
+        set_production_authorization(
+            db.session, company_id=company.id, authorized_by_user_id=user.id,
+            enabled=True, reason="No seleccionar el perfil todavía",
+        )
+
+    selected = select_connection(
+        db.session, company_id=company.id, connection_id=production.id
+    )
+    assert selected.is_selected is True
+    status = get_production_authorization_status(company_id=company.id)
+    assert status["requirements"]["production_profile_selected"] is True
+    assert status["requirements"]["certificate_valid"] is True
+    assert status["requirements"]["production_point_of_sale"] is True
+    assert status["requirements"]["wsaa_ticket_valid"] is True
+    assert status["requirements"]["wsfev1_test_passed"] is True
+
+    user = User.query.filter_by(username="preflight_superadmin").first()
+    enabled = set_production_authorization(
+        db.session, company_id=company.id, authorized_by_user_id=user.id,
+        enabled=True, reason="Preflight virtual completo aprobado",
+    )
+    assert enabled["enabled"] is True
+    resolve_connection(company_id=company.id, require_ready=True)
+
+    revoked = set_production_authorization(
+        db.session, company_id=company.id, authorized_by_user_id=user.id,
+        enabled=False, reason="Prueba virtual de revocación",
+    )
+    assert revoked["enabled"] is False
+    with pytest.raises(FiscalConfigurationError, match="no está habilitada"):
+        resolve_connection(company_id=company.id, require_ready=True)
+
+    db.session.commit()
+    assert FiscalAuthTicket.query.filter_by(
+        company_id=company.id, connection_id=production.id, environment="produccion"
+    ).count() == 1
+    assert FiscalProductionAuthorization.query.filter_by(company_id=company.id).count() == 2
+
+
+def test_production_test_evidence_is_invalidated_when_own_certificate_rotates(app, monkeypatch):
+    monkeypatch.setenv("ARCA_PRODUCTION_ENABLED", "true")
+    monkeypatch.setenv("ARCA_CREDENTIALS_MASTER_KEY", Fernet.generate_key().decode("ascii"))
+    monkeypatch.setenv("ARCA_CREDENTIALS_KEY_VERSION", "v1")
+    company = _company("Empresa rotación certificado", "20-12345678-6")
+    profile = configure_connection(
+        db.session, company=company, user_id=None, mode="own", environment="produccion"
+    )
+    cert1, key1 = _make_certificate("20-12345678-6")
+    credential = store_credentials(
+        db.session, company_id=company.id, connection_id=profile.id,
+        certificate_pem=cert1, private_key_pem=key1,
+    )
+    profile.last_successful_test_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    profile.last_successful_test_fingerprint = credential.certificate_fingerprint
+    cert2, key2 = _make_certificate("20-12345678-6")
+    store_credentials(
+        db.session, company_id=company.id, connection_id=profile.id,
+        certificate_pem=cert2, private_key_pem=key2,
+    )
+    assert profile.last_successful_test_at is None
+    assert profile.last_successful_test_fingerprint is None
