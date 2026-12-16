@@ -17,6 +17,64 @@ def _production_enabled():
     return (os.environ.get("ARCA_PRODUCTION_ENABLED") or "").strip().lower() in {"1", "true", "yes"}
 
 
+def get_point_of_sale_readiness(*, company_id: int, connection_id: int, export: bool = False) -> dict:
+    """Require exactly one active ARCA point for each active company branch.
+
+    Companies without branch records retain the legacy single-unassigned-POS
+    workflow. This diagnostic is read-only and never changes ARCA or local POS.
+    """
+    from app import Branch, FiscalPointOfSale, FiscalExportPointOfSale
+
+    point_model = FiscalExportPointOfSale if export else FiscalPointOfSale
+    branches = (
+        Branch.query.filter_by(company_id=company_id, active=True)
+        .order_by(Branch.id.asc()).all()
+    )
+    points = point_model.query.filter_by(
+        company_id=company_id, connection_id=connection_id, active=True
+    ).order_by(point_model.pos_number.asc()).all()
+
+    assignments = []
+    missing_branch_ids = []
+    ambiguous_branch_ids = []
+    if branches:
+        for branch in branches:
+            matches = [point for point in points if point.branch_id == branch.id]
+            assignments.append({
+                "branch_id": branch.id,
+                "branch_name": branch.name,
+                "point_numbers": [int(point.pos_number) for point in matches],
+                "ready": len(matches) == 1,
+            })
+            if not matches:
+                missing_branch_ids.append(branch.id)
+            elif len(matches) > 1:
+                ambiguous_branch_ids.append(branch.id)
+        ready = not missing_branch_ids and not ambiguous_branch_ids
+    else:
+        unassigned = [point for point in points if point.branch_id is None]
+        assignments = [{
+            "branch_id": None,
+            "branch_name": "Empresa sin sucursales",
+            "point_numbers": [int(point.pos_number) for point in unassigned],
+            "ready": len(unassigned) == 1,
+        }]
+        if not unassigned:
+            missing_branch_ids.append(None)
+        elif len(unassigned) > 1:
+            ambiguous_branch_ids.append(None)
+        ready = len(unassigned) == 1
+
+    return {
+        "ready": ready,
+        "branch_count": len(branches),
+        "active_point_count": len(points),
+        "missing_branch_ids": missing_branch_ids,
+        "ambiguous_branch_ids": ambiguous_branch_ids,
+        "assignments": assignments,
+    }
+
+
 def configure_connection(db_session, *, company, user_id: int | None, mode: str, environment: str):
     """Create or update one independent profile without replacing other profiles."""
     from app import (
@@ -177,6 +235,7 @@ def _operator_credentials_from_environment(operator_cuit: str, environment: str)
         "private_key_pem": inspected["private_key_pem"],
         "fingerprint": inspected["fingerprint"],
         "certificate_cuit": inspected["cuit"],
+        "certificate_not_before": inspected["not_before"],
         "certificate_not_after": inspected["not_after"],
         "key_version": "render-secret",
     }
@@ -191,6 +250,7 @@ def operator_credential_summary(operator_cuit: str, environment: str) -> dict | 
     return {
         "fingerprint": loaded["fingerprint"],
         "certificate_cuit": loaded["certificate_cuit"],
+        "not_before": loaded["certificate_not_before"].isoformat(),
         "not_after": loaded["certificate_not_after"].isoformat(),
         "source": "platform",
     }
@@ -329,12 +389,14 @@ def resolve_connection(*, company_id: int, connection_id: int | None = None, req
 
 
 def get_production_authorization_status(*, company_id: int) -> dict:
-    """Fail-closed preflight using only the selected production profile.
+    """Fail-closed production readiness, scoped to the selected production profile.
 
-    The preflight requires a live WSAA ticket and a successful read-only WSFEv1
-    test bound to the currently configured certificate fingerprint.
+    A cached WSAA ticket counts only when it was minted with the currently
+    configured certificate. Domestic POS readiness is evaluated per active
+    branch; export readiness is reported separately and never substitutes a
+    WSFEv1 point or ticket.
     """
-    from app import Company, FiscalConnection, FiscalCredential, FiscalDocument, FiscalPointOfSale, FiscalAuthTicket
+    from app import Company, FiscalConnection, FiscalCredential, FiscalDocument, FiscalAuthTicket
 
     company = Company.query.filter_by(id=company_id).first()
     if company is None:
@@ -358,25 +420,38 @@ def get_production_authorization_status(*, company_id: int) -> dict:
         "no_pending_attempts": True,
     }
     certificate_summary = None
+    point_readiness = {
+        "ready": False, "branch_count": 0, "active_point_count": 0,
+        "missing_branch_ids": [], "ambiguous_branch_ids": [], "assignments": [],
+    }
+    export_readiness = {
+        "wsfex_ticket_valid": False,
+        "export_point_of_sale_ready": False,
+        "ready": False,
+        "point_of_sale": {
+            "ready": False, "branch_count": 0, "active_point_count": 0,
+            "missing_branch_ids": [], "ambiguous_branch_ids": [], "assignments": [],
+        },
+    }
+
     if connection is not None:
         issuer_cuit = normalize_cuit(getattr(company, "tax_id", None))
         requirements["issuer_cuit_valid"] = bool(issuer_cuit) and issuer_cuit == connection.issuer_cuit
         requirements["connection_ready"] = connection.status == "ready"
-        requirements["delegation_confirmed"] = connection.mode != "delegated" or bool(connection.delegation_confirmed_at)
+        requirements["delegation_confirmed"] = (
+            connection.mode != "delegated" or bool(connection.delegation_confirmed_at)
+        )
         pending = FiscalDocument.query.filter(
             FiscalDocument.company_id == company_id,
             FiscalDocument.connection_id == connection.id,
             FiscalDocument.status.in_({"pending", "unknown"}),
         ).first()
         requirements["no_pending_attempts"] = pending is None
-        requirements["production_point_of_sale"] = bool(FiscalPointOfSale.query.filter_by(
-            company_id=company_id, connection_id=connection.id, active=True
-        ).count())
-        ticket = FiscalAuthTicket.query.filter_by(
-            company_id=company_id, connection_id=connection.id,
-            environment="produccion", service_name=connection.service_name or "wsfe",
-        ).filter(FiscalAuthTicket.expires_at > _utcnow_naive()).first()
-        requirements["wsaa_ticket_valid"] = ticket is not None
+
+        point_readiness = get_point_of_sale_readiness(
+            company_id=company_id, connection_id=connection.id
+        )
+        requirements["production_point_of_sale"] = bool(point_readiness["ready"])
 
         expected_cuit = (
             normalize_cuit(connection.operator_cuit)
@@ -384,10 +459,18 @@ def get_production_authorization_status(*, company_id: int) -> dict:
             else issuer_cuit
         )
         if connection.mode == "delegated":
-            certificate_summary = operator_credential_summary(connection.operator_cuit, "produccion") if connection.operator_cuit else None
-            requirements["certificate_valid"] = bool(
-                certificate_summary and certificate_summary.get("certificate_cuit") == expected_cuit
+            certificate_summary = (
+                operator_credential_summary(connection.operator_cuit, "produccion")
+                if connection.operator_cuit else None
             )
+            if certificate_summary:
+                not_before = datetime.fromisoformat(certificate_summary["not_before"])
+                not_after = datetime.fromisoformat(certificate_summary["not_after"])
+                now = _utcnow_naive()
+                requirements["certificate_valid"] = bool(
+                    normalize_cuit(certificate_summary.get("certificate_cuit")) == expected_cuit
+                    and not_before <= now <= not_after
+                )
         elif connection.mode == "own":
             credential = FiscalCredential.query.filter_by(
                 company_id=company_id, connection_id=connection.id
@@ -406,17 +489,45 @@ def get_production_authorization_status(*, company_id: int) -> dict:
                     "not_after": credential.certificate_not_after.isoformat() if credential.certificate_not_after else None,
                     "source": "company",
                 }
-    tested_fingerprint = (
-        connection.last_successful_test_fingerprint
-        if connection is not None else None
-    )
-    requirements["wsfev1_test_passed"] = bool(
-        connection is not None
-        and connection.last_successful_test_at is not None
-        and tested_fingerprint
-        and certificate_summary
-        and certificate_summary.get("fingerprint") == tested_fingerprint
-    )
+
+        current_fingerprint = certificate_summary.get("fingerprint") if certificate_summary else None
+        now = _utcnow_naive()
+        wsaa_ticket = FiscalAuthTicket.query.filter_by(
+            company_id=company_id, connection_id=connection.id,
+            environment="produccion", service_name=connection.service_name or "wsfe",
+        ).filter(FiscalAuthTicket.expires_at > now).first()
+        requirements["wsaa_ticket_valid"] = bool(
+            requirements["certificate_valid"]
+            and wsaa_ticket is not None
+            and current_fingerprint
+            and wsaa_ticket.certificate_fingerprint == current_fingerprint
+        )
+        requirements["wsfev1_test_passed"] = bool(
+            requirements["certificate_valid"]
+            and connection.last_successful_test_at is not None
+            and current_fingerprint
+            and connection.last_successful_test_fingerprint == current_fingerprint
+        )
+
+        wsfex_ticket = FiscalAuthTicket.query.filter_by(
+            company_id=company_id, connection_id=connection.id,
+            environment="produccion", service_name="wsfex",
+        ).filter(FiscalAuthTicket.expires_at > now).first()
+        export_point_readiness = get_point_of_sale_readiness(
+            company_id=company_id, connection_id=connection.id, export=True
+        )
+        export_ticket_valid = bool(
+            requirements["certificate_valid"]
+            and wsfex_ticket is not None
+            and current_fingerprint
+            and wsfex_ticket.certificate_fingerprint == current_fingerprint
+        )
+        export_readiness = {
+            "wsfex_ticket_valid": export_ticket_valid,
+            "export_point_of_sale_ready": bool(export_point_readiness["ready"]),
+            "ready": bool(export_ticket_valid and export_point_readiness["ready"]),
+            "point_of_sale": export_point_readiness,
+        }
 
     return {
         "company_id": company.id,
@@ -429,6 +540,8 @@ def get_production_authorization_status(*, company_id: int) -> dict:
         "mode": connection.mode if connection is not None else None,
         "requirements": requirements,
         "certificate": certificate_summary,
+        "point_of_sale_readiness": point_readiness,
+        "export_readiness": export_readiness,
     }
 
 def set_production_authorization(db_session, *, company_id: int, authorized_by_user_id: int, enabled: bool, reason: str):
@@ -448,6 +561,10 @@ def set_production_authorization(db_session, *, company_id: int, authorized_by_u
     desired_status = bool(enabled)
     if desired_status:
         status = get_production_authorization_status(company_id=company_id)
+        if not status["requirements"]["global_protection"]:
+            raise FiscalConfigurationError(
+                "La protección global de producción está desactivada. No se puede habilitar una empresa mientras exista ese bloqueo."
+            )
         blocking = [
             name for name, value in status["requirements"].items()
             if name not in {"global_protection", "company_authorized"} and not value
