@@ -109,6 +109,8 @@ def configure_connection(db_session, *, company, user_id: int | None, mode: str,
         connection.issuance_lock_key = None
         connection.issuance_lock_acquired_at = None
         connection.status = "pending_credentials" if normalized_mode == "own" else "pending_delegation"
+        connection.last_successful_test_at = None
+        connection.last_successful_test_fingerprint = None
 
     connection.issuer_cuit = issuer_cuit
     connection.operator_cuit = operator_cuit
@@ -250,6 +252,8 @@ def store_credentials(db_session, *, company_id: int, connection_id: int, certif
         connection.status = "pending_delegation"
     else:
         connection.status = "ready"
+    connection.last_successful_test_at = None
+    connection.last_successful_test_fingerprint = None
     db_session.flush()
     return row
 
@@ -269,6 +273,8 @@ def confirm_delegation(db_session, *, company_id: int, connection_id: int):
     _operator_credentials_from_environment(connection.operator_cuit, connection.environment)
     connection.delegation_confirmed_at = datetime.utcnow()
     connection.status = "ready"
+    connection.last_successful_test_at = None
+    connection.last_successful_test_fingerprint = None
     db_session.flush()
     return connection
 
@@ -348,6 +354,7 @@ def get_production_authorization_status(*, company_id: int) -> dict:
         "production_point_of_sale": False,
         "delegation_confirmed": False,
         "wsaa_ticket_valid": False,
+        "wsfev1_test_passed": False,
         "no_pending_attempts": True,
     }
     certificate_summary = None
@@ -399,6 +406,18 @@ def get_production_authorization_status(*, company_id: int) -> dict:
                     "not_after": credential.certificate_not_after.isoformat() if credential.certificate_not_after else None,
                     "source": "company",
                 }
+    tested_fingerprint = (
+        connection.last_successful_test_fingerprint
+        if connection is not None else None
+    )
+    requirements["wsfev1_test_passed"] = bool(
+        connection is not None
+        and connection.last_successful_test_at is not None
+        and tested_fingerprint
+        and certificate_summary
+        and certificate_summary.get("fingerprint") == tested_fingerprint
+    )
+
     return {
         "company_id": company.id,
         "company_name": company.name,
@@ -469,8 +488,11 @@ def set_production_authorization(db_session, *, company_id: int, authorized_by_u
 
 
 def select_connection(db_session, *, company_id: int, connection_id: int):
-    """Select the ready profile used for new fiscal operations without deleting any profile."""
-    from app import Company, FiscalConnection, FiscalDocument
+    """Select a tested fiscal profile. Production may be selected before its
+    company authorization, but only after a successful read-only WSFEv1 test.
+    Invoice issuance remains blocked by resolve_connection(require_ready=True).
+    """
+    from app import Company, FiscalConnection, FiscalDocument, FiscalAuthTicket
 
     locked_company = (
         db_session.query(Company)
@@ -480,9 +502,39 @@ def select_connection(db_session, *, company_id: int, connection_id: int):
     )
     if locked_company is None:
         raise FiscalTenantError("Empresa inexistente.")
+
     company, target = resolve_connection(
-        company_id=company_id, connection_id=connection_id, require_ready=True
+        company_id=company_id, connection_id=connection_id, require_ready=False
     )
+    preauthorization_probe = (
+        target.environment == "produccion"
+        and not bool(getattr(company, "fiscal_production_enabled", False))
+    )
+    if target.environment == "produccion":
+        if target.status != "ready":
+            raise FiscalConfigurationError("El perfil ARCA todavía no está listo.")
+        if not preauthorization_probe:
+            resolve_connection(
+                company_id=company_id, connection_id=connection_id, require_ready=True
+            )
+        credentials = load_credentials(
+            company_id=company_id,
+            connection_id=connection_id,
+            allow_pre_authorization_probe=preauthorization_probe,
+        )
+        if (
+            not target.last_successful_test_at
+            or not target.last_successful_test_fingerprint
+            or target.last_successful_test_fingerprint != credentials.get("fingerprint")
+        ):
+            raise FiscalConfigurationError(
+                "Antes de seleccionar producción, ejecutá y aprobá la prueba WSAA/WSFEv1 con el certificado vigente."
+            )
+    else:
+        resolve_connection(
+            company_id=company_id, connection_id=connection_id, require_ready=True
+        )
+
     profiles = (
         FiscalConnection.query.filter_by(company_id=company.id)
         .populate_existing()
@@ -502,7 +554,7 @@ def select_connection(db_session, *, company_id: int, connection_id: int):
         raise FiscalConfigurationError(
             "No se puede cambiar el perfil activo mientras exista un comprobante pendiente o indeterminado para esta CUIT y ambiente. Primero conciliá ese intento con ARCA."
         )
-    from app import FiscalAuthTicket
+
     active_ticket = FiscalAuthTicket.query.filter_by(
         company_id=company.id,
         connection_id=target.id,
@@ -513,9 +565,8 @@ def select_connection(db_session, *, company_id: int, connection_id: int):
         raise FiscalConfigurationError(
             "Antes de seleccionar este perfil, probá su conexión WSAA/WSFEv1 y verificá que ARCA devuelva un ticket vigente."
         )
-    # Drop the previous partial-unique-index entry before setting the new
-    # selected profile. Flushing both phases avoids transient unique violations
-    # when the target row sorts before the previously selected row by primary key.
+
+    # Clear the prior partial-unique-index entry before setting the new row.
     for profile in profiles:
         if profile.is_selected and profile.id != target.id:
             profile.is_selected = False
@@ -524,7 +575,8 @@ def select_connection(db_session, *, company_id: int, connection_id: int):
     db_session.flush()
     return target
 
-def load_credentials(*, company_id: int, connection_id: int):
+
+def load_credentials(*, company_id: int, connection_id: int, allow_pre_authorization_probe: bool = False):
     from app import Company, FiscalConnection, FiscalCredential
 
     company = Company.query.filter_by(id=company_id).first()
@@ -534,7 +586,9 @@ def load_credentials(*, company_id: int, connection_id: int):
     if connection.environment == "produccion":
         if not _production_enabled():
             raise FiscalCredentialError("La protección global de producción fiscal está desactivada.")
-        if company is None or not bool(getattr(company, "fiscal_production_enabled", False)):
+        if company is None:
+            raise FiscalCredentialError("Empresa inexistente para el perfil fiscal.")
+        if not bool(getattr(company, "fiscal_production_enabled", False)) and not allow_pre_authorization_probe:
             raise FiscalCredentialError("La emisión fiscal productiva no está habilitada para esta empresa.")
     if connection.mode == "delegated":
         # Central operator material is fetched only into process memory from
@@ -557,6 +611,7 @@ def load_credentials(*, company_id: int, connection_id: int):
 def get_or_refresh_ticket(
     db_session, *, company_id: int, connection, credentials: dict,
     wsaa_client, service_name: str | None = None,
+    allow_pre_authorization_probe: bool = False,
 ):
     """Return a cached WSAA ticket for one ARCA service without mutating the connection.
 
@@ -570,7 +625,9 @@ def get_or_refresh_ticket(
     if connection.environment == "produccion":
         if not _production_enabled():
             raise FiscalConfigurationError("La protección global de producción fiscal está desactivada.")
-        if company is None or not bool(getattr(company, "fiscal_production_enabled", False)):
+        if company is None:
+            raise FiscalConfigurationError("Empresa inexistente para el perfil fiscal.")
+        if not bool(getattr(company, "fiscal_production_enabled", False)) and not allow_pre_authorization_probe:
             raise FiscalConfigurationError("La emisión fiscal productiva no está habilitada para esta empresa.")
 
     selected_service = str(service_name or connection.service_name or "").strip().lower()
