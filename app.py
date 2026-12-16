@@ -1498,6 +1498,8 @@ class FiscalAuthTicket(db.Model):
     encrypted_sign = db.Column(db.LargeBinary, nullable=False)
     key_version = db.Column(db.String(40), nullable=False)
     expires_at = db.Column(db.DateTime, nullable=False)
+    # Prevent returning a WSAA ticket minted with a previous certificate.
+    certificate_fingerprint = db.Column(db.String(128))
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
 
