@@ -2,8 +2,8 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "20261215_04_fiscal_preflight_test"
-down_revision = "20261215_03_fiscal_auth_integrity"
+revision = "20261215_04_fiscal_preflight"
+down_revision = "20261215_03_fiscal_authfix"
 branch_labels = None
 depends_on = None
 
