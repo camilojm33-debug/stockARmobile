@@ -14,7 +14,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from .exceptions import FiscalCredentialError, FiscalTransportError
+from .exceptions import FiscalAuthorizationError, FiscalCredentialError, FiscalTransportError
 
 
 WSAA_ENDPOINTS = {
@@ -156,18 +156,69 @@ class WSAAClient:
             "SOAPAction": '""',
             "User-Agent": "StockArMobile-ARCA-Gateway/1.0",
         }
+        environment_key = (environment or "").strip().lower()
+        service_key = (service or "").strip().lower()
         try:
             response = self.session.post(endpoint, data=payload, headers=headers, timeout=self.timeout)
-            response.raise_for_status()
-            outer = ET.fromstring(response.content)
+        except requests.Timeout as exc:
+            raise FiscalTransportError(
+                f"Se agotó el tiempo de espera al contactar WSAA para el servicio "
+                f"'{service_key}' en {environment_key}."
+            ) from exc
+        except requests.SSLError as exc:
+            raise FiscalTransportError(
+                f"Falló la negociación TLS con WSAA para el servicio "
+                f"'{service_key}' en {environment_key}."
+            ) from exc
+        except requests.ConnectionError as exc:
+            raise FiscalTransportError(
+                f"No se pudo establecer la conexión de red con WSAA para el servicio "
+                f"'{service_key}' en {environment_key}. Revisá la disponibilidad del endpoint."
+            ) from exc
         except requests.RequestException as exc:
-            raise FiscalTransportError("No se pudo contactar WSAA. No se guardó ni registró el contenido de la solicitud.") from exc
+            raise FiscalTransportError(
+                f"Falló la solicitud HTTPS a WSAA para el servicio "
+                f"'{service_key}' en {environment_key}."
+            ) from exc
+
+        status_code = int(getattr(response, "status_code", 200) or 200)
+        try:
+            # ARCA can return a SOAP Fault with a non-2xx HTTP status.
+            # Parse the SOAP body before classifying the HTTP status so the
+            # operator sees the actual rejection instead of a false
+            # "could not contact WSAA" diagnosis. Never persist or log the body.
+            outer = ET.fromstring(response.content)
         except ET.ParseError as exc:
-            raise FiscalTransportError("WSAA devolvió una respuesta XML inválida.") from exc
+            if status_code >= 400:
+                raise FiscalTransportError(
+                    f"WSAA respondió HTTP {status_code} al solicitar el ticket "
+                    f"'{service_key}' en {environment_key}; la respuesta no contenía "
+                    "un diagnóstico SOAP legible."
+                ) from exc
+            raise FiscalTransportError(
+                f"WSAA devolvió una respuesta XML inválida para el servicio "
+                f"'{service_key}' en {environment_key}."
+            ) from exc
 
         fault = _find_text(outer, "faultstring") or _find_text(outer, "Text")
         if fault:
-            raise FiscalTransportError(f"WSAA rechazó la autenticación: {fault[:300]}")
+            guidance = ""
+            if service_key == "wsfex":
+                guidance = (
+                    " Verificá que el certificado esté asociado en ARCA al servicio "
+                    "'Factura Electrónica de exportación' (service 'wsfex') para el "
+                    "mismo ambiente; en modalidad delegada, la autorización debe "
+                    "incluir la CUIT emisora."
+                )
+            raise FiscalAuthorizationError(
+                f"WSAA rechazó el ticket para el servicio '{service_key}' "
+                f"en {environment_key}: {fault[:300]}.{guidance}"
+            )
+        if status_code >= 400:
+            raise FiscalTransportError(
+                f"WSAA respondió HTTP {status_code} al solicitar el ticket "
+                f"'{service_key}' en {environment_key}."
+            )
         result_xml = _find_text(outer, "loginCmsReturn")
         if not result_xml:
             raise FiscalTransportError("WSAA no devolvió loginCmsReturn.")

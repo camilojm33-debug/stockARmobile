@@ -17,6 +17,7 @@ from services.fiscal.exceptions import (
     FiscalConfigurationError,
     FiscalCredentialError,
     FiscalAuthorizationError,
+    FiscalTransportError,
 )
 from services.fiscal.wsaa_client import WSAAClient, build_tra, sign_tra_cms
 from services.fiscal.wsfev1_client import WSFEv1Client, validate_invoice_request
@@ -264,6 +265,82 @@ def test_wsaa_login_uses_official_empty_soap_action_and_returns_ticket():
     cms_b64 = request_xml.findtext(".//{http://wsaa.view.sua.dvadac.desein.afip.gov}in0")
     assert cms_b64
     assert pkcs7.load_der_pkcs7_certificates(base64.b64decode(cms_b64))
+
+
+def test_wsaa_tra_uses_the_official_wsfex_service_name():
+    request_xml = ET.fromstring(build_tra("wsfex"))
+    assert request_xml.findtext("service") == "wsfex"
+
+
+def test_wsaa_login_surfaces_wsfex_soap_fault_even_when_http_status_is_500(monkeypatch):
+    from types import SimpleNamespace
+
+    from services.fiscal import wsaa_client
+
+    monkeypatch.setattr(wsaa_client, "sign_tra_cms", lambda *_args: b"synthetic-cms")
+    fault = (
+        b'<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">'
+        b"<soap:Body><soap:Fault><faultcode>soap:Server</faultcode>"
+        b"<faultstring>Computador no autorizado para acceder al servicio</faultstring>"
+        b"</soap:Fault></soap:Body></soap:Envelope>"
+    )
+
+    class Session:
+        def post(self, _url, **_kwargs):
+            return SimpleNamespace(status_code=500, content=fault)
+
+    with pytest.raises(FiscalAuthorizationError) as error:
+        WSAAClient(session=Session()).login(
+            certificate_pem=b"certificate",
+            private_key_pem=b"private-key",
+            environment="homologacion",
+            service="wsfex",
+        )
+
+    message = str(error.value)
+    assert "Computador no autorizado" in message
+    assert "wsfex" in message
+    assert "Factura Electrónica de exportación" in message
+
+
+def test_wsaa_login_reports_http_status_when_gateway_returns_non_soap_error(monkeypatch):
+    from types import SimpleNamespace
+
+    from services.fiscal import wsaa_client
+
+    monkeypatch.setattr(wsaa_client, "sign_tra_cms", lambda *_args: b"synthetic-cms")
+
+    class Session:
+        def post(self, _url, **_kwargs):
+            return SimpleNamespace(status_code=503, content=b"upstream unavailable")
+
+    with pytest.raises(FiscalTransportError, match="HTTP 503"):
+        WSAAClient(session=Session()).login(
+            certificate_pem=b"certificate",
+            private_key_pem=b"private-key",
+            environment="homologacion",
+            service="wsfex",
+        )
+
+
+def test_wsaa_login_reports_timeout_separately_from_authorization_failure(monkeypatch):
+    import requests
+
+    from services.fiscal import wsaa_client
+
+    monkeypatch.setattr(wsaa_client, "sign_tra_cms", lambda *_args: b"synthetic-cms")
+
+    class Session:
+        def post(self, _url, **_kwargs):
+            raise requests.Timeout("synthetic timeout")
+
+    with pytest.raises(FiscalTransportError, match="tiempo de espera.*wsfex.*homologacion"):
+        WSAAClient(session=Session()).login(
+            certificate_pem=b"certificate",
+            private_key_pem=b"private-key",
+            environment="homologacion",
+            service="wsfex",
+        )
 
 
 def _valid_invoice_payload():
