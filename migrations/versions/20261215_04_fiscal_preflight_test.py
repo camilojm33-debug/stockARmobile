@@ -20,6 +20,13 @@ def upgrade():
         if "last_successful_test_fingerprint" not in existing:
             batch.add_column(sa.Column("last_successful_test_fingerprint", sa.String(length=128), nullable=True))
 
+    inspector = sa.inspect(bind)
+    if inspector.has_table("fiscal_auth_tickets"):
+        ticket_columns = {column["name"] for column in inspector.get_columns("fiscal_auth_tickets")}
+        with op.batch_alter_table("fiscal_auth_tickets") as batch:
+            if "certificate_fingerprint" not in ticket_columns:
+                batch.add_column(sa.Column("certificate_fingerprint", sa.String(length=128), nullable=True))
+
 
 def downgrade():
     # Retain successful verification evidence during rollback to avoid erasing
