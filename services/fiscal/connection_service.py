@@ -525,7 +525,9 @@ def get_production_authorization_status(*, company_id: int) -> dict:
         export_readiness = {
             "wsfex_ticket_valid": export_ticket_valid,
             "export_point_of_sale_ready": bool(export_point_readiness["ready"]),
-            "ready": bool(export_ticket_valid and export_point_readiness["ready"]),
+            "configuration_ready": bool(export_ticket_valid and export_point_readiness["ready"]),
+            "wsfex_test_passed": False,
+            "ready": False,
             "point_of_sale": export_point_readiness,
         }
 
