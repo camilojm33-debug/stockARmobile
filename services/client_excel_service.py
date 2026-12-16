@@ -453,8 +453,16 @@ def resolve_existing(record, lookups):
 
 
 def apply_record(client, record, *, actor_user_id=None):
+    fiscal_fields = {
+        "fiscal_legal_name", "fiscal_doc_type",
+        "fiscal_doc_number", "fiscal_iva_condition_id",
+    }
     for field in IMPORT_FIELDS:
         if field in {"id", "whatsapp_marketing_consent", "whatsapp_marketing_consent_evidence"}:
+            continue
+        # Older spreadsheets and blank fiscal cells must not erase a
+        # previously verified fiscal identity on an existing customer.
+        if field in fiscal_fields and record.get(field) is None:
             continue
         setattr(client, field, record[field])
     from services.whatsapp_consent_service import record_whatsapp_consent
