@@ -662,7 +662,12 @@ def get_or_refresh_ticket(
         environment=connection.environment,
         service_name=selected_service,
     ).with_for_update().first()
-    if ticket and ticket.expires_at > now + timedelta(minutes=5):
+    current_fingerprint = credentials.get("fingerprint")
+    if (
+        ticket
+        and ticket.expires_at > now + timedelta(minutes=5)
+        and ticket.certificate_fingerprint == current_fingerprint
+    ):
         return {
             "token": decrypt_secret(ticket.encrypted_token, ticket.key_version).decode("utf-8"),
             "sign": decrypt_secret(ticket.encrypted_sign, ticket.key_version).decode("utf-8"),
@@ -689,6 +694,7 @@ def get_or_refresh_ticket(
             encrypted_sign=sign_cipher,
             key_version=version_a,
             expires_at=fresh["expires_at"],
+            certificate_fingerprint=current_fingerprint,
         )
         db_session.add(ticket)
     else:
@@ -696,6 +702,7 @@ def get_or_refresh_ticket(
         ticket.encrypted_sign = sign_cipher
         ticket.key_version = version_a
         ticket.expires_at = fresh["expires_at"]
+        ticket.certificate_fingerprint = current_fingerprint
         ticket.created_at = now
     db_session.flush()
     return fresh
