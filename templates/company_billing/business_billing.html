@@ -1096,6 +1096,7 @@
         }
         select.value = selectedBranchId;
         select.disabled = !point.active;
+        mapping.appendChild(select);
         if (selectedBranchId && !hasActiveBranchAssignment) {
           const warning = document.createElement("div");
           warning.className = "small text-warning mt-1";
@@ -1120,7 +1121,6 @@
             select.disabled = !point.active;
           }
         });
-        mapping.appendChild(select);
         row.append(number, status, mapping);
         body.appendChild(row);
       });
