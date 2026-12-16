@@ -331,8 +331,8 @@ def resolve_connection(*, company_id: int, connection_id: int | None = None, req
 def get_production_authorization_status(*, company_id: int) -> dict:
     """Fail-closed preflight using only the selected production profile.
 
-    A live WSAA ticket is required. This is not a substitute for an explicit
-    WSFEv1 connectivity test, which remains an operational validation.
+    The preflight requires a live WSAA ticket and a successful read-only WSFEv1
+    test bound to the currently configured certificate fingerprint.
     """
     from app import Company, FiscalConnection, FiscalCredential, FiscalDocument, FiscalPointOfSale, FiscalAuthTicket
 
