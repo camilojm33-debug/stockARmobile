@@ -63,16 +63,18 @@ SUBSCRIPTION_STATUS_OPTIONS = [
 
 # Acciones de UI permitidas por estado para evitar botones invalidos.
 SUBSCRIPTION_UI_ACTIONS = {
-    "active": {"modify", "suspend", "cancel"},
-    "scheduled": {"modify", "suspend", "cancel"},
-    "trial": {"modify", "suspend", "cancel"},
+    "active": {"modify", "suspend", "cancel", "renew_manual", "renew_mercadopago"},
+    "scheduled": {"modify", "suspend", "cancel", "renew_manual", "renew_mercadopago"},
+    "trial": {"modify", "suspend", "cancel", "renew_manual", "renew_mercadopago"},
     "pending": {"modify", "suspend", "cancel"},
     "pending_payment": {"modify", "cancel"},
     "pending_confirmation": {"modify", "cancel"},
-    "suspended": {"reactivate"},
-    "expired": {"renew_now"},
-    "cancelled": {"reactivate", "renew_now"},
-    "trial_expired": {"renew_now"},
+    "suspended": {"modify", "reactivate", "renew_manual", "renew_mercadopago"},
+    # An expired canonical subscription may still retain an active provider
+    # contract; SuperAdmin must be able to cancel that recurring authorization.
+    "expired": {"modify", "cancel", "renew_manual", "renew_mercadopago"},
+    "cancelled": {"modify", "reactivate", "renew_manual", "renew_mercadopago"},
+    "trial_expired": {"modify", "renew_manual", "renew_mercadopago"},
 }
 
 CRM_LEAD_STATUSES = {"nuevo", "contactado", "propuesta", "ganado", "perdido"}
@@ -5592,13 +5594,10 @@ def subscriptions_panel():
             company=current_company,
             now=now_ref,
         )
-        if current_effective_status not in {
-            SubscriptionService.STATE_EXPIRED,
-            SubscriptionService.STATE_TRIAL_EXPIRED,
-            SubscriptionService.STATE_CANCELLED,
-            SubscriptionService.STATE_SUSPENDED,
-        }:
-            current_subscription_id_by_company[company_id] = current.id
+        # Keep a canonical row even when it is expired/cancelled/suspended.
+        # This marks older rows as historical and only exposes renewal actions
+        # for the latest subscription belonging to the company.
+        current_subscription_id_by_company[company_id] = current.id
 
     filtered_rows.sort(
         key=lambda sub: (
@@ -5660,18 +5659,49 @@ def subscriptions_panel():
     if selected_company is not None:
         selected_company_has_subscription = Subscription.query.filter_by(company_id=selected_company.id).first() is not None
     plans = Plan.query.filter(Plan.active.is_(True)).order_by(Plan.price.asc()).all()
+    from services.billing_service import BillingService
+
     subscription_actions = {
         sub.id: (
             _allowed_ui_actions_for_status(effective_status_by_id.get(sub.id, sub.status))
-            if current_subscription_id_by_company.get(sub.company_id) in {None, sub.id}
+            if current_subscription_id_by_company.get(sub.company_id) == sub.id
             else set()
         )
         for sub in subscriptions
     }
+    renewal_mode_by_id = {}
+    subscription_revision_by_id = {}
+    for sub in subscriptions:
+        metadata = SubscriptionService._metadata_dict(sub)
+        preapproval_id = str(
+            metadata.get("mercadopago_preapproval_id")
+            or getattr(sub, "mercadopago_subscription_id", "")
+            or ""
+        ).strip()
+        provider_status = str(metadata.get("mercadopago_status") or "").strip().lower()
+        if metadata.get("manual_renewal_mode") and preapproval_id and provider_status == "paused":
+            renewal_mode_by_id[sub.id] = "Manual · Mercado Pago pausada"
+        elif metadata.get("manual_renewal_mode"):
+            renewal_mode_by_id[sub.id] = "Manual"
+        elif sub.renewal_enabled and preapproval_id and provider_status == "authorized":
+            renewal_mode_by_id[sub.id] = "Mercado Pago · Automática"
+        elif preapproval_id and provider_status == "paused":
+            renewal_mode_by_id[sub.id] = "Mercado Pago · Pausada"
+        elif preapproval_id and provider_status in {"pending", "in_process"}:
+            renewal_mode_by_id[sub.id] = "Mercado Pago · Pendiente"
+        elif sub.renewal_enabled:
+            renewal_mode_by_id[sub.id] = "Automática · Verificar contrato"
+        else:
+            renewal_mode_by_id[sub.id] = "Manual"
+        subscription_revision_by_id[sub.id] = BillingService._subscription_action_key(
+            "renewal-revision", sub, current_user.id
+        )
     return render_template(
         "saas/subscriptions.html",
         subscriptions=subscriptions,
         subscription_actions=subscription_actions,
+        renewal_mode_by_id=renewal_mode_by_id,
+        subscription_revision_by_id=subscription_revision_by_id,
         effective_status_by_id=effective_status_by_id,
         current_subscription_id_by_company=current_subscription_id_by_company,
         start_display_by_id=start_display_by_id,
@@ -6104,6 +6134,10 @@ def subscriptions_action(subscription_id):
     if not _require_superadmin_step_up():
         return _redirect_back("saas.subscriptions_panel")
     action = (request.form.get("action") or "").strip().lower()
+    # Backwards compatibility for already-open admin pages using the old name.
+    if action == "renew_now":
+        action = "renew_manual"
+    manual_provider_paused = False
     status_before = SubscriptionService.get_effective_subscription_status(subscription, company=subscription.company)
 
     if not _action_allowed_for_status(status_before, action):
@@ -6112,6 +6146,16 @@ def subscriptions_action(subscription_id):
 
     try:
         from services.billing_service import BillingService
+
+        submitted_revision = (request.form.get("subscription_revision") or "").strip()
+        current_revision = BillingService._subscription_action_key(
+            "renewal-revision", subscription, current_user.id
+        )
+        if action in {"renew_manual", "renew_mercadopago"} and submitted_revision and submitted_revision != current_revision:
+            raise RuntimeError(
+                "La suscripción cambió desde que abriste esta acción. Actualizá la pantalla y volvé a intentarlo."
+            )
+
         if action == "cancel":
             BillingService.cancel_subscription(
                 db.session,
@@ -6122,29 +6166,53 @@ def subscriptions_action(subscription_id):
                 actor_role=current_user.role,
             )
         elif action == "reactivate":
-            BillingService.reactivate_subscription(
-                db.session,
-                subscription=subscription,
-                user_id=current_user.id,
-                origin="superadmin",
-                actor_role=current_user.role,
-            )
-            reactivation_url = str(
-                SubscriptionService._metadata_dict(subscription).get("mercadopago_reactivation_init_point") or ""
+            metadata = SubscriptionService._metadata_dict(subscription)
+            preapproval_id = str(
+                metadata.get("mercadopago_preapproval_id")
+                or getattr(subscription, "mercadopago_subscription_id", "")
+                or ""
             ).strip()
-            if reactivation_url:
-                parsed = urlparse(reactivation_url)
-                host = (parsed.hostname or "").lower()
-                if parsed.scheme != "https" or not (
-                    host == "mercadopago.com"
-                    or host.endswith(".mercadopago.com")
-                    or host == "mercadopago.com.ar"
-                    or host.endswith(".mercadopago.com.ar")
-                ):
-                    raise RuntimeError("Mercado Pago no devolvió un enlace de autorización confiable.")
-                db.session.commit()
-                flash("Se generó una autorización pendiente de Mercado Pago; completá el flujo para terminar la reactivación.", "warning")
-                return redirect(reactivation_url)
+            if preapproval_id:
+                BillingService.reactivate_subscription(
+                    db.session,
+                    subscription=subscription,
+                    user_id=current_user.id,
+                    origin="superadmin",
+                    actor_role=current_user.role,
+                )
+                reactivation_url = str(
+                    SubscriptionService._metadata_dict(subscription).get("mercadopago_reactivation_init_point") or ""
+                ).strip()
+                if reactivation_url:
+                    parsed = urlparse(reactivation_url)
+                    host = (parsed.hostname or "").lower()
+                    if parsed.scheme != "https" or not (
+                        host == "mercadopago.com"
+                        or host.endswith(".mercadopago.com")
+                        or host == "mercadopago.com.ar"
+                        or host.endswith(".mercadopago.com.ar")
+                    ):
+                        raise RuntimeError("Mercado Pago no devolvió un enlace de autorización confiable.")
+                    db.session.commit()
+                    flash("Se generó una autorización pendiente de Mercado Pago; completá el flujo para terminar la reactivación.", "warning")
+                    return redirect(reactivation_url)
+            else:
+                # Legacy local-only reactivation remains manual and never
+                # enables automatic billing without a provider authorization.
+                SubscriptionService.run_command(
+                    db.session,
+                    SubscriptionService.ReactivateSubscriptionCommand(
+                        company_id=subscription.company_id,
+                        subscription_id=subscription.id,
+                        actor_user_id=current_user.id,
+                        actor_role=current_user.role,
+                        origin="superadmin",
+                        idempotency_key=BillingService._subscription_action_key(
+                            "reactivate-manual", subscription, current_user.id
+                        ),
+                        renewal_enabled=False,
+                    ),
+                )
         elif action == "suspend":
             BillingService.suspend_subscription(
                 db.session,
@@ -6170,32 +6238,48 @@ def subscriptions_action(subscription_id):
                     days=days,
                 ),
             )
-        elif action == "renew_now":
-            metadata = SubscriptionService._metadata_dict(subscription)
-            preapproval_id = str(metadata.get("mercadopago_preapproval_id") or "").strip()
-            if preapproval_id and not SubscriptionService.is_manual_subscription(subscription):
+        elif action == "renew_manual":
+            manual_provider_paused = BillingService.renew_manually(
+                db.session,
+                subscription=subscription,
+                user_id=current_user.id,
+                origin="superadmin",
+                actor_role=current_user.role,
+                payment_method=request.form.get("manual_payment_method") or "other",
+                payment_reference=request.form.get("manual_payment_reference"),
+                note=request.form.get("manual_note"),
+            )
+        elif action == "renew_mercadopago":
+            BillingService.reactivate_subscription(
+                db.session,
+                subscription=subscription,
+                user_id=current_user.id,
+                origin="superadmin",
+                actor_role=current_user.role,
+            )
+            reactivation_url = str(
+                SubscriptionService._metadata_dict(subscription).get("mercadopago_reactivation_init_point") or ""
+            ).strip()
+            if reactivation_url:
+                parsed = urlparse(reactivation_url)
+                host = (parsed.hostname or "").lower()
+                if parsed.scheme != "https" or not (
+                    host == "mercadopago.com"
+                    or host.endswith(".mercadopago.com")
+                    or host == "mercadopago.com.ar"
+                    or host.endswith(".mercadopago.com.ar")
+                ):
+                    raise RuntimeError("Mercado Pago no devolvió un enlace de autorización confiable.")
+                db.session.commit()
                 flash(
-                    "Esta suscripción está vinculada a Mercado Pago. Usá Reactivar para comprobar el contrato "
-                    "y, si hace falta, completar una nueva autorización; no se puede renovarla manualmente.",
+                    "La autorización de Mercado Pago está pendiente. El cliente debe completar el checkout para activar los débitos automáticos.",
                     "warning",
                 )
-                return _redirect_back("saas.subscriptions_panel")
-            SubscriptionService.run_command(
-                db.session,
-                SubscriptionService.RenewSubscriptionCommand(
-                    company_id=subscription.company_id,
-                    subscription_id=subscription.id,
-                    actor_user_id=current_user.id,
-                    actor_role=current_user.role,
-                    origin="superadmin",
-                    ip_address=request.remote_addr,
-                    renewal_enabled=False,
-                    idempotency_key=(
-                        f"saas-action-renew:{subscription.company_id}:{subscription.id}:"
-                        f"{subscription.status}:{subscription.next_billing_date.isoformat() if subscription.next_billing_date else 'none'}"
-                    ),
-                ),
-            )
+                return redirect(reactivation_url)
+            if not (subscription.renewal_enabled and subscription.auto_renew):
+                raise RuntimeError(
+                    "Mercado Pago todavía no confirmó la autorización. No se habilitó la renovación automática."
+                )
         elif action == "delete":
             SubscriptionService.run_command(
                 db.session,
@@ -6231,7 +6315,10 @@ def subscriptions_action(subscription_id):
             status_before,
             exc,
         )
-        flash("No se pudo ejecutar la acción de suscripción.", "danger")
+        if action in {"renew_manual", "renew_mercadopago"} and isinstance(exc, RuntimeError):
+            flash(str(exc), "warning")
+        else:
+            flash("No se pudo ejecutar la acción de suscripción.", "danger")
         return _redirect_back("saas.subscriptions_panel")
 
     if action == "cancel":
@@ -6240,8 +6327,16 @@ def subscriptions_action(subscription_id):
         flash("Suscripción suspendida.", "success")
     elif action == "reactivate":
         flash("Suscripción reactivada.", "success")
-    elif action == "renew_now":
-        flash("Suscripción renovada.", "success")
+    elif action == "renew_manual":
+        if manual_provider_paused:
+            flash(
+                "Suscripción renovada. El contrato de Mercado Pago quedó pausado; la próxima renovación será manual.",
+                "success",
+            )
+        else:
+            flash("Suscripción renovada. Modalidad manual registrada.", "success")
+    elif action == "renew_mercadopago":
+        flash("Renovación automática confirmada por Mercado Pago.", "success")
     else:
         flash("Acción ejecutada correctamente.", "success")
     return _redirect_back("saas.subscriptions_panel")

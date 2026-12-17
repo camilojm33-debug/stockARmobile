@@ -49,6 +49,7 @@ class CancelSubscriptionCommand(SubscriptionCommandBase):
 @dataclass
 class ReactivateSubscriptionCommand(SubscriptionCommandBase):
     subscription_id: int | None = None
+    renewal_enabled: bool = True
 
 
 @dataclass
@@ -273,7 +274,7 @@ class SubscriptionService:
         managed_by = (str(data.get("managed_by") or "").strip().lower())
         if managed_by in {"admin", "superadmin", "manual"}:
             return True
-        return bool(data.get("is_manual"))
+        return bool(data.get("is_manual") or data.get("manual_renewal_mode"))
 
     @staticmethod
     def _is_open_status(status):
@@ -734,8 +735,14 @@ class SubscriptionService:
             SubscriptionService._transition(subscription, SubscriptionService.STATE_ACTIVE, reason="reactivate")
 
         subscription.cancel_at_period_end = False
-        subscription.renewal_enabled = True
-        subscription.auto_renew = True
+        renewal_enabled = bool(command.renewal_enabled)
+        subscription.renewal_enabled = renewal_enabled
+        subscription.auto_renew = renewal_enabled
+        if not renewal_enabled:
+            SubscriptionService._set_metadata(
+                subscription,
+                {"manual_renewal_mode": True},
+            )
         return CommandResult(
             command_name="ReactivateSubscriptionCommand",
             subscription_id=subscription.id,

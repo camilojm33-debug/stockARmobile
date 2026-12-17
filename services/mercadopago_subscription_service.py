@@ -349,6 +349,10 @@ class MercadoPagoSubscriptionService:
                 SubscriptionService._set_metadata(subscription, metadata)
 
         if status == "authorized":
+            # The verified provider authorization converts a previously manual
+            # renewal flow back to recurring Mercado Pago billing.
+            metadata["manual_renewal_mode"] = False
+            metadata["manual_renewal_converted_to_mercadopago_at"] = datetime.now(timezone.utc).isoformat()
             if subscription.status not in {SubscriptionService.STATE_ACTIVE, SubscriptionService.STATE_SCHEDULED}:
                 SubscriptionService._transition(
                     subscription,

@@ -995,6 +995,11 @@ def test_superadmin_subscriptions_actions_visibility_and_flows():
     assert 'data-action="cancel"' in active_block.group(0)
     assert 'data-action="reactivate"' not in active_block.group(0)
     assert 'data-action="renew_now"' not in active_block.group(0)
+    assert 'data-action="renew_manual"' in active_block.group(0)
+    assert 'data-action="renew_mercadopago"' in active_block.group(0)
+    assert "Renovar manualmente" in html
+    assert "Derivar a Mercado Pago" in html
+    assert "manual_payment_method" in html
 
     suspended_block = re.search(rf'id="subActions{suspended_id}".*?</div>', html, re.DOTALL)
     assert suspended_block is not None
@@ -1090,7 +1095,7 @@ def test_superadmin_subscriptions_actions_visibility_and_flows():
 
     cancel_resp = client.post(
         f"/superadmin/subscriptions/{active_id}/action",
-        data={"action": "cancel"},
+        data={"action": "cancel", "step_up_password": "admin123"},
         follow_redirects=True,
     )
     assert cancel_resp.status_code == 200

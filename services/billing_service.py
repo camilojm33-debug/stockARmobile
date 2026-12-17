@@ -246,6 +246,165 @@ class BillingService:
         return f"data:image/png;base64,{encoded}"
 
     @staticmethod
+    def renew_manually(
+        db_session, *, subscription, user_id: int | None = None,
+        origin: str = "superadmin", actor_role: str | None = None,
+        payment_method: str = "other", payment_reference: str | None = None,
+        note: str | None = None,
+    ) -> bool:
+        """Grant one local period and pause, rather than destroy, an MP contract.
+
+        A recurring authorization is verified and paused before local access is
+        extended. A failed pause or unresolved payment leaves the local period
+        untouched. The previous preapproval remains linked for later reuse.
+        """
+        from app import Payment, utcnow
+
+        metadata = SubscriptionService._metadata_dict(subscription)
+        payment_method = str(payment_method or "").strip().lower()
+        allowed_methods = {"cash", "bank_transfer", "other", "complimentary"}
+        if payment_method not in allowed_methods:
+            raise RuntimeError("Seleccioná un medio válido para registrar la renovación manual.")
+
+        # Refuse to renew a historical row while another subscription is
+        # operational for this tenant.
+        current = SubscriptionService.active_subscription_for_company(subscription.company_id)
+        if current is not None and current.id != subscription.id:
+            current_effective_status = SubscriptionService.get_effective_subscription_status(
+                current, company=getattr(current, "company", None)
+            )
+            current_is_operational = (
+                SubscriptionService._normalize_state(current.status) in SubscriptionService.OPEN_STATUSES
+                and current_effective_status not in {
+                    SubscriptionService.STATE_EXPIRED,
+                    SubscriptionService.STATE_TRIAL_EXPIRED,
+                    SubscriptionService.STATE_CANCELLED,
+                    SubscriptionService.STATE_SUSPENDED,
+                }
+            )
+            if current_is_operational:
+                raise RuntimeError(
+                    f"La empresa ya tiene otra suscripción operativa vigente (ID {current.id}). "
+                    "Renová esa suscripción para evitar duplicar períodos."
+                )
+
+        # Pending/authorized payments may already represent a charge in flight.
+        # Do not grant another period until those provider events are reconciled.
+        if hasattr(db_session, "query"):
+            pending_count = (
+                db_session.query(Payment)
+                .filter(
+                    Payment.company_id == subscription.company_id,
+                    Payment.subscription_id == subscription.id,
+                    Payment.status.in_(["pending", "in_process", "authorized"]),
+                )
+                .count()
+            )
+            if pending_count:
+                raise RuntimeError(
+                    "Hay un pago pendiente o en proceso asociado a esta suscripción. "
+                    "Conciliá ese pago antes de renovarla manualmente para evitar duplicaciones."
+                )
+
+        preapproval_id = str(
+            metadata.get("mercadopago_preapproval_id")
+            or getattr(subscription, "mercadopago_subscription_id", "")
+            or ""
+        ).strip()
+        if preapproval_id and not metadata.get("mercadopago_preapproval_id"):
+            SubscriptionService._set_metadata(
+                subscription,
+                {"mercadopago_preapproval_id": preapproval_id},
+            )
+            metadata["mercadopago_preapproval_id"] = preapproval_id
+        remote_status = "not_configured"
+
+        if preapproval_id:
+            mp = MercadoPagoService()
+            remote = mp.get_preapproval(preapproval_id)
+            if str(remote.get("id") or "").strip() != preapproval_id:
+                raise RuntimeError("Mercado Pago devolvió una autorización diferente a la registrada.")
+
+            remote_status = str(remote.get("status") or "").strip().lower()
+            if remote_status in {"authorized", "pending", "in_process"}:
+                paused = mp.update_preapproval(preapproval_id, {"status": "paused"})
+                if str(paused.get("id") or "").strip() != preapproval_id:
+                    raise RuntimeError("Mercado Pago devolvió una autorización diferente al pausarla.")
+                remote_status = str(paused.get("status") or "").strip().lower()
+                if remote_status != "paused":
+                    raise RuntimeError(
+                        "Mercado Pago no confirmó la pausa del cobro recurrente "
+                        f"(estado informado: {remote_status or 'desconocido'}). "
+                        "La renovación manual no fue aplicada."
+                    )
+            elif remote_status != "paused" and remote_status not in {
+                "canceled", "cancelled", "expired", "rejected"
+            }:
+                raise RuntimeError(
+                    "No se puede renovar manualmente porque Mercado Pago informó "
+                    f"un estado no reconocido: '{remote_status or 'desconocido'}'."
+                )
+
+        SubscriptionService.run_command(
+            db_session,
+            SubscriptionService.RenewSubscriptionCommand(
+                company_id=subscription.company_id,
+                subscription_id=subscription.id,
+                actor_user_id=user_id,
+                actor_role=actor_role,
+                origin=origin,
+                ip_address=None,
+                renewal_enabled=False,
+                idempotency_key=BillingService._subscription_action_key(
+                    "manual-renew", subscription, user_id
+                ),
+            ),
+        )
+
+        subscription.renewal_enabled = False
+        subscription.auto_renew = False
+        subscription.cancel_at_period_end = False
+        renewed_at = utcnow()
+        SubscriptionService._set_metadata(
+            subscription,
+            {
+                "manual_renewal_mode": True,
+                "manual_renewal_at": renewed_at.isoformat(),
+                "manual_renewal_by_user_id": user_id,
+                "manual_renewal_payment_method": payment_method,
+                "manual_renewal_payment_reference": (payment_reference or "").strip()[:160] or None,
+                "manual_renewal_note": (note or "").strip()[:255] or None,
+                "manual_renewal_provider_preapproval_id": preapproval_id or None,
+                "mercadopago_manual_pause_requested": bool(preapproval_id),
+                "mercadopago_manual_pause_status": remote_status,
+                "mercadopago_status": remote_status if preapproval_id else metadata.get("mercadopago_status"),
+                "mercadopago_reactivation_init_point": None,
+            },
+        )
+        NotificationService.record_event(
+            db_session,
+            company_id=subscription.company_id,
+            subscription_id=subscription.id,
+            event="subscription_manual_renewed",
+            detail=(
+                "Período renovado manualmente; el contrato recurrente de Mercado Pago quedó pausado."
+                if preapproval_id and remote_status == "paused"
+                else "Período renovado manualmente por administración."
+            ),
+            source=origin,
+            status=subscription.status,
+            payload={
+                "renewal_mode": "manual",
+                "payment_method": payment_method,
+                "payment_reference": (payment_reference or "").strip()[:160] or None,
+                "mercadopago_preapproval_id": preapproval_id or None,
+                "mercadopago_status": remote_status,
+            },
+            user_id=user_id,
+        )
+        return bool(preapproval_id and remote_status == "paused")
+
+    @staticmethod
     def cancel_subscription(
         db_session, *, subscription, user_id: int | None = None,
         cancel_at_period_end: bool = True,
@@ -378,164 +537,220 @@ class BillingService:
         return f"{action}:{getattr(subscription, 'company_id', 0)}:{getattr(subscription, 'id', 0)}:{user_id or 0}:{digest}"
 
     @staticmethod
-    def reactivate_subscription(
+    def _create_mercadopago_reactivation(
         db_session, *, subscription, user_id: int | None = None,
         origin: str = "portal", actor_role: str | None = None,
     ):
-        """Reactivate only after Mercado Pago confirms authorization.
+        """Create or safely resume one provider authorization for this subscription."""
+        from app import Company, Plan, User
+        from config.billing_config import load_billing_config
+        from services.mercadopago_subscription_service import MercadoPagoSubscriptionService
 
-        Pending contracts send the payer back to authorization. A canceled
-        contract gets a new preapproval and stays locally inactive until the
-        verified webhook confirms it.
-        """
+        company = db_session.get(Company, subscription.company_id)
+        plan = getattr(subscription, "plan", None) or db_session.get(Plan, subscription.plan_id)
+        if company is None or plan is None:
+            raise RuntimeError("No se pudo determinar la empresa o el plan para renovar con Mercado Pago.")
+
         metadata = SubscriptionService._metadata_dict(subscription)
-        preapproval_id = str(metadata.get("mercadopago_preapproval_id") or "").strip()
-
-        if preapproval_id:
-            mp = MercadoPagoService()
-            remote = mp.get_preapproval(preapproval_id)
-            remote_id = str(remote.get("id") or "").strip()
-            remote_status = str(remote.get("status") or "").strip().lower()
-            if remote_id != preapproval_id:
-                raise RuntimeError("Mercado Pago devolvió una autorización diferente a la registrada.")
-
-            if remote_status == "paused":
-                remote = mp.update_preapproval(preapproval_id, {"status": "authorized"})
-                if str(remote.get("id") or "").strip() != preapproval_id:
-                    raise RuntimeError("Mercado Pago devolvió una autorización diferente al reactivar.")
-                remote_status = str(remote.get("status") or "").strip().lower()
-                if remote_status != "authorized":
-                    raise RuntimeError(
-                        "Mercado Pago no confirmó la reactivación; el acceso y la renovación local no se modificaron."
-                    )
-
-            if remote_status == "authorized":
-                SubscriptionService.run_command(
-                    db_session,
-                    SubscriptionService.ReactivateSubscriptionCommand(
-                        company_id=subscription.company_id,
-                        subscription_id=subscription.id,
-                        actor_user_id=user_id,
-                        actor_role=actor_role,
-                        origin=origin,
-                        idempotency_key=BillingService._subscription_action_key("reactivate", subscription, user_id),
-                    ),
-                )
-                SubscriptionService._set_metadata(
-                    subscription,
-                    {"mercadopago_reactivation_init_point": None},
-                )
-                NotificationService.record_event(
-                    db_session,
-                    company_id=subscription.company_id,
-                    subscription_id=subscription.id,
-                    event="subscription_reactivated",
-                    detail="Renovación automática reactivada y autorización confirmada por Mercado Pago.",
-                    source=origin,
-                    status=SubscriptionService.active_subscription_for_company(subscription.company_id).status,
-                    user_id=user_id,
-                )
-                return subscription
-
-            if remote_status in {"pending", "in_process"}:
-                # Never turn local auto-renewal back on until the payer completes
-                # authorization and Mercado Pago sends the verified confirmation.
-                init_point = str(remote.get("init_point") or "").strip()
-                if not init_point:
-                    from urllib.parse import urlencode
-                    init_point = "https://www.mercadopago.com.ar/subscriptions/checkout?" + urlencode({"preapproval_id": preapproval_id})
-                SubscriptionService._set_metadata(
-                    subscription,
-                    {
-                        "mercadopago_status": remote_status,
-                        "mercadopago_reactivation_init_point": init_point,
-                    },
-                )
-                NotificationService.record_event(
-                    db_session,
-                    company_id=subscription.company_id,
-                    subscription_id=subscription.id,
-                    event="subscription_reactivation_authorization_pending",
-                    detail="La autorización de Mercado Pago sigue pendiente; no se habilitó la renovación local.",
-                    source=origin,
-                    status="pending",
-                    payload={"preapproval_id": preapproval_id, "init_point": init_point},
-                    user_id=user_id,
-                )
-                db_session.flush()
-                return subscription
-
-            if remote_status in {"cancelled", "canceled", "expired", "rejected"}:
-                from app import Company, User
-                from config.billing_config import load_billing_config
-                from services.mercadopago_subscription_service import MercadoPagoSubscriptionService
-
-                company = db_session.get(Company, subscription.company_id)
-                plan = getattr(subscription, "plan", None)
-                if company is None or plan is None:
-                    raise RuntimeError("No se pudo determinar la empresa o el plan para crear una nueva autorización.")
-                user = db_session.get(User, user_id) if user_id else None
-                payer_email = (getattr(user, "email", None) or getattr(company, "contact_email", None) or "").strip()
-                if not payer_email or "@" not in payer_email:
-                    raise RuntimeError("La empresa necesita un email válido para reactivar el cobro automático.")
-                config = load_billing_config()
-                response = MercadoPagoSubscriptionService.create(
-                    db_session=db_session,
-                    company=company,
-                    subscription=subscription,
-                    plan=plan,
-                    payer_email=payer_email,
-                    notification_url=config.notification_url,
-                    back_url=config.success_url,
-                )
-                init_point = str(response.get("init_point") or "").strip()
-                if not init_point:
-                    raise RuntimeError(
-                        "Mercado Pago creó o encontró la autorización, pero no devolvió el enlace para completarla. "
-                        "No se habilitó la renovación local."
-                    )
-                SubscriptionService._set_metadata(
-                    subscription,
-                    {"mercadopago_reactivation_init_point": init_point},
-                )
-                NotificationService.record_event(
-                    db_session,
-                    company_id=subscription.company_id,
-                    subscription_id=subscription.id,
-                    event="subscription_reactivation_authorization_pending",
-                    detail="Se generó una nueva autorización de Mercado Pago; la activación local queda pendiente del webhook.",
-                    source="portal",
-                    status="pending",
-                    payload={"preapproval_id": response.get("id"), "init_point": init_point},
-                    user_id=user_id,
-                )
-                db_session.flush()
-                return subscription
-
+        payer_email = (
+            str(metadata.get("mercadopago_payer_email") or "").strip()
+            or str(getattr(company, "contact_email", None) or "").strip()
+        )
+        # When no company contact is stored, use an account email only if that
+        # account belongs to the tenant. Never use the acting SuperAdmin's email.
+        user = db_session.get(User, user_id) if user_id else None
+        if (
+            not payer_email
+            and user is not None
+            and getattr(user, "company_id", None) == subscription.company_id
+        ):
+            payer_email = str(getattr(user, "email", None) or "").strip()
+        if not payer_email or "@" not in payer_email:
             raise RuntimeError(
-                f"No se puede reactivar la suscripción: Mercado Pago informó el estado "
-                f"'{remote_status or 'desconocido'}'."
+                "La empresa necesita un email de facturación válido para autorizar la renovación en Mercado Pago."
             )
 
-        SubscriptionService.run_command(
-            db_session,
-            SubscriptionService.ReactivateSubscriptionCommand(
-                company_id=subscription.company_id,
-                subscription_id=subscription.id,
-                actor_user_id=user_id,
-                actor_role=actor_role,
+        config = load_billing_config()
+        response = MercadoPagoSubscriptionService.create(
+            db_session=db_session,
+            company=company,
+            subscription=subscription,
+            plan=plan,
+            payer_email=payer_email,
+            notification_url=config.notification_url,
+            back_url=config.success_url,
+        )
+        response_status = str(response.get("status") or "pending").strip().lower()
+        if response_status == "authorized":
+            # Re-read the exact preapproval from Mercado Pago before enabling
+            # local automatic renewal. The recursive call now has its new ID.
+            return BillingService.reactivate_subscription(
+                db_session,
+                subscription=subscription,
+                user_id=user_id,
                 origin=origin,
-                idempotency_key=BillingService._subscription_action_key("reactivate", subscription, user_id),
-            ),
+                actor_role=actor_role,
+            )
+
+        init_point = str(response.get("init_point") or "").strip()
+        if not init_point:
+            raise RuntimeError(
+                "Mercado Pago no devolvió un enlace para completar la autorización. "
+                "La renovación automática local permanece deshabilitada."
+            )
+        SubscriptionService._set_metadata(
+            subscription,
+            {
+                "manual_renewal_mode": False,
+                "mercadopago_status": response_status,
+                "mercadopago_reactivation_init_point": init_point,
+            },
         )
         NotificationService.record_event(
             db_session,
             company_id=subscription.company_id,
             subscription_id=subscription.id,
-            event="subscription_reactivated",
-            detail="El usuario reactivó la renovación de la suscripción administrada localmente.",
+            event="subscription_reactivation_authorization_pending",
+            detail="Se generó o recuperó una autorización de Mercado Pago; la activación local espera la confirmación del proveedor.",
             source=origin,
-            status=SubscriptionService.active_subscription_for_company(subscription.company_id).status,
+            status="pending",
+            payload={
+                "preapproval_id": response.get("id"),
+                "init_point": init_point,
+                "provider_status": response_status,
+            },
             user_id=user_id,
         )
+        db_session.flush()
         return subscription
+
+    @staticmethod
+    def reactivate_subscription(
+        db_session, *, subscription, user_id: int | None = None,
+        origin: str = "portal", actor_role: str | None = None,
+    ):
+        """Enable automatic renewal only after Mercado Pago verifies authorization.
+
+        Paused contracts are resumed. Missing or terminal contracts get one
+        new authorization attempt through the idempotent subscription service.
+        Pending authorizations redirect the payer; no local auto-renew is enabled.
+        """
+        metadata = SubscriptionService._metadata_dict(subscription)
+        preapproval_id = str(
+            metadata.get("mercadopago_preapproval_id")
+            or getattr(subscription, "mercadopago_subscription_id", "")
+            or ""
+        ).strip()
+        if preapproval_id and not metadata.get("mercadopago_preapproval_id"):
+            SubscriptionService._set_metadata(
+                subscription,
+                {"mercadopago_preapproval_id": preapproval_id},
+            )
+
+        if not preapproval_id:
+            return BillingService._create_mercadopago_reactivation(
+                db_session,
+                subscription=subscription,
+                user_id=user_id,
+                origin=origin,
+                actor_role=actor_role,
+            )
+
+        mp = MercadoPagoService()
+        remote = mp.get_preapproval(preapproval_id)
+        remote_id = str(remote.get("id") or "").strip()
+        remote_status = str(remote.get("status") or "").strip().lower()
+        if remote_id != preapproval_id:
+            raise RuntimeError("Mercado Pago devolvió una autorización diferente a la registrada.")
+
+        if remote_status == "paused":
+            remote = mp.update_preapproval(preapproval_id, {"status": "authorized"})
+            if str(remote.get("id") or "").strip() != preapproval_id:
+                raise RuntimeError("Mercado Pago devolvió una autorización diferente al reactivar.")
+            remote_status = str(remote.get("status") or "").strip().lower()
+            if remote_status != "authorized":
+                raise RuntimeError(
+                    "Mercado Pago no confirmó la reactivación; el acceso y la renovación local no se modificaron."
+                )
+
+        if remote_status == "authorized":
+            SubscriptionService.run_command(
+                db_session,
+                SubscriptionService.ReactivateSubscriptionCommand(
+                    company_id=subscription.company_id,
+                    subscription_id=subscription.id,
+                    actor_user_id=user_id,
+                    actor_role=actor_role,
+                    origin=origin,
+                    idempotency_key=BillingService._subscription_action_key("reactivate", subscription, user_id),
+                ),
+            )
+            SubscriptionService._set_metadata(
+                subscription,
+                {
+                    "manual_renewal_mode": False,
+                    "mercadopago_status": "authorized",
+                    "mercadopago_reactivation_init_point": None,
+                    "manual_renewal_converted_to_mercadopago_at": __import__("datetime").datetime.now(
+                        __import__("datetime").timezone.utc
+                    ).isoformat(),
+                },
+            )
+            NotificationService.record_event(
+                db_session,
+                company_id=subscription.company_id,
+                subscription_id=subscription.id,
+                event="subscription_reactivated",
+                detail="Renovación automática habilitada después de verificar la autorización en Mercado Pago.",
+                source=origin,
+                status=SubscriptionService.active_subscription_for_company(subscription.company_id).status,
+                user_id=user_id,
+                payload={"preapproval_id": preapproval_id, "provider_status": remote_status},
+            )
+            return subscription
+
+        if remote_status in {"pending", "in_process"}:
+            from urllib.parse import urlencode
+
+            init_point = str(remote.get("init_point") or "").strip()
+            if not init_point:
+                init_point = (
+                    "https://www.mercadopago.com.ar/subscriptions/checkout?"
+                    + urlencode({"preapproval_id": preapproval_id})
+                )
+            SubscriptionService._set_metadata(
+                subscription,
+                {
+                    "manual_renewal_mode": False,
+                    "mercadopago_status": remote_status,
+                    "mercadopago_reactivation_init_point": init_point,
+                },
+            )
+            NotificationService.record_event(
+                db_session,
+                company_id=subscription.company_id,
+                subscription_id=subscription.id,
+                event="subscription_reactivation_authorization_pending",
+                detail="La autorización de Mercado Pago sigue pendiente; no se habilitó la renovación local.",
+                source=origin,
+                status="pending",
+                payload={"preapproval_id": preapproval_id, "init_point": init_point},
+                user_id=user_id,
+            )
+            db_session.flush()
+            return subscription
+
+        if remote_status in {"cancelled", "canceled", "expired", "rejected"}:
+            return BillingService._create_mercadopago_reactivation(
+                db_session,
+                subscription=subscription,
+                user_id=user_id,
+                origin=origin,
+                actor_role=actor_role,
+            )
+
+        raise RuntimeError(
+            "No se puede renovar con Mercado Pago porque el proveedor informó el estado "
+            f"'{remote_status or 'desconocido'}'."
+        )
+
