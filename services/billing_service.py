@@ -260,6 +260,29 @@ class BillingService:
         from app import utcnow
 
         metadata = SubscriptionService._metadata_dict(subscription)
+
+        # Validate the tenant's canonical subscription before making an
+        # irreversible cancellation request to Mercado Pago.
+        current = SubscriptionService.active_subscription_for_company(subscription.company_id)
+        if current is not None and current.id != subscription.id:
+            current_effective_status = SubscriptionService.get_effective_subscription_status(
+                current, company=getattr(current, "company", None)
+            )
+            current_is_operational = (
+                SubscriptionService._normalize_state(current.status) in SubscriptionService.OPEN_STATUSES
+                and current_effective_status not in {
+                    SubscriptionService.STATE_EXPIRED,
+                    SubscriptionService.STATE_TRIAL_EXPIRED,
+                    SubscriptionService.STATE_CANCELLED,
+                    SubscriptionService.STATE_SUSPENDED,
+                }
+            )
+            if current_is_operational:
+                raise RuntimeError(
+                    f"La empresa ya tiene otra suscripción operativa vigente (ID {current.id}). "
+                    "Renová esa suscripción para evitar duplicar períodos."
+                )
+
         preapproval_id = str(metadata.get("mercadopago_preapproval_id") or "").strip()
         remote_status = "not_configured"
 
