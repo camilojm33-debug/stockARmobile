@@ -311,6 +311,12 @@ class BillingService:
             or getattr(subscription, "mercadopago_subscription_id", "")
             or ""
         ).strip()
+        if preapproval_id and not metadata.get("mercadopago_preapproval_id"):
+            SubscriptionService._set_metadata(
+                subscription,
+                {"mercadopago_preapproval_id": preapproval_id},
+            )
+            metadata["mercadopago_preapproval_id"] = preapproval_id
         remote_status = "not_configured"
 
         if preapproval_id:
@@ -635,6 +641,11 @@ class BillingService:
             or getattr(subscription, "mercadopago_subscription_id", "")
             or ""
         ).strip()
+        if preapproval_id and not metadata.get("mercadopago_preapproval_id"):
+            SubscriptionService._set_metadata(
+                subscription,
+                {"mercadopago_preapproval_id": preapproval_id},
+            )
 
         if not preapproval_id:
             return BillingService._create_mercadopago_reactivation(
