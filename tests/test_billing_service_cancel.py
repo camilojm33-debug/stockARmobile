@@ -172,7 +172,7 @@ def test_manual_renew_does_not_change_local_subscription_if_mp_cannot_pause(monk
     except RuntimeError as exc:
         assert "La renovación manual no fue aplicada" in str(exc)
     else:
-        raise AssertionError("manual renewal must fail when Mercado Pago does not confirm cancellation")
+        raise AssertionError("manual renewal must fail when Mercado Pago does not confirm the pause")
 
     assert [item[0] for item in calls] == ["get", "pause"]
     assert subscription.renewal_enabled is True
@@ -334,3 +334,49 @@ def test_reactivate_without_contract_creates_marketplace_authorization(monkeypat
     assert metadata["manual_renewal_mode"] is False
     assert subscription.renewal_enabled is False
     assert subscription.auto_renew is False
+
+
+
+def test_manual_renew_refuses_to_run_while_payment_is_pending(monkeypatch):
+    subscription = FakeSubscription()
+    subscription.status = "expired"
+    calls = []
+
+    class PendingPaymentQuery:
+        def filter(self, *args, **kwargs):
+            calls.append(("filter",))
+            return self
+
+        def count(self):
+            return 1
+
+    class FakeDB:
+        def query(self, model):
+            calls.append(("query", model.__name__))
+            return PendingPaymentQuery()
+
+    class FakeSubscriptionService:
+        @staticmethod
+        def _metadata_dict(value):
+            return json.loads(value.metadata_json)
+
+        @staticmethod
+        def active_subscription_for_company(company_id):
+            return subscription
+
+    class FakeMP:
+        def __init__(self):
+            raise AssertionError("Mercado Pago must not be changed while a payment is pending")
+
+    monkeypatch.setattr("services.billing_service.SubscriptionService", FakeSubscriptionService)
+    monkeypatch.setattr("services.billing_service.MercadoPagoService", FakeMP)
+
+    try:
+        BillingService.renew_manually(FakeDB(), subscription=subscription, user_id=99)
+    except RuntimeError as exc:
+        assert "pago pendiente o en proceso" in str(exc)
+    else:
+        raise AssertionError("manual renewal must be blocked while a payment is pending")
+
+    assert calls[0][0] == "query"
+    assert subscription.renewal_enabled is not True
