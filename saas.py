@@ -6104,6 +6104,7 @@ def subscriptions_action(subscription_id):
     if not _require_superadmin_step_up():
         return _redirect_back("saas.subscriptions_panel")
     action = (request.form.get("action") or "").strip().lower()
+    manual_provider_cancelled = False
     status_before = SubscriptionService.get_effective_subscription_status(subscription, company=subscription.company)
 
     if not _action_allowed_for_status(status_before, action):
@@ -6171,30 +6172,12 @@ def subscriptions_action(subscription_id):
                 ),
             )
         elif action == "renew_now":
-            metadata = SubscriptionService._metadata_dict(subscription)
-            preapproval_id = str(metadata.get("mercadopago_preapproval_id") or "").strip()
-            if preapproval_id and not SubscriptionService.is_manual_subscription(subscription):
-                flash(
-                    "Esta suscripción está vinculada a Mercado Pago. Usá Reactivar para comprobar el contrato "
-                    "y, si hace falta, completar una nueva autorización; no se puede renovarla manualmente.",
-                    "warning",
-                )
-                return _redirect_back("saas.subscriptions_panel")
-            SubscriptionService.run_command(
+            manual_provider_cancelled = BillingService.renew_manually(
                 db.session,
-                SubscriptionService.RenewSubscriptionCommand(
-                    company_id=subscription.company_id,
-                    subscription_id=subscription.id,
-                    actor_user_id=current_user.id,
-                    actor_role=current_user.role,
-                    origin="superadmin",
-                    ip_address=request.remote_addr,
-                    renewal_enabled=False,
-                    idempotency_key=(
-                        f"saas-action-renew:{subscription.company_id}:{subscription.id}:"
-                        f"{subscription.status}:{subscription.next_billing_date.isoformat() if subscription.next_billing_date else 'none'}"
-                    ),
-                ),
+                subscription=subscription,
+                user_id=current_user.id,
+                origin="superadmin",
+                actor_role=current_user.role,
             )
         elif action == "delete":
             SubscriptionService.run_command(
@@ -6241,7 +6224,14 @@ def subscriptions_action(subscription_id):
     elif action == "reactivate":
         flash("Suscripción reactivada.", "success")
     elif action == "renew_now":
-        flash("Suscripción renovada.", "success")
+        if manual_provider_cancelled:
+            flash(
+                "Suscripción renovada manualmente. El contrato recurrente de Mercado Pago quedó cancelado; "
+                "las próximas renovaciones deberán gestionarse manualmente.",
+                "success",
+            )
+        else:
+            flash("Suscripción renovada manualmente.", "success")
     else:
         flash("Acción ejecutada correctamente.", "success")
     return _redirect_back("saas.subscriptions_panel")
