@@ -5677,7 +5677,11 @@ def subscriptions_panel():
             or ""
         ).strip()
         provider_status = str(metadata.get("mercadopago_status") or "").strip().lower()
-        if sub.renewal_enabled and preapproval_id and provider_status == "authorized":
+        if metadata.get("manual_renewal_mode") and preapproval_id and provider_status == "paused":
+            renewal_mode_by_id[sub.id] = "Manual · Mercado Pago pausada"
+        elif metadata.get("manual_renewal_mode"):
+            renewal_mode_by_id[sub.id] = "Manual"
+        elif sub.renewal_enabled and preapproval_id and provider_status == "authorized":
             renewal_mode_by_id[sub.id] = "Mercado Pago · Automática"
         elif preapproval_id and provider_status == "paused":
             renewal_mode_by_id[sub.id] = "Mercado Pago · Pausada"
