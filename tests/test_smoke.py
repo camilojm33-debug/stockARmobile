@@ -1096,10 +1096,23 @@ def test_superadmin_subscriptions_actions_visibility_and_flows():
     cancel_resp = client.post(
         f"/superadmin/subscriptions/{active_id}/action",
         data={"action": "cancel", "step_up_password": "admin123"},
-        follow_redirects=True,
+        follow_redirects=False,
     )
-    assert cancel_resp.status_code == 200
-    assert "Suscripción cancelada." in cancel_resp.data.decode("utf-8")
+    with client.session_transaction() as sess:
+        cancel_flashes = list(sess.get("_flashes", []))
+    with stock_app.app.app_context():
+        cancel_state = db.session.get(Subscription, active_id)
+        cancel_diagnostics = {
+            "status": getattr(cancel_state, "status", None),
+            "renewal_enabled": getattr(cancel_state, "renewal_enabled", None),
+            "auto_renew": getattr(cancel_state, "auto_renew", None),
+            "metadata_json": getattr(cancel_state, "metadata_json", None),
+        }
+    assert cancel_resp.status_code == 302
+    assert ("success", "Suscripción cancelada.") in cancel_flashes, (
+        f"Cancellation did not succeed. flashes={cancel_flashes!r}; "
+        f"subscription={cancel_diagnostics!r}; location={cancel_resp.headers.get('Location')!r}"
+    )
 
     renew_resp = client.post(
         f"/superadmin/subscriptions/{active_id}/action",
