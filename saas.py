@@ -69,9 +69,9 @@ SUBSCRIPTION_UI_ACTIONS = {
     "pending": {"modify", "suspend", "cancel"},
     "pending_payment": {"modify", "cancel"},
     "pending_confirmation": {"modify", "cancel"},
-    "suspended": {"modify", "renew_manual", "renew_mercadopago"},
+    "suspended": {"modify", "reactivate", "renew_manual", "renew_mercadopago"},
     "expired": {"modify", "renew_manual", "renew_mercadopago"},
-    "cancelled": {"modify", "renew_manual", "renew_mercadopago"},
+    "cancelled": {"modify", "reactivate", "renew_manual", "renew_mercadopago"},
     "trial_expired": {"modify", "renew_manual", "renew_mercadopago"},
 }
 
@@ -6164,29 +6164,53 @@ def subscriptions_action(subscription_id):
                 actor_role=current_user.role,
             )
         elif action == "reactivate":
-            BillingService.reactivate_subscription(
-                db.session,
-                subscription=subscription,
-                user_id=current_user.id,
-                origin="superadmin",
-                actor_role=current_user.role,
-            )
-            reactivation_url = str(
-                SubscriptionService._metadata_dict(subscription).get("mercadopago_reactivation_init_point") or ""
+            metadata = SubscriptionService._metadata_dict(subscription)
+            preapproval_id = str(
+                metadata.get("mercadopago_preapproval_id")
+                or getattr(subscription, "mercadopago_subscription_id", "")
+                or ""
             ).strip()
-            if reactivation_url:
-                parsed = urlparse(reactivation_url)
-                host = (parsed.hostname or "").lower()
-                if parsed.scheme != "https" or not (
-                    host == "mercadopago.com"
-                    or host.endswith(".mercadopago.com")
-                    or host == "mercadopago.com.ar"
-                    or host.endswith(".mercadopago.com.ar")
-                ):
-                    raise RuntimeError("Mercado Pago no devolvió un enlace de autorización confiable.")
-                db.session.commit()
-                flash("Se generó una autorización pendiente de Mercado Pago; completá el flujo para terminar la reactivación.", "warning")
-                return redirect(reactivation_url)
+            if preapproval_id:
+                BillingService.reactivate_subscription(
+                    db.session,
+                    subscription=subscription,
+                    user_id=current_user.id,
+                    origin="superadmin",
+                    actor_role=current_user.role,
+                )
+                reactivation_url = str(
+                    SubscriptionService._metadata_dict(subscription).get("mercadopago_reactivation_init_point") or ""
+                ).strip()
+                if reactivation_url:
+                    parsed = urlparse(reactivation_url)
+                    host = (parsed.hostname or "").lower()
+                    if parsed.scheme != "https" or not (
+                        host == "mercadopago.com"
+                        or host.endswith(".mercadopago.com")
+                        or host == "mercadopago.com.ar"
+                        or host.endswith(".mercadopago.com.ar")
+                    ):
+                        raise RuntimeError("Mercado Pago no devolvió un enlace de autorización confiable.")
+                    db.session.commit()
+                    flash("Se generó una autorización pendiente de Mercado Pago; completá el flujo para terminar la reactivación.", "warning")
+                    return redirect(reactivation_url)
+            else:
+                # Legacy local-only reactivation remains manual and never
+                # enables automatic billing without a provider authorization.
+                SubscriptionService.run_command(
+                    db.session,
+                    SubscriptionService.ReactivateSubscriptionCommand(
+                        company_id=subscription.company_id,
+                        subscription_id=subscription.id,
+                        actor_user_id=current_user.id,
+                        actor_role=current_user.role,
+                        origin="superadmin",
+                        idempotency_key=BillingService._subscription_action_key(
+                            "reactivate-manual", subscription, current_user.id
+                        ),
+                        renewal_enabled=False,
+                    ),
+                )
         elif action == "suspend":
             BillingService.suspend_subscription(
                 db.session,
