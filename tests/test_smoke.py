@@ -1095,7 +1095,7 @@ def test_superadmin_subscriptions_actions_visibility_and_flows():
 
     cancel_resp = client.post(
         f"/superadmin/subscriptions/{active_id}/action",
-        data={"action": "cancel"},
+        data={"action": "cancel", "step_up_password": "admin123"},
         follow_redirects=True,
     )
     assert cancel_resp.status_code == 200
