@@ -246,6 +246,62 @@ class BillingService:
         return f"data:image/png;base64,{encoded}"
 
     @staticmethod
+    def _stop_mercadopago_preapproval_for_manual_operation(
+        mp, preapproval_id: str, remote: dict, *, operation: str
+    ) -> str:
+        """Stop future recurring charges using a transition supported by MP.
+
+        An authorized preapproval can be paused and later reactivated.
+        A pending preapproval has no payment method and cannot transition to
+        paused; cancel it instead. Unknown/intermediate states are not mutated.
+        """
+        remote_id = str((remote or {}).get("id") or "").strip()
+        if remote_id != preapproval_id:
+            raise RuntimeError("Mercado Pago devolvió una autorización diferente a la registrada.")
+
+        remote_status = str((remote or {}).get("status") or "").strip().lower()
+        if remote_status == "authorized":
+            updated = mp.update_preapproval(preapproval_id, {"status": "paused"})
+            if str((updated or {}).get("id") or "").strip() != preapproval_id:
+                raise RuntimeError(f"Mercado Pago devolvió una autorización diferente al pausar para {operation}.")
+            updated_status = str((updated or {}).get("status") or "").strip().lower()
+            if updated_status != "paused":
+                failure_detail = (
+                    "La renovación manual no fue aplicada."
+                    if operation == "la renovación manual"
+                    else "La suspensión administrativa no fue aplicada."
+                )
+                raise RuntimeError(
+                    f"Mercado Pago no confirmó la pausa para {operation} "
+                    f"(estado informado: {updated_status or 'desconocido'}). {failure_detail}"
+                )
+            return updated_status
+
+        if remote_status == "pending":
+            # MP does not allow pending -> paused. A pending preapproval has no
+            # payment method and cannot be resumed by the seller; cancel it so
+            # a late payer action cannot unexpectedly switch this account back
+            # to recurring billing. The MP path will create a fresh contract.
+            cancelled = mp.cancel_preapproval(preapproval_id)
+            if str((cancelled or {}).get("id") or "").strip() != preapproval_id:
+                raise RuntimeError(f"Mercado Pago devolvió una autorización diferente al cancelar para {operation}.")
+            cancelled_status = str((cancelled or {}).get("status") or "").strip().lower()
+            if cancelled_status not in {"cancelled", "canceled"}:
+                raise RuntimeError(
+                    f"Mercado Pago no confirmó la cancelación de la autorización pendiente para {operation} "
+                    f"(estado informado: {cancelled_status or 'desconocido'})."
+                )
+            return cancelled_status
+
+        if remote_status in {"paused", "cancelled", "canceled", "expired", "rejected"}:
+            return remote_status
+
+        raise RuntimeError(
+            f"No se puede completar {operation}: Mercado Pago informó el estado "
+            f"'{remote_status or 'desconocido'}'. No se modificó la suscripción local."
+        )
+
+    @staticmethod
     def renew_manually(
         db_session, *, subscription, user_id: int | None = None,
         origin: str = "superadmin", actor_role: str | None = None,
@@ -322,28 +378,12 @@ class BillingService:
         if preapproval_id:
             mp = MercadoPagoService()
             remote = mp.get_preapproval(preapproval_id)
-            if str(remote.get("id") or "").strip() != preapproval_id:
-                raise RuntimeError("Mercado Pago devolvió una autorización diferente a la registrada.")
-
-            remote_status = str(remote.get("status") or "").strip().lower()
-            if remote_status in {"authorized", "pending", "in_process"}:
-                paused = mp.update_preapproval(preapproval_id, {"status": "paused"})
-                if str(paused.get("id") or "").strip() != preapproval_id:
-                    raise RuntimeError("Mercado Pago devolvió una autorización diferente al pausarla.")
-                remote_status = str(paused.get("status") or "").strip().lower()
-                if remote_status != "paused":
-                    raise RuntimeError(
-                        "Mercado Pago no confirmó la pausa del cobro recurrente "
-                        f"(estado informado: {remote_status or 'desconocido'}). "
-                        "La renovación manual no fue aplicada."
-                    )
-            elif remote_status != "paused" and remote_status not in {
-                "canceled", "cancelled", "expired", "rejected"
-            }:
-                raise RuntimeError(
-                    "No se puede renovar manualmente porque Mercado Pago informó "
-                    f"un estado no reconocido: '{remote_status or 'desconocido'}'."
-                )
+            remote_status = BillingService._stop_mercadopago_preapproval_for_manual_operation(
+                mp,
+                preapproval_id,
+                remote,
+                operation="la renovación manual",
+            )
 
         SubscriptionService.run_command(
             db_session,
@@ -375,8 +415,9 @@ class BillingService:
                 "manual_renewal_payment_reference": (payment_reference or "").strip()[:160] or None,
                 "manual_renewal_note": (note or "").strip()[:255] or None,
                 "manual_renewal_provider_preapproval_id": preapproval_id or None,
-                "mercadopago_manual_pause_requested": bool(preapproval_id),
-                "mercadopago_manual_pause_status": remote_status,
+                "mercadopago_manual_pause_requested": bool(preapproval_id and remote_status == "paused"),
+                "mercadopago_manual_pause_status": remote_status if preapproval_id and remote_status == "paused" else None,
+                "mercadopago_manual_pending_cancelled": bool(preapproval_id and remote_status in {"cancelled", "canceled"}),
                 "mercadopago_status": remote_status if preapproval_id else metadata.get("mercadopago_status"),
                 "mercadopago_reactivation_init_point": None,
             },
@@ -389,6 +430,8 @@ class BillingService:
             detail=(
                 "Período renovado manualmente; el contrato recurrente de Mercado Pago quedó pausado."
                 if preapproval_id and remote_status == "paused"
+                else "Período renovado manualmente; la autorización pendiente de Mercado Pago fue cancelada porque aún no tenía un medio de pago."
+                if preapproval_id and remote_status in {"cancelled", "canceled"}
                 else "Período renovado manualmente por administración."
             ),
             source=origin,
@@ -478,18 +521,12 @@ class BillingService:
         if preapproval_id:
             mp = MercadoPagoService()
             remote = mp.get_preapproval(preapproval_id)
-            if str(remote.get("id") or "").strip() != preapproval_id:
-                raise RuntimeError("Mercado Pago devolvió una autorización diferente a la registrada.")
-            remote_status = str(remote.get("status") or "").strip().lower()
-            if remote_status in {"authorized", "pending", "in_process"}:
-                remote = mp.update_preapproval(preapproval_id, {"status": "paused"})
-                if str(remote.get("id") or "").strip() != preapproval_id:
-                    raise RuntimeError("Mercado Pago devolvió una autorización diferente al suspender.")
-                remote_status = str(remote.get("status") or "").strip().lower()
-            if remote_status not in {"paused", "canceled", "cancelled", "expired", "rejected"}:
-                raise RuntimeError(
-                    f"Mercado Pago no confirmó la suspensión del contrato recurrente (estado: {remote_status or 'desconocido'})."
-                )
+            remote_status = BillingService._stop_mercadopago_preapproval_for_manual_operation(
+                mp,
+                preapproval_id,
+                remote,
+                operation="la suspensión administrativa",
+            )
 
         result = SubscriptionService.run_command(
             db_session,
