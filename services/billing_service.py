@@ -246,6 +246,107 @@ class BillingService:
         return f"data:image/png;base64,{encoded}"
 
     @staticmethod
+    def renew_manually(
+        db_session, *, subscription, user_id: int | None = None,
+        origin: str = "superadmin", actor_role: str | None = None,
+    ) -> bool:
+        """Grant one manual subscription period and stop any linked MP recurrence.
+
+        The provider contract is canceled and verified before local access is
+        extended. This prevents the manual renewal from being followed by an
+        unexpected automatic charge. The historical preapproval ID is retained
+        in metadata for audit and a later explicit reauthorization.
+        """
+        from app import utcnow
+
+        metadata = SubscriptionService._metadata_dict(subscription)
+        preapproval_id = str(metadata.get("mercadopago_preapproval_id") or "").strip()
+        remote_status = "not_configured"
+
+        if preapproval_id:
+            mp = MercadoPagoService()
+            remote = mp.get_preapproval(preapproval_id)
+            if str(remote.get("id") or "").strip() != preapproval_id:
+                raise RuntimeError("Mercado Pago devolvió una autorización diferente a la registrada.")
+
+            remote_status = str(remote.get("status") or "").strip().lower()
+            if remote_status in {"authorized", "paused", "pending", "in_process"}:
+                canceled = mp.cancel_preapproval(preapproval_id)
+                canceled_id = str(canceled.get("id") or "").strip()
+                if canceled_id != preapproval_id:
+                    raise RuntimeError("Mercado Pago no confirmó la cancelación de la autorización registrada.")
+                remote_status = str(canceled.get("status") or "").strip().lower()
+                if remote_status not in {"canceled", "cancelled"}:
+                    raise RuntimeError(
+                        "No se pudo cancelar el cobro recurrente de Mercado Pago "
+                        f"(estado informado: {remote_status or 'desconocido'}). "
+                        "La renovación manual no fue aplicada."
+                    )
+            elif remote_status not in {"canceled", "cancelled", "expired", "rejected"}:
+                raise RuntimeError(
+                    "No se puede renovar manualmente porque Mercado Pago informó "
+                    f"un estado de autorización no reconocido: '{remote_status or 'desconocido'}'."
+                )
+
+        # Only grant local access after the remote recurring contract is known
+        # to be terminal (or no Mercado Pago contract exists).
+        SubscriptionService.run_command(
+            db_session,
+            SubscriptionService.RenewSubscriptionCommand(
+                company_id=subscription.company_id,
+                subscription_id=subscription.id,
+                actor_user_id=user_id,
+                actor_role=actor_role,
+                origin=origin,
+                ip_address=None,
+                renewal_enabled=False,
+                idempotency_key=BillingService._subscription_action_key(
+                    "manual-renew", subscription, user_id
+                ),
+            ),
+        )
+
+        # Keep the previous provider ID as audit evidence, but make the local
+        # subscription explicitly manual so it cannot silently renew itself.
+        subscription.renewal_enabled = False
+        subscription.auto_renew = False
+        subscription.cancel_at_period_end = False
+        renewed_at = utcnow()
+        SubscriptionService._set_metadata(
+            subscription,
+            {
+                "mercadopago_cancellation_requested": bool(preapproval_id),
+                "mercadopago_cancellation_status": remote_status,
+                "mercadopago_reactivation_init_point": None,
+                "manual_renewal_mode": True,
+                "manual_renewal_at": renewed_at.isoformat(),
+                "manual_renewal_by_user_id": user_id,
+                "manual_renewal_provider_preapproval_id": preapproval_id or None,
+            },
+        )
+        NotificationService.record_event(
+            db_session,
+            company_id=subscription.company_id,
+            subscription_id=subscription.id,
+            event="subscription_manual_renewed",
+            detail=(
+                "Período renovado manualmente por administración; el contrato recurrente "
+                "de Mercado Pago quedó cancelado."
+                if preapproval_id
+                else "Período renovado manualmente por administración."
+            ),
+            source=origin,
+            status=subscription.status,
+            payload={
+                "renewal_mode": "manual",
+                "mercadopago_preapproval_id": preapproval_id or None,
+                "mercadopago_status": remote_status,
+            },
+            user_id=user_id,
+        )
+        return bool(preapproval_id)
+
+    @staticmethod
     def cancel_subscription(
         db_session, *, subscription, user_id: int | None = None,
         cancel_at_period_end: bool = True,
