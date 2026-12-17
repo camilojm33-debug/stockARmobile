@@ -266,9 +266,14 @@ class BillingService:
                 raise RuntimeError(f"Mercado Pago devolvió una autorización diferente al pausar para {operation}.")
             updated_status = str((updated or {}).get("status") or "").strip().lower()
             if updated_status != "paused":
+                failure_detail = (
+                    "La renovación manual no fue aplicada."
+                    if operation == "la renovación manual"
+                    else "La suspensión administrativa no fue aplicada."
+                )
                 raise RuntimeError(
                     f"Mercado Pago no confirmó la pausa para {operation} "
-                    f"(estado informado: {updated_status or 'desconocido'})."
+                    f"(estado informado: {updated_status or 'desconocido'}). {failure_detail}"
                 )
             return updated_status
 
