@@ -273,7 +273,7 @@ class SubscriptionService:
         managed_by = (str(data.get("managed_by") or "").strip().lower())
         if managed_by in {"admin", "superadmin", "manual"}:
             return True
-        return bool(data.get("is_manual"))
+        return bool(data.get("is_manual") or data.get("manual_renewal_mode"))
 
     @staticmethod
     def _is_open_status(status):
