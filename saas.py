@@ -70,7 +70,9 @@ SUBSCRIPTION_UI_ACTIONS = {
     "pending_payment": {"modify", "cancel"},
     "pending_confirmation": {"modify", "cancel"},
     "suspended": {"modify", "reactivate", "renew_manual", "renew_mercadopago"},
-    "expired": {"modify", "renew_manual", "renew_mercadopago"},
+    # An expired canonical subscription may still retain an active provider
+    # contract; SuperAdmin must be able to cancel that recurring authorization.
+    "expired": {"modify", "cancel", "renew_manual", "renew_mercadopago"},
     "cancelled": {"modify", "reactivate", "renew_manual", "renew_mercadopago"},
     "trial_expired": {"modify", "renew_manual", "renew_mercadopago"},
 }
