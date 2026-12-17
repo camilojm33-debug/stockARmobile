@@ -6214,7 +6214,10 @@ def subscriptions_action(subscription_id):
             status_before,
             exc,
         )
-        flash("No se pudo ejecutar la acción de suscripción.", "danger")
+        if action == "renew_now" and isinstance(exc, RuntimeError):
+            flash(str(exc), "warning")
+        else:
+            flash("No se pudo ejecutar la acción de suscripción.", "danger")
         return _redirect_back("saas.subscriptions_panel")
 
     if action == "cancel":
