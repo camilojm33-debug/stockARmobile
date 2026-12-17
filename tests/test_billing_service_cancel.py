@@ -340,6 +340,7 @@ def test_reactivate_without_contract_creates_marketplace_authorization(monkeypat
 def test_manual_renew_refuses_to_run_while_payment_is_pending(monkeypatch):
     subscription = FakeSubscription()
     subscription.status = "expired"
+    subscription.renewal_enabled = True
     calls = []
 
     class PendingPaymentQuery:
@@ -379,4 +380,4 @@ def test_manual_renew_refuses_to_run_while_payment_is_pending(monkeypatch):
         raise AssertionError("manual renewal must be blocked while a payment is pending")
 
     assert calls[0][0] == "query"
-    assert subscription.renewal_enabled is not True
+    assert subscription.renewal_enabled is True
