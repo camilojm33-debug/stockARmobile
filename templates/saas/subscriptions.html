@@ -220,7 +220,8 @@
                   <input type="password" name="step_up_password" class="form-control form-control-sm" autocomplete="current-password" placeholder="Contraseña si venció el step-up">
                   <input type="hidden" name="next" value="{{ request.full_path }}">
                   <input type="hidden" name="action" value="renew_now">
-                  <button class="btn btn-sm btn-outline-dark" data-action="renew_now" type="submit">Renovar</button>
+                  <button class="btn btn-sm btn-outline-dark" data-action="renew_now" type="submit"
+                    onclick="return confirm('¿Renovar manualmente esta suscripción? Si está vinculada a Mercado Pago, se cancelará el cobro recurrente para evitar futuros débitos automáticos. El próximo período deberá renovarse manualmente.');">Renovar manualmente</button>
                 </form>
                 {% endif %}
               </div>
