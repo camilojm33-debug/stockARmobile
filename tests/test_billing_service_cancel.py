@@ -77,6 +77,10 @@ def test_manual_renew_cancels_mercado_pago_before_granting_period(monkeypatch):
         def _metadata_dict(value):
             return json.loads(value.metadata_json)
 
+        @staticmethod
+        def active_subscription_for_company(company_id):
+            return subscription
+
         RenewSubscriptionCommand = staticmethod(lambda **kwargs: kwargs)
 
         @staticmethod
