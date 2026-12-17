@@ -201,15 +201,6 @@
                   <button class="btn btn-sm btn-outline-danger" data-action="cancel" type="submit" onclick="return confirm('¿Cancelar esta suscripción?');">Cancelar</button>
                 </form>
                 {% endif %}
-                {% if 'reactivate' in allowed_actions %}
-                <form method="post" action="{{ url_for('saas.subscriptions_action', subscription_id=subscription.id) }}">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <input type="password" name="step_up_password" class="form-control form-control-sm" autocomplete="current-password" placeholder="Contraseña si venció el step-up">
-                  <input type="hidden" name="next" value="{{ request.full_path }}">
-                  <input type="hidden" name="action" value="reactivate">
-                  <button class="btn btn-sm btn-outline-success" data-action="reactivate" type="submit">Reactivar</button>
-                </form>
-                {% endif %}
                 {% if 'suspend' in allowed_actions %}
                 <form method="post" action="{{ url_for('saas.subscriptions_action', subscription_id=subscription.id) }}">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
