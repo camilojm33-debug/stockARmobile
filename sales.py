@@ -2117,6 +2117,10 @@ def _fiscal_ticket_qr_data(fiscal_document):
     if not fiscal_document:
         return {"fiscal_qr_data_uri": None, "fiscal_qr_url": None}
     try:
+        from services.sales.receipt_service import ReceiptService
+
+        if not ReceiptService.fiscal_lines(fiscal_document):
+            return {"fiscal_qr_data_uri": None, "fiscal_qr_url": None}
         import base64
         from services.fiscal.qr_service import build_qr_url, create_qr_png
 
