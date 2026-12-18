@@ -5813,6 +5813,7 @@ def _billing_collect_filters():
 @business_billing_view_required
 def business_billing_hub():
     from app import Branch, Company, User
+    from services.fiscal.setup_requirements import get_fiscal_setup_requirements
 
     company_id = getattr(current_user, "company_id", None)
     company = Company.query.filter_by(id=company_id).first_or_404()
@@ -5825,6 +5826,11 @@ def business_billing_hub():
         .all()
     )
     config = _billing_business_config(company)
+    fiscal_config = config.get("fiscal") or {}
+    fiscal_requirements = get_fiscal_setup_requirements(
+        config.get("documents_enabled") or {},
+        fiscal_config.get("iva_condition_id"),
+    )
     filters = _billing_collect_filters()
     rows = BusinessBillingService.list_documents(company.id, config, filters)
     dashboard = BusinessBillingService.build_dashboard(company.id, config)
@@ -5851,6 +5857,7 @@ def business_billing_hub():
         company=company,
         fiscal_branches=fiscal_branches,
         config=config,
+        fiscal_requirements=fiscal_requirements,
         dashboard=dashboard,
         rows=rows,
         reports=reports,
