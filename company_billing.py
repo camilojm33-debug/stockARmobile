@@ -8464,16 +8464,6 @@ def arca_fiscal_issue_export_sale(sale_id):
         billing_config.get("documents_enabled") or {},
         fiscal_config.get("iva_condition_id"),
     )
-    if not requirements["factura_e_enabled"]:
-        return jsonify({
-            "success": False,
-            "error": "Factura E no está habilitada en Tipos de comprobantes para esta empresa.",
-        }), 409
-    if not requirements["requires_wsfex"]:
-        return jsonify({
-            "success": False,
-            "error": "Este emisor debe emitir Factura E desde ARCA Comprobantes en línea. WSFEX no corresponde a su condición fiscal.",
-        }), 409
     sale = (
         Sale.query.filter_by(id=sale_id, company_id=company.id)
         .with_for_update()
@@ -8555,6 +8545,10 @@ def arca_fiscal_issue_export_sale(sale_id):
                 raise FiscalError("La venta no fue marcada para emitir un comprobante fiscal.")
             if str(sale.tipo_comprobante or "").strip().lower() != "factura_e":
                 raise FiscalError("La venta debe estar configurada como Factura E antes de emitir por WSFEXv1.")
+            if not requirements["factura_e_enabled"]:
+                raise FiscalError("Factura E no está habilitada en Tipos de comprobantes para esta empresa.")
+            if not requirements["requires_wsfex"]:
+                raise FiscalError("Este emisor debe emitir Factura E desde ARCA Comprobantes en línea. WSFEX no corresponde a su condición fiscal.")
             if sale.branch_id is None:
                 raise FiscalError("Asigná la venta a una sucursal antes de seleccionar el punto de exportación.")
             export_points = FiscalExportPointOfSale.query.filter_by(
