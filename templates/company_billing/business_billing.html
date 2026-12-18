@@ -824,6 +824,21 @@
             nextDetail.textContent = "Todavía falta una asignación única de punto activo para: " + missing +
               ". Seleccioná una sucursal activa en cada fila y esperá la confirmación de guardado.";
           }
+          if (requiresWsfex && !exportPointsReady) {
+            nextDetail.textContent += " También falta sincronizar y asignar un punto FEEWS para cada sucursal que opere con Factura E.";
+          }
+          if (requiresWsfex && !requiresWsfe) {
+            nextTitle.textContent = "Asigná los puntos de exportación";
+            nextLink.textContent = "Ver puntos FEEWS →";
+            nextLink.href = "#arca-export-pos-panel";
+          }
+        }
+
+        if (next.key === "authentication" && requiresWsfex && !requiresWsfe) {
+          nextTitle.textContent = "Autenticá el servicio de exportación";
+          nextDetail.textContent = "Sincronizá los puntos FEEWS: esa operación solicita el ticket WSAA específico de Factura E.";
+          nextLink.textContent = "Sincronizar puntos FEEWS →";
+          nextLink.href = "#arca-export-pos-panel";
         }
 
         if (next.key === "connection" && delegationPending) {
