@@ -1683,8 +1683,7 @@ def success(sale_id):
         .order_by(FiscalDocument.id.desc())
         .first()
     )
-    authorized_fiscal_document = _authorized_fiscal_document_for_sale(sale)
-    ticket_html = _ticket_text(sale, fiscal_document=authorized_fiscal_document)
+    ticket_html = _ticket_text(sale, fiscal_document=authorized_fiscal_sale_document)
     return render_template(
         "ventas/success.html",
         sale=sale,
