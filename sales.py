@@ -1935,7 +1935,7 @@ def thermal_ticket(sale_id):
         printer_settings=ticket_context["printer_settings"],
         authorized_fiscal_document=authorized_fiscal_document,
         fiscal_lines=fiscal_lines,
-        fiscal_print_footer="\\n".join(fiscal_lines),
+        fiscal_print_footer=" | ".join(fiscal_lines),
         fiscal_qr_data_uri=qr_data["fiscal_qr_data_uri"],
         fiscal_qr_url=qr_data["fiscal_qr_url"],
     )
