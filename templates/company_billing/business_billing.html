@@ -923,11 +923,12 @@
       } else if (connection.status === "ready" && authenticationReady) {
         indicator.className = "arca-status-indicator is-pending";
         indicator.textContent = "Autenticación vigente · faltan puntos requeridos";
-      } else if (connection.status === "ready" && (
-        (requiresWsfe && wsaaTicketValid) || (requiresWsfex && data.wsfex_ticket_fingerprint_match)
-      )) {
+      } else if (connection.status === "ready" && requiresWsfe && wsaaTicketValid && !wsfeTestPassed) {
         indicator.className = "arca-status-indicator is-pending";
-        indicator.textContent = "Autenticación parcial · falta completar las pruebas requeridas";
+        indicator.textContent = "WSAA vigente · falta prueba WSFEv1";
+      } else if (connection.status === "ready" && requiresWsfex && !data.wsfex_ticket_fingerprint_match) {
+        indicator.className = "arca-status-indicator is-pending";
+        indicator.textContent = "Falta ticket WSAA para WSFEX";
       } else if (connection.status === "error") {
         indicator.className = "arca-status-indicator is-error";
         indicator.textContent = "Requiere revisión";
