@@ -476,9 +476,9 @@
         <article class="arca-summary-card"><span class="arca-summary-label">Certificado</span><strong id="arca-metric-certificate">Pendiente</strong><small id="arca-metric-expiry">Sin certificado cargado</small></article>
         <article class="arca-summary-card"><span class="arca-summary-label">Puntos de venta</span><strong id="arca-metric-points">Sin sincronizar</strong><small>Consulta directa a WSFEv1</small></article>
       </div>
-      <div class="arca-progress-wrap"><div class="d-flex justify-content-between gap-2 align-items-center mb-2"><span class="fw-semibold">Avance de configuración</span><strong id="arca-progress-label">0 de 5 etapas</strong></div><div class="progress arca-progress" role="progressbar" aria-label="Progreso de configuración fiscal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0 de 5 etapas completadas" id="arca-progress-track"><div class="progress-bar" id="arca-progress-bar" style="width:0%"></div></div><div id="arca-progress-feedback" class="arca-progress-feedback small mt-2" role="status" aria-live="polite">El avance y el estado se actualizan automáticamente al completar cada acción.</div></div>
+      <div class="arca-progress-wrap{% if not fiscal_requirements.requires_gateway %} d-none{% endif %}" id="arca-progress-wrap"><div class="d-flex justify-content-between gap-2 align-items-center mb-2"><span class="fw-semibold">Avance de configuración</span><strong id="arca-progress-label">0 de 5 etapas</strong></div><div class="progress arca-progress" role="progressbar" aria-label="Progreso de configuración fiscal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0 de 5 etapas completadas" id="arca-progress-track"><div class="progress-bar" id="arca-progress-bar" style="width:0%"></div></div><div id="arca-progress-feedback" class="arca-progress-feedback small mt-2" role="status" aria-live="polite">El avance y el estado se actualizan automáticamente al completar cada acción.</div><div id="arca-enabled-documents-note" class="small text-muted mt-2" aria-live="polite"></div></div>
     </div>
-    <div class="row g-3 mt-1 mb-4">
+    <div class="row g-3 mt-1 mb-4{% if not fiscal_requirements.requires_gateway %} d-none{% endif %}" id="arca-setup-wizard">
       <div class="col-xl-5"><div class="card app-card arca-step-card h-100"><div class="card-body p-4">
         <div class="d-flex justify-content-between align-items-start gap-3 mb-3"><div><span class="arca-eyebrow">RECORRIDO GUIADO</span><h3 class="h5 fw-bold mb-0">Puesta en marcha</h3></div><span class="arca-step-counter" id="arca-step-counter">0/5</span></div>
         <ol class="arca-setup-list" id="arca-setup-list">
@@ -495,7 +495,15 @@
         <a class="btn btn-primary align-self-start mt-auto" id="arca-next-link" href="{{ url_for('company_billing.business_billing_hub', tab='fiscal') }}">Completar datos fiscales <i class="bi bi-arrow-right ms-1"></i></a>
       </div></div></div>
     </div>
-    <div class="card app-card arca-connection-card">
+    {% if fiscal_requirements.requires_external_factura_e %}
+    <div id="arca-manual-export-guidance" class="alert alert-info mt-3" role="status">
+      <strong>Factura E por ARCA Comprobantes en línea.</strong>
+      Para el Monotributo, Factura E se emite en ARCA con el punto de venta de exportación habilitado. WSFEX, sus tickets y los puntos FEEWS no son requisitos de StockArMobile para esta condición fiscal.
+    </div>
+    {% else %}
+    <div id="arca-manual-export-guidance" class="alert alert-info mt-3 d-none" role="status"></div>
+    {% endif %}
+    <div class="card app-card arca-connection-card{% if not fiscal_requirements.requires_gateway %} d-none{% endif %}" id="arca-connection-setup-card">
       <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2"><div><span class="arca-eyebrow">ETAPAS 2 Y 3</span><h3 class="h5 fw-bold mb-0">Conexión y credenciales</h3></div><span class="badge rounded-pill text-bg-warning" id="arca-live-badge">Homologación recomendada</span></div>
       <div class="card-body p-4">
         <div class="alert alert-warning arca-safe-alert"><i class="bi bi-shield-exclamation me-2" aria-hidden="true"></i>La prueba de conexión valida autenticación y consulta de parámetros. No emite una factura ni genera un CAE. La emisión desde ventas continúa protegida por sus validaciones fiscales y de negocio.</div>
@@ -520,7 +528,7 @@
           <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-outline-primary" id="arca-test-connection" type="button"><i class="bi bi-activity me-1"></i>Probar conexión con ARCA</button><button class="btn btn-outline-secondary" id="arca-sync-pos" type="button"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar puntos de venta</button><button class="btn btn-outline-secondary" id="arca-recover-lock" type="button"><i class="bi bi-shield-check me-1"></i>Conciliar bloqueo fiscal</button><button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button></div>
           <label class="form-label small mt-2" for="arca-recovery-reason">Motivo de conciliación</label><select class="form-select form-select-sm" id="arca-recovery-reason"><option value="">Seleccionar motivo</option><option value="resultado_indeterminado">Resultado indeterminado</option><option value="proceso_interrumpido">Proceso interrumpido</option><option value="verificacion_manual">Verificación manual</option></select>
           <div class="form-text mt-2">La prueba consulta WSAA y WSFEv1 en el ambiente elegido. Si falla, el sistema mostrará el diagnóstico devuelto por ARCA.</div>
-          <div class="small mt-2" id="arca-export-readiness" aria-live="polite">Exportación (Factura E): pendiente de diagnóstico WSFEX.</div>
+          <div class="small mt-2{% if not fiscal_requirements.requires_wsfex %} d-none{% endif %}" id="arca-export-readiness" aria-live="polite">Exportación (Factura E): pendiente de diagnóstico WSFEX.</div>
         </div>
         <div id="arca-homologation-pos-preflight" class="alert alert-info mb-4">
           <div class="fw-semibold mb-1">Comprobar un punto de venta en homologación</div>
@@ -549,7 +557,7 @@
         </div>
         <div id="arca-delegated-credential-notice" class="alert alert-info d-none mb-4"><strong><i class="bi bi-building-lock me-1"></i>Certificado de operador delegado.</strong> StockArMobile administra el certificado y la clave privada del CUIT operador como secretos internos del servidor. El comercio no debe cargar, copiar ni compartir esas credenciales. El CUIT emisor de la factura sigue siendo el CUIT fiscal de este comercio.</div>
         <div class="arca-pos-panel mb-4"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2"><div><span class="arca-eyebrow">ETAPA 5</span><h4 class="h6 fw-bold mb-0">Puntos de venta y sucursales</h4></div><span class="badge text-bg-light border" id="arca-pos-count">0 puntos sincronizados</span></div><p class="small text-muted">Consultá los puntos habilitados directamente en ARCA y asigná cada punto activo a una sucursal. La asignación es exclusiva dentro de esta empresa.</p><div id="arca-points-list" class="text-muted">Todavía no hay puntos de venta sincronizados.</div></div>
-        <div class="arca-pos-panel mb-4 border border-primary-subtle rounded p-3">
+        <div class="arca-pos-panel mb-4 border border-primary-subtle rounded p-3{% if not fiscal_requirements.requires_wsfex %} d-none{% endif %}" id="arca-export-pos-panel">
           <div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2">
             <div><span class="arca-eyebrow">WSFEXv1 · EXPORTACIONES</span><h4 class="h6 fw-bold mb-0">Puntos de venta de exportación (FEEWS)</h4></div>
             <span class="badge text-bg-light border" id="arca-export-pos-count">0 puntos FEEWS</span>
@@ -693,6 +701,12 @@
       const connection = data.connection || {};
       const credential = data.credentials;
       const points = data.points_of_sale || [];
+      const requirements = data.fiscal_requirements || {};
+      const requiresGateway = Boolean(requirements.requires_gateway);
+      const requiresWsfe = Boolean(requirements.requires_wsfe);
+      const requiresWsfex = Boolean(requirements.requires_wsfex);
+      const requiresManualExport = Boolean(requirements.requires_external_factura_e);
+      const exportPointsReady = Boolean(data.export_points_ready_for_active_branches);
       const delegated = connection.mode === "delegated";
       const delegationPending = delegated && !connection.delegation_confirmed;
       const certificateNotBefore = credential && credential.not_before
@@ -710,13 +724,48 @@
       const wsaaTicketValid = Boolean(data.wsaa_authenticated);
       const wsfeTestPassed = Boolean(data.wsfev1_test_passed);
       const pointsReady = Boolean(data.points_ready_for_active_branches);
+      const authenticationReady =
+        (!requiresWsfe || (wsaaTicketValid && wsfeTestPassed)) &&
+        (!requiresWsfex || Boolean(data.wsfex_ticket_fingerprint_match));
+      const requiredPointsReady =
+        (!requiresWsfe || pointsReady) &&
+        (!requiresWsfex || exportPointsReady);
       const complete = {
-        profile: fiscalProfileComplete,
-        connection: Boolean(data.configured) && !delegationPending,
-        certificate: credentialValid,
-        authentication: wsaaTicketValid && wsfeTestPassed,
-        points: pointsReady
+        profile: !requiresGateway || fiscalProfileComplete,
+        connection: !requiresGateway || (Boolean(data.configured) && !delegationPending),
+        certificate: !requiresGateway || credentialValid,
+        authentication: !requiresGateway || authenticationReady,
+        points: !requiresGateway || requiredPointsReady
       };
+      document.getElementById("arca-setup-wizard").classList.toggle("d-none", !requiresGateway);
+      document.getElementById("arca-connection-setup-card").classList.toggle("d-none", !requiresGateway);
+      document.getElementById("arca-progress-wrap").classList.toggle("d-none", !requiresGateway);
+      document.getElementById("arca-export-pos-panel").classList.toggle("d-none", !requiresWsfex);
+      const manualExportGuidance = document.getElementById("arca-manual-export-guidance");
+      if (manualExportGuidance) {
+        manualExportGuidance.classList.toggle("d-none", !requiresManualExport);
+        if (requiresManualExport) {
+          manualExportGuidance.textContent = "Factura E está habilitada. Por la condición Monotributo, emitila desde ARCA Comprobantes en línea con el punto de venta de exportación. StockArMobile no solicitará tickets WSFEX ni exigirá puntos FEEWS para esta modalidad.";
+        }
+      }
+      const documentLabels = {
+        factura_a: "Factura A", factura_b: "Factura B", factura_c: "Factura C",
+        factura_e: "Factura E", nota_credito: "Nota de crédito", nota_debito: "Nota de débito",
+        remito: "Remito", recibo: "Recibo", presupuesto: "Presupuesto", ticket: "Ticket",
+        orden_compra: "Orden de compra"
+      };
+      const enabledNames = (requirements.enabled_document_types || []).map(key => documentLabels[key] || key);
+      const documentNote = document.getElementById("arca-enabled-documents-note");
+      if (documentNote) {
+        documentNote.textContent = enabledNames.length
+          ? "Requisitos calculados según los tipos habilitados: " + enabledNames.join(", ") + "."
+          : "No hay tipos de comprobantes habilitados.";
+        if (!requirements.factura_e_enabled) {
+          documentNote.textContent += " Factura E está deshabilitada: WSFEX y los puntos FEEWS no son requisitos.";
+        } else if (requiresManualExport) {
+          documentNote.textContent += " Factura E utiliza el circuito externo de ARCA para Monotributo.";
+        }
+      }
       const ordered = ["profile", "connection", "certificate", "authentication", "points"];
       const completedCount = ordered.filter(key => complete[key]).length;
       const percent = Math.round((completedCount / ordered.length) * 100);
@@ -806,26 +855,38 @@
       const posReadiness = data.point_of_sale_readiness || {};
       const exportStatus = document.getElementById("arca-export-readiness");
       if (exportStatus) {
-        const ticketText = data.wsfex_ticket_fingerprint_match
-          ? "ticket WSFEX vigente con el certificado actual"
-          : "ticket WSFEX pendiente o debe renovarse";
-        const pointsText = data.export_points_ready_for_active_branches
-          ? "puntos E asignados a todas las sucursales"
-          : "revisar puntos E por sucursal";
-        exportStatus.textContent = "Factura E / WSFEX: " + ticketText + "; " + pointsText + ". La prueba funcional WSFEX todavía no está acreditada.";
-        exportStatus.className = "small mt-2 " + (
-          data.wsfex_ticket_fingerprint_match && data.export_points_ready_for_active_branches
-            ? "text-warning" : "text-muted"
-        );
+        exportStatus.classList.toggle("d-none", !requiresWsfex);
+        if (requiresWsfex) {
+          const ticketText = data.wsfex_ticket_fingerprint_match
+            ? "ticket WSFEX vigente con el certificado actual"
+            : "ticket WSFEX pendiente o debe renovarse";
+          const pointsText = exportPointsReady
+            ? "puntos E asignados a todas las sucursales"
+            : "revisar puntos E por sucursal";
+          exportStatus.textContent = "Factura E / WSFEX: " + ticketText + "; " + pointsText + ". La prueba funcional WSFEX todavía no está acreditada.";
+          exportStatus.className = "small mt-2 " + (
+            data.wsfex_ticket_fingerprint_match && exportPointsReady
+              ? "text-warning" : "text-muted"
+          );
+        } else {
+          exportStatus.textContent = "";
+        }
       }
-      document.getElementById("arca-metric-points").textContent = pointsReady
-        ? (points.length + " sincronizados · sucursales cubiertas")
-        : (points.length + " sincronizados · revisar asignaciones");
+      document.getElementById("arca-metric-points").textContent = requiresWsfe
+        ? (pointsReady
+            ? (points.length + " sincronizados · sucursales cubiertas")
+            : (points.length + " sincronizados · revisar asignaciones"))
+        : requiresWsfex
+          ? (exportPointsReady ? "Puntos FEEWS asignados" : "Puntos FEEWS pendientes")
+          : "No requeridos por los tipos habilitados";
       document.getElementById("arca-pos-count").textContent = pointsReady
         ? (points.length + (points.length === 1 ? " punto" : " puntos") + " · una asignación por sucursal")
         : (points.length + " puntos · " + ((posReadiness.missing_branch_ids || []).length) + " sucursales sin punto único");
       const indicator = document.getElementById("arca-status-indicator");
-      if (!data.configured) {
+      if (!requiresGateway) {
+        indicator.className = "arca-status-indicator is-pending";
+        indicator.textContent = "Conexión directa no requerida";
+      } else if (!data.configured) {
         indicator.className = "arca-status-indicator is-pending";
         indicator.textContent = "Sin configurar";
       } else if (connection.status === "ready" && wsaaTicketValid && wsfeTestPassed) {
