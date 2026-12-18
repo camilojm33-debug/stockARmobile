@@ -329,3 +329,22 @@ def test_fiscal_status_and_ui_use_saved_enabled_document_requirements():
     assert "Factura E está deshabilitada: WSFEX y los puntos FEEWS no son requisitos." in template
     assert "arca-export-pos-panel" in template
     assert 'if not bool((enabled_documents or {}).get("factura_e"))' in sales_source
+
+
+def test_wsfex_and_wsfe_actions_are_separated_by_enabled_document_requirements():
+    source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+    sync_start = source.index("def arca_fiscal_sync_export_points_of_sale():")
+    sync_end = source.index('@bp.patch("/facturacion/arca/api/exportacion/puntos-de-venta/<int:point_id>/sucursal")', sync_start)
+    sync_route = source[sync_start:sync_end]
+    issue_start = source.index("def arca_fiscal_issue_export_sale(sale_id):")
+    issue_end = source.index('@bp.get("/facturacion/demo")', issue_start)
+    issue_route = source[issue_start:issue_end]
+
+    assert 'if not requirements["requires_wsfex"]' in sync_route
+    assert "arca-domestic-pos-panel" in template
+    assert 'class="arca-pos-panel mb-4{% if not fiscal_requirements.requires_wsfe %} d-none{% endif %}" id="arca-domestic-pos-panel"' in template
+    assert "arca-test-connection" in template
+    assert "arca-export-pos-panel" in template
+    assert issue_route.index("pending_document =") < issue_route.index('if not requirements["factura_e_enabled"]')
+    assert 'if not requirements["requires_wsfex"]' in issue_route
