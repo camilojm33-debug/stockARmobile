@@ -104,6 +104,9 @@
     <div class="ticket-actions no-print">
       <button class="btn btn-success" type="button" id="thermal-print-btn" onclick="printThermalTicket()">Imprimir en térmica</button>
       <a class="btn btn-primary" href="javascript:window.print()">Imprimir</a>
+      {% if authorized_fiscal_document %}
+      <a class="btn btn-outline-success" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=authorized_fiscal_document.id) }}" target="_blank" rel="noopener">Factura fiscal completa (PDF)</a>
+      {% endif %}
       <a class="btn btn-outline-secondary" href="{{ url_for('sales.view_sale', sale_id=sale.id) }}">Volver</a>
     </div>
     <div id="thermal-print-status" class="no-print small text-muted mt-2" role="status"></div>
@@ -188,7 +191,7 @@
         phone: {{ (ticket_context.phone if ticket_context else '')|tojson }},
         whatsapp: {{ (ticket_context.whatsapp if ticket_context else '')|tojson }},
         website: {{ (ticket_context.website if ticket_context else '')|tojson }},
-        footer: {{ (((ticket_context.footer or '') ~ ('\\n' ~ fiscal_print_footer if fiscal_print_footer else '')) if ticket_context else fiscal_print_footer)|tojson }},
+        footer: {{ (((ticket_context.footer or '') ~ (' | ' ~ fiscal_print_footer if fiscal_print_footer else '')) if ticket_context else fiscal_print_footer)|tojson }},
         fiscal_qr_url: {{ (fiscal_qr_url or '')|tojson }},
         payment_method: {{ ((sale.payment_method or '') ~ ((' + ' ~ sale.secondary_payment_method) if sale.secondary_payment_method else ''))|tojson }},
         items: [
@@ -215,6 +218,11 @@
       const health = await fetch(STOCKARMOBILE_PRINT_AGENT + '/health', { cache: 'no-store' });
       if (!health.ok) throw new Error('Agente de impresión no disponible');
       const printPayload = thermalTicketPayload();
+      if (String(printPayload.ticket.fiscal_qr_url || '').trim()) {
+        status.textContent = 'Comprobante ARCA autorizado: se imprimirá el ticket con su QR fiscal oficial.';
+        window.print();
+        return;
+      }
       const logoUrl = String(printPayload.ticket.logo_url || '').trim();
       if (logoUrl) {
         try {
