@@ -55,7 +55,7 @@ class ThermalPrinterService:
                 return Network(host, port=port), "network"
         return None, None
 
-    def print_sale_ticket(self, company, sale) -> ThermalPrintResult:
+    def print_sale_ticket(self, company, sale, *, fiscal_document=None) -> ThermalPrintResult:
         from services.sales.receipt_service import ReceiptService
 
         ticket_context = ReceiptService.ticket_context(company=company, sale=sale)
@@ -73,6 +73,7 @@ class ThermalPrinterService:
                 settings=settings,
                 preferences=preferences,
                 ticket_context=ticket_context,
+                fiscal_document=fiscal_document,
             )
             if settings.get("cashdrawer_enabled"):
                 try:
@@ -102,6 +103,7 @@ class ThermalPrinterService:
         settings: dict[str, Any],
         preferences: dict[str, Any],
         ticket_context: dict[str, Any] | None = None,
+        fiscal_document=None,
     ):
         from services.sales.receipt_service import ReceiptService
 
@@ -179,6 +181,34 @@ class ThermalPrinterService:
         printer.text(f"Impuestos: ${float(sale.tax or 0):.2f}\n")
         printer.set(align="left", bold=True)
         printer.text(f"TOTAL: ${float(sale.total_amount or 0):.2f}\n")
+        if fiscal_document is not None:
+            from services.sales.receipt_service import ReceiptService
+
+            fiscal_lines = ReceiptService.fiscal_lines(fiscal_document)
+            if fiscal_lines:
+                printer.text("-" * 32 + "\n")
+                printer.set(align="center", bold=True)
+                for fiscal_line in fiscal_lines:
+                    printer.text(f"{fiscal_line}\n")
+                try:
+                    from io import BytesIO
+                    from PIL import Image
+                    from services.fiscal.qr_service import create_qr_png
+
+                    qr_buffer = create_qr_png(fiscal_document, box_size=4)
+                    qr_image = Image.open(BytesIO(qr_buffer.getvalue())).convert("RGB")
+                    qr_image.thumbnail((360, 360))
+                    printer.set(align="center", bold=False)
+                    printer.image(qr_image)
+                    printer.text("\n")
+                except Exception:
+                    self._logger().warning(
+                        "No se pudo imprimir el QR ARCA en el ticket de la venta %s.",
+                        getattr(sale, "id", None),
+                        exc_info=True,
+                    )
+                printer.set(align="left", bold=False)
+                printer.text("-" * 32 + "\n")
         if ticket_context.get("footer"):
             printer.set(align="center", bold=False)
             printer.text(f"{ticket_context['footer']}\n")
