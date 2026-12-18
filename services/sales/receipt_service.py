@@ -382,7 +382,49 @@ class ReceiptService:
         return f"Pedido generado por el Vendedor IA de {business_name}."
 
     @staticmethod
-    def ticket_text(sale, ticket_brand):
+    def fiscal_lines(fiscal_document):
+        """Return compact fiscal data only for a persisted ARCA-authorized CAE."""
+        if (
+            fiscal_document is None
+            or str(getattr(fiscal_document, "status", "") or "").strip().lower() != "authorized"
+            or not str(getattr(fiscal_document, "cae", "") or "").strip()
+        ):
+            return []
+
+        labels = {
+            1: "FACTURA A", 2: "NOTA DE DEBITO A", 3: "NOTA DE CREDITO A",
+            6: "FACTURA B", 7: "NOTA DE DEBITO B", 8: "NOTA DE CREDITO B",
+            11: "FACTURA C", 12: "NOTA DE DEBITO C", 13: "NOTA DE CREDITO C",
+            19: "FACTURA E",
+        }
+        try:
+            pos_number = int(fiscal_document.pos_number)
+            cbte_number = int(fiscal_document.cbte_number)
+            cbte_type = int(fiscal_document.cbte_tipo)
+        except (TypeError, ValueError, AttributeError):
+            return []
+
+        environment = str(getattr(fiscal_document, "environment", "") or "").strip().lower()
+        if environment not in {"homologacion", "produccion"}:
+            return []
+        due_date = getattr(fiscal_document, "cae_due_date", None)
+        due_date_label = due_date.strftime("%d/%m/%Y") if due_date else "No informado"
+        number = f"{pos_number:05d}-{cbte_number:08d}"
+        environment_label = (
+            "DOCUMENTO DE PRUEBA - HOMOLOGACION"
+            if environment == "homologacion"
+            else "PRODUCCION"
+        )
+        return [
+            "COMPROBANTE FISCAL ARCA",
+            f"{labels.get(cbte_type, f'COMPROBANTE {cbte_type}')} {number}",
+            f"CAE: {str(fiscal_document.cae).strip()}",
+            f"Vencimiento CAE: {due_date_label}",
+            f"Ambiente: {environment_label}",
+        ]
+
+    @staticmethod
+    def ticket_text(sale, ticket_brand, fiscal_document=None):
         context = ReceiptService.ticket_context(sale=sale)
         brand = (ticket_brand or context["ticket_name"] or "STOCK ARMOBILE").strip()
         sale_datetime = ReceiptService._sale_datetime(sale)
@@ -427,6 +469,9 @@ class ReceiptService:
             if sale.tax:
                 lines.append(f"Impuestos: ${sale.tax:.2f}")
         lines.extend(["=" * 32, f"TOTAL: ${sale.total_amount:.2f}"])
+        fiscal_lines = ReceiptService.fiscal_lines(fiscal_document)
+        if fiscal_lines:
+            lines.extend(["-" * 32, *fiscal_lines])
         if context.get("footer"):
             lines.append(context["footer"])
         lines.append("Gracias por su compra!")

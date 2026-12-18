@@ -67,6 +67,30 @@
       <div class="ticket-total-final"><span>Total</span><strong>${{ "%.2f"|format(sale.total_amount) }}</strong></div>
     </div>
 
+    {% if authorized_fiscal_document and fiscal_lines %}
+    <section class="ticket-fiscal">
+      <hr>
+      <div class="ticket-fiscal-title">COMPROBANTE FISCAL AUTORIZADO POR ARCA</div>
+      <div>{{ fiscal_lines[1] }}</div>
+      <div><strong>CAE:</strong> {{ authorized_fiscal_document.cae }}</div>
+      <div><strong>Vencimiento CAE:</strong> {{ authorized_fiscal_document.cae_due_date.strftime('%d/%m/%Y') if authorized_fiscal_document.cae_due_date else 'No informado' }}</div>
+      <div class="ticket-fiscal-environment">
+        {% if authorized_fiscal_document.environment == 'homologacion' %}
+        DOCUMENTO DE PRUEBA · HOMOLOGACIÓN
+        {% else %}
+        PRODUCCIÓN
+        {% endif %}
+      </div>
+      {% if fiscal_qr_data_uri %}
+      <div class="ticket-fiscal-qr">
+        <img src="{{ fiscal_qr_data_uri }}" alt="QR oficial ARCA del comprobante autorizado">
+        <div>Escaneá para consultar el comprobante en ARCA.</div>
+      </div>
+      {% endif %}
+      <div class="ticket-fiscal-note">Este resumen acompaña al comprobante fiscal. La factura completa está disponible en PDF.</div>
+    </section>
+    {% endif %}
+
     {% set visible_ticket_note = ticket_note if ticket_note is defined else sale.note %}
     {% if visible_ticket_note %}
     <hr>
@@ -80,6 +104,9 @@
     <div class="ticket-actions no-print">
       <button class="btn btn-success" type="button" id="thermal-print-btn" onclick="printThermalTicket()">Imprimir en térmica</button>
       <a class="btn btn-primary" href="javascript:window.print()">Imprimir</a>
+      {% if authorized_fiscal_document %}
+      <a class="btn btn-outline-success" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=authorized_fiscal_document.id) }}" target="_blank" rel="noopener">Factura fiscal completa (PDF)</a>
+      {% endif %}
       <a class="btn btn-outline-secondary" href="{{ url_for('sales.view_sale', sale_id=sale.id) }}">Volver</a>
     </div>
     <div id="thermal-print-status" class="no-print small text-muted mt-2" role="status"></div>
@@ -118,6 +145,12 @@
   .ticket-line-total { font-weight: 700; }
   .ticket-totals > div { display: flex; justify-content: space-between; margin: 3px 0; }
   .ticket-total-final { font-size: 15px; font-weight: 800; padding-top: 6px; border-top: 1px solid #222; }
+  .ticket-fiscal { margin-top: 10px; font-size: 11px; overflow-wrap: anywhere; }
+  .ticket-fiscal-title { font-weight: 800; text-align: center; margin-bottom: 4px; }
+  .ticket-fiscal-environment { font-weight: 800; text-align: center; margin-top: 4px; }
+  .ticket-fiscal-qr { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 8px 0; text-align: center; }
+  .ticket-fiscal-qr img { width: 34mm; height: 34mm; object-fit: contain; image-rendering: pixelated; }
+  .ticket-fiscal-note { color: #555; text-align: center; font-size: 9px; }
   .ticket-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
   .ticket-actions .btn { flex: 1 1 auto; }
   @media (max-width: 575.98px) {
@@ -158,7 +191,8 @@
         phone: {{ (ticket_context.phone if ticket_context else '')|tojson }},
         whatsapp: {{ (ticket_context.whatsapp if ticket_context else '')|tojson }},
         website: {{ (ticket_context.website if ticket_context else '')|tojson }},
-        footer: {{ (ticket_context.footer if ticket_context else '')|tojson }},
+        footer: {{ (((ticket_context.footer or '') ~ (' | ' ~ fiscal_print_footer if fiscal_print_footer else '')) if ticket_context else fiscal_print_footer)|tojson }},
+        fiscal_qr_url: {{ (fiscal_qr_url or '')|tojson }},
         payment_method: {{ ((sale.payment_method or '') ~ ((' + ' ~ sale.secondary_payment_method) if sale.secondary_payment_method else ''))|tojson }},
         items: [
           {% for row in rows %}
@@ -184,6 +218,11 @@
       const health = await fetch(STOCKARMOBILE_PRINT_AGENT + '/health', { cache: 'no-store' });
       if (!health.ok) throw new Error('Agente de impresión no disponible');
       const printPayload = thermalTicketPayload();
+      if (String(printPayload.ticket.fiscal_qr_url || '').trim()) {
+        status.textContent = 'Comprobante ARCA autorizado: se imprimirá el ticket con su QR fiscal oficial.';
+        window.print();
+        return;
+      }
       const logoUrl = String(printPayload.ticket.logo_url || '').trim();
       if (logoUrl) {
         try {

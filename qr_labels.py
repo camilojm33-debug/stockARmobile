@@ -1183,11 +1183,11 @@ def print_all():
 @bp.route("/ticket/<int:sale_id>.pdf")
 @tenant_required
 def generate_pdf_ticket(sale_id):
-    from app import Company, Sale, SaleItem
+    from app import Company, FiscalDocument, Sale, SaleItem
     from flask import current_app
     from pathlib import Path
     from reportlab.lib.styles import ParagraphStyle
-    from reportlab.platypus import Preformatted
+    from reportlab.platypus import Paragraph, Preformatted
     from services.sales.receipt_service import ReceiptService
     from sales import _sale_ticket_accessible_query
 
@@ -1195,7 +1195,21 @@ def generate_pdf_ticket(sale_id):
     sale = _sale_ticket_accessible_query(sale_query, Sale).filter(Sale.id == sale_id).first_or_404()
     company = Company.query.filter_by(id=sale.company_id).first() if sale.company_id else None
     context = ReceiptService.ticket_context(company=company, sale=sale)
-    ticket_text = ReceiptService.ticket_text(sale, context["ticket_name"])
+    authorized_fiscal_document = (
+        FiscalDocument.query.filter_by(
+            company_id=sale.company_id,
+            source_type="sale",
+            source_id=sale.id,
+            status="authorized",
+        )
+        .order_by(FiscalDocument.id.desc())
+        .first()
+    )
+    ticket_text = ReceiptService.ticket_text(
+        sale,
+        context["ticket_name"],
+        fiscal_document=authorized_fiscal_document,
+    )
 
     settings = context.get("printer_settings") or {}
     paper_size = str(settings.get("paper_size") or "Ticket80").strip().lower()
@@ -1210,6 +1224,9 @@ def generate_pdf_ticket(sale_id):
         lines = ticket_text.splitlines()
         page_size = (80 * mm, max(110 * mm, (len(lines) * 4.6 + 16) * mm))
         margin, font_size, leading, max_line = 4 * mm, 6.5, 8, 38
+
+    if authorized_fiscal_document:
+        page_size = (page_size[0], page_size[1] + 42 * mm)
 
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -1244,6 +1261,37 @@ def generate_pdf_ticket(sale_id):
         except Exception:
             current_app.logger.warning("No se pudo incluir el logo en el PDF del ticket de venta %s.", sale.id)
     story.append(Preformatted(ticket_text, style, maxLineLength=max_line))
+    if authorized_fiscal_document:
+        try:
+            from services.fiscal.qr_service import create_qr_png
+
+            qr_buffer = create_qr_png(authorized_fiscal_document, box_size=4)
+            fiscal_qr_image = PdfImage(
+                BytesIO(qr_buffer.getvalue()),
+                width=32 * mm,
+                height=32 * mm,
+            )
+            fiscal_qr_image.hAlign = "CENTER"
+            story.extend([
+                Spacer(1, 2 * mm),
+                fiscal_qr_image,
+                Paragraph(
+                    "QR oficial para consultar el comprobante autorizado en ARCA.",
+                    ParagraphStyle(
+                        "FiscalTicketQrHint",
+                        parent=style,
+                        alignment=1,
+                        fontSize=6,
+                        leading=7,
+                    ),
+                ),
+            ])
+        except Exception:
+            current_app.logger.warning(
+                "No se pudo agregar el QR ARCA al PDF del ticket de la venta %s.",
+                sale.id,
+                exc_info=True,
+            )
     doc.build(story)
     buffer.seek(0)
     return send_file(buffer, mimetype="application/pdf", as_attachment=False, download_name=f"ticket_{sale.id}.pdf")
