@@ -1837,6 +1837,10 @@ def mark_comprobante_issued(sale_id):
         from services.business_billing_service import BusinessBillingService
         company = Company.query.filter_by(id=sale.company_id).first()
         config = BusinessBillingService.load_config(company) if company else {}
+        enabled_documents = config.get("documents_enabled") if isinstance(config, dict) else {}
+        if not bool((enabled_documents or {}).get("factura_e")):
+            flash("Factura E no está habilitada en Tipos de comprobantes para esta empresa.", "warning")
+            return redirect(url_for("sales.view_sale", sale_id=sale.id))
         fiscal = config.get("fiscal") if isinstance(config, dict) else {}
         try:
             issuer_iva_condition_id = int((fiscal or {}).get("iva_condition_id"))
