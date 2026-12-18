@@ -7456,14 +7456,22 @@ def arca_fiscal_issue_adjustment_note(original_document_id):
 def arca_fiscal_connection_status():
     from datetime import datetime, timezone
     from app import (
-        FiscalAuthTicket, FiscalConnection, FiscalCredential,
+        Company, FiscalAuthTicket, FiscalConnection, FiscalCredential,
         FiscalDocument, FiscalDocumentEvent, FiscalPointOfSale, FiscalExportPointOfSale,
     )
+    from services.fiscal.setup_requirements import get_fiscal_setup_requirements
     from services.fiscal.connection_service import (
         get_point_of_sale_readiness, operator_credential_summary,
     )
 
     company_id = getattr(current_user, "company_id", None)
+    company = Company.query.filter_by(id=company_id).first()
+    billing_config = _billing_business_config(company) if company is not None else {}
+    fiscal_config = billing_config.get("fiscal") or {}
+    fiscal_requirements = get_fiscal_setup_requirements(
+        billing_config.get("documents_enabled") or {},
+        fiscal_config.get("iva_condition_id"),
+    )
     connections = (
         FiscalConnection.query.filter_by(company_id=company_id)
         .order_by(FiscalConnection.is_selected.desc(), FiscalConnection.environment.asc(), FiscalConnection.mode.asc())
@@ -7478,6 +7486,8 @@ def arca_fiscal_connection_status():
             "points_ready_for_active_branches": False,
             "wsfex_ticket_fingerprint_match": False,
             "export_point_of_sale_readiness": None,
+            "fiscal_requirements": fiscal_requirements,
+            "billing_documents_enabled": billing_config.get("documents_enabled") or {},
             "connections": [],
             "connection": None,
             "active_connection_id": None,
@@ -7633,6 +7643,8 @@ def arca_fiscal_connection_status():
         "points_of_sale": selected["points_of_sale"] if selected else [],
         "export_points_of_sale": selected["export_points_of_sale"] if selected else [],
         "recent_activity": selected["recent_activity"] if selected else [],
+        "fiscal_requirements": fiscal_requirements,
+        "billing_documents_enabled": billing_config.get("documents_enabled") or {},
     })
 
 @bp.post("/facturacion/arca/api/conexion")
