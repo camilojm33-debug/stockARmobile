@@ -8152,13 +8152,30 @@ def arca_fiscal_recover_interrupted_issuance():
 @bp.post("/facturacion/arca/api/exportacion/puntos-de-venta/sincronizar")
 @business_billing_admin_required
 def arca_fiscal_sync_export_points_of_sale():
-    from app import FiscalExportPointOfSale, db
+    from app import Company, FiscalExportPointOfSale, db
+    from services.fiscal.setup_requirements import get_fiscal_setup_requirements
     from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
     from services.fiscal.exceptions import FiscalError
     from services.fiscal.wsaa_client import WSAAClient
     from services.fiscal.wsfexv1_client import WSFEXv1Client, extract_fex_block
 
     company_id = getattr(current_user, "company_id", None)
+    company = Company.query.filter_by(id=company_id).first_or_404()
+    billing_config = _billing_business_config(company)
+    fiscal_config = billing_config.get("fiscal") or {}
+    requirements = get_fiscal_setup_requirements(
+        billing_config.get("documents_enabled") or {},
+        fiscal_config.get("iva_condition_id"),
+    )
+    if not requirements["requires_wsfex"]:
+        return jsonify({
+            "success": False,
+            "error": (
+                "WSFEX no es un requisito para los tipos de comprobantes habilitados. "
+                "Activá Factura E y verificá que el régimen del emisor corresponda a emisión por Web Services."
+            ),
+        }), 409
+
     payload = request.get_json(silent=True) or {}
     raw_connection_id = payload.get("connection_id")
     connection = None
@@ -8323,13 +8340,27 @@ def arca_fiscal_map_export_point_of_sale(point_id):
 @bp.get("/facturacion/arca/api/exportacion/parametros")
 @business_billing_admin_required
 def arca_fiscal_export_parameters():
-    from app import db
+    from app import Company, db
+    from services.fiscal.setup_requirements import get_fiscal_setup_requirements
     from services.fiscal.connection_service import get_or_refresh_ticket, load_credentials, resolve_connection
     from services.fiscal.exceptions import FiscalError
     from services.fiscal.wsaa_client import WSAAClient
     from services.fiscal.wsfexv1_client import WSFEXv1Client, extract_fex_block
 
     company_id = getattr(current_user, "company_id", None)
+    company = Company.query.filter_by(id=company_id).first_or_404()
+    billing_config = _billing_business_config(company)
+    fiscal_config = billing_config.get("fiscal") or {}
+    requirements = get_fiscal_setup_requirements(
+        billing_config.get("documents_enabled") or {},
+        fiscal_config.get("iva_condition_id"),
+    )
+    if not requirements["requires_wsfex"]:
+        return jsonify({
+            "success": False,
+            "error": "Los catálogos WSFEX solo se consultan cuando Factura E está habilitada y corresponde emisión por Web Services.",
+        }), 409
+
     raw_connection_id = request.args.get("connection_id")
     try:
         connection_id = int(raw_connection_id) if raw_connection_id not in (None, "") else None
@@ -8412,6 +8443,7 @@ def arca_fiscal_issue_export_sale(sale_id):
     import json
     from decimal import Decimal
     from app import Company, FiscalConnection, FiscalDocument, FiscalExportPointOfSale, Sale, db
+    from services.fiscal.setup_requirements import get_fiscal_setup_requirements
     from services.fiscal.connection_service import resolve_connection
     from services.fiscal.exceptions import FiscalAuthorizationUnknown, FiscalError
     from services.fiscal.export_authorization_service import FiscalExportAuthorizationService
@@ -8419,6 +8451,22 @@ def arca_fiscal_issue_export_sale(sale_id):
 
     company_id = getattr(current_user, "company_id", None)
     company = Company.query.filter_by(id=company_id).first_or_404()
+    billing_config = _billing_business_config(company)
+    fiscal_config = billing_config.get("fiscal") or {}
+    requirements = get_fiscal_setup_requirements(
+        billing_config.get("documents_enabled") or {},
+        fiscal_config.get("iva_condition_id"),
+    )
+    if not requirements["factura_e_enabled"]:
+        return jsonify({
+            "success": False,
+            "error": "Factura E no está habilitada en Tipos de comprobantes para esta empresa.",
+        }), 409
+    if not requirements["requires_wsfex"]:
+        return jsonify({
+            "success": False,
+            "error": "Este emisor debe emitir Factura E desde ARCA Comprobantes en línea. WSFEX no corresponde a su condición fiscal.",
+        }), 409
     sale = (
         Sale.query.filter_by(id=sale_id, company_id=company.id)
         .with_for_update()
