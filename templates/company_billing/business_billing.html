@@ -525,12 +525,12 @@
         </div>
         <div class="arca-status-panel mb-4" aria-live="polite">
           <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start"><div><span class="arca-eyebrow">ESTADO ACTUAL</span><h4 class="h6 fw-bold mb-1">Diagnóstico de conexión</h4><div id="arca-status" class="text-muted">Consultando estado…</div></div><span class="arca-status-indicator" id="arca-status-indicator">Verificando</span></div>
-          <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-outline-primary" id="arca-test-connection" type="button"><i class="bi bi-activity me-1"></i>Probar conexión con ARCA</button><button class="btn btn-outline-secondary" id="arca-sync-pos" type="button"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar puntos de venta</button><button class="btn btn-outline-secondary" id="arca-recover-lock" type="button"><i class="bi bi-shield-check me-1"></i>Conciliar bloqueo fiscal</button><button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button></div>
+          <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-outline-primary{% if not fiscal_requirements.requires_wsfe %} d-none{% endif %}" id="arca-test-connection" type="button"><i class="bi bi-activity me-1"></i>Probar conexión con ARCA</button><button class="btn btn-outline-secondary{% if not fiscal_requirements.requires_wsfe %} d-none{% endif %}" id="arca-sync-pos" type="button"><i class="bi bi-arrow-repeat me-1"></i>Sincronizar puntos de venta</button><button class="btn btn-outline-secondary" id="arca-recover-lock" type="button"><i class="bi bi-shield-check me-1"></i>Conciliar bloqueo fiscal</button><button class="btn btn-outline-success d-none" id="arca-confirm-delegation" type="button">Confirmar delegación realizada en ARCA</button></div>
           <label class="form-label small mt-2" for="arca-recovery-reason">Motivo de conciliación</label><select class="form-select form-select-sm" id="arca-recovery-reason"><option value="">Seleccionar motivo</option><option value="resultado_indeterminado">Resultado indeterminado</option><option value="proceso_interrumpido">Proceso interrumpido</option><option value="verificacion_manual">Verificación manual</option></select>
-          <div class="form-text mt-2">La prueba consulta WSAA y WSFEv1 en el ambiente elegido. Si falla, el sistema mostrará el diagnóstico devuelto por ARCA.</div>
+          <div class="form-text mt-2{% if not fiscal_requirements.requires_wsfe %} d-none{% endif %}" id="arca-wsfe-test-help">La prueba consulta WSAA y WSFEv1 en el ambiente elegido. Si falla, el sistema mostrará el diagnóstico devuelto por ARCA.</div>
           <div class="small mt-2{% if not fiscal_requirements.requires_wsfex %} d-none{% endif %}" id="arca-export-readiness" aria-live="polite">Exportación (Factura E): pendiente de diagnóstico WSFEX.</div>
         </div>
-        <div id="arca-homologation-pos-preflight" class="alert alert-info mb-4">
+        <div id="arca-homologation-pos-preflight" class="alert alert-info mb-4{% if not fiscal_requirements.requires_wsfe %} d-none{% endif %}">
           <div class="fw-semibold mb-1">Comprobar un punto de venta en homologación</div>
           <p class="small mb-2">Consulta de solo lectura a FECompUltimoAutorizado para Factura C (tipo 11). No emite comprobantes, no consume numeración y no genera CAE.</p>
           <div class="row g-2 align-items-end">
@@ -556,7 +556,7 @@
           </div>
         </div>
         <div id="arca-delegated-credential-notice" class="alert alert-info d-none mb-4"><strong><i class="bi bi-building-lock me-1"></i>Certificado de operador delegado.</strong> StockArMobile administra el certificado y la clave privada del CUIT operador como secretos internos del servidor. El comercio no debe cargar, copiar ni compartir esas credenciales. El CUIT emisor de la factura sigue siendo el CUIT fiscal de este comercio.</div>
-        <div class="arca-pos-panel mb-4"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2"><div><span class="arca-eyebrow">ETAPA 5</span><h4 class="h6 fw-bold mb-0">Puntos de venta y sucursales</h4></div><span class="badge text-bg-light border" id="arca-pos-count">0 puntos sincronizados</span></div><p class="small text-muted">Consultá los puntos habilitados directamente en ARCA y asigná cada punto activo a una sucursal. La asignación es exclusiva dentro de esta empresa.</p><div id="arca-points-list" class="text-muted">Todavía no hay puntos de venta sincronizados.</div></div>
+        <div class="arca-pos-panel mb-4{% if not fiscal_requirements.requires_wsfe %} d-none{% endif %}" id="arca-domestic-pos-panel"><div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2"><div><span class="arca-eyebrow">ETAPA 5</span><h4 class="h6 fw-bold mb-0">Puntos de venta y sucursales</h4></div><span class="badge text-bg-light border" id="arca-pos-count">0 puntos sincronizados</span></div><p class="small text-muted">Consultá los puntos habilitados directamente en ARCA y asigná cada punto activo a una sucursal. La asignación es exclusiva dentro de esta empresa.</p><div id="arca-points-list" class="text-muted">Todavía no hay puntos de venta sincronizados.</div></div>
         <div class="arca-pos-panel mb-4 border border-primary-subtle rounded p-3{% if not fiscal_requirements.requires_wsfex %} d-none{% endif %}" id="arca-export-pos-panel">
           <div class="d-flex flex-wrap justify-content-between gap-2 align-items-center mb-2">
             <div><span class="arca-eyebrow">WSFEXv1 · EXPORTACIONES</span><h4 class="h6 fw-bold mb-0">Puntos de venta de exportación (FEEWS)</h4></div>
@@ -741,6 +741,11 @@
       document.getElementById("arca-connection-setup-card").classList.toggle("d-none", !requiresGateway);
       document.getElementById("arca-progress-wrap").classList.toggle("d-none", !requiresGateway);
       document.getElementById("arca-export-pos-panel").classList.toggle("d-none", !requiresWsfex);
+      document.getElementById("arca-domestic-pos-panel").classList.toggle("d-none", !requiresWsfe);
+      document.getElementById("arca-test-connection").classList.toggle("d-none", !requiresWsfe);
+      document.getElementById("arca-sync-pos").classList.toggle("d-none", !requiresWsfe);
+      document.getElementById("arca-wsfe-test-help").classList.toggle("d-none", !requiresWsfe);
+      document.getElementById("arca-homologation-pos-preflight").classList.toggle("d-none", !requiresWsfe);
       const manualExportGuidance = document.getElementById("arca-manual-export-guidance");
       if (manualExportGuidance) {
         manualExportGuidance.classList.toggle("d-none", !requiresManualExport);
@@ -904,12 +909,17 @@
       } else if (!data.configured) {
         indicator.className = "arca-status-indicator is-pending";
         indicator.textContent = "Sin configurar";
-      } else if (connection.status === "ready" && wsaaTicketValid && wsfeTestPassed) {
+      } else if (connection.status === "ready" && authenticationReady && requiredPointsReady) {
         indicator.className = "arca-status-indicator is-success";
-        indicator.textContent = "WSAA vigente · WSFEv1 probado";
-      } else if (connection.status === "ready" && wsaaTicketValid) {
+        indicator.textContent = "Servicios ARCA requeridos verificados";
+      } else if (connection.status === "ready" && authenticationReady) {
         indicator.className = "arca-status-indicator is-pending";
-        indicator.textContent = "WSAA vigente · falta prueba WSFEv1";
+        indicator.textContent = "Autenticación vigente · faltan puntos requeridos";
+      } else if (connection.status === "ready" && (
+        (requiresWsfe && wsaaTicketValid) || (requiresWsfex && data.wsfex_ticket_fingerprint_match)
+      )) {
+        indicator.className = "arca-status-indicator is-pending";
+        indicator.textContent = "Autenticación parcial · falta completar las pruebas requeridas";
       } else if (connection.status === "error") {
         indicator.className = "arca-status-indicator is-error";
         indicator.textContent = "Requiere revisión";
