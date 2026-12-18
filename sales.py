@@ -1683,7 +1683,8 @@ def success(sale_id):
         .order_by(FiscalDocument.id.desc())
         .first()
     )
-    ticket_html = _ticket_text(sale)
+    authorized_fiscal_document = _authorized_fiscal_document_for_sale(sale)
+    ticket_html = _ticket_text(sale, fiscal_document=authorized_fiscal_document)
     return render_template(
         "ventas/success.html",
         sale=sale,
@@ -1910,12 +1911,16 @@ def print_ticket(sale_id):
 @tenant_required
 def thermal_ticket(sale_id):
     from app import Company, Sale, SaleItem
+    from services.sales.receipt_service import ReceiptService
 
     company = Company.query.filter_by(id=getattr(current_user, "company_id", None)).first_or_404()
     sale = _sale_ticket_accessible_query(
         Sale.query.options(selectinload(Sale.items).selectinload(SaleItem.product)),
         Sale,
     ).filter(Sale.id == sale_id).first_or_404()
+    authorized_fiscal_document = _authorized_fiscal_document_for_sale(sale)
+    fiscal_lines = ReceiptService.fiscal_lines(authorized_fiscal_document)
+    qr_data = _fiscal_ticket_qr_data(authorized_fiscal_document)
     ticket_context = ReceiptService.ticket_context(company=company, sale=sale)
     ticket_brand = ticket_context["ticket_name"]
     return render_template(
@@ -1923,11 +1928,16 @@ def thermal_ticket(sale_id):
         sale=sale,
         rows=_ticket_rows(sale),
         charge_rows=_ticket_charge_rows(sale),
-        ticket_text=_ticket_text(sale, ticket_brand=ticket_brand),
+        ticket_text=_ticket_text(sale, ticket_brand=ticket_brand, fiscal_document=authorized_fiscal_document),
         ticket_brand=ticket_brand,
         ticket_note=_ticket_note(sale, ticket_brand=ticket_brand),
         ticket_context=ticket_context,
         printer_settings=ticket_context["printer_settings"],
+        authorized_fiscal_document=authorized_fiscal_document,
+        fiscal_lines=fiscal_lines,
+        fiscal_print_footer="\\n".join(fiscal_lines),
+        fiscal_qr_data_uri=qr_data["fiscal_qr_data_uri"],
+        fiscal_qr_url=qr_data["fiscal_qr_url"],
     )
 
 
@@ -1942,7 +1952,12 @@ def print_thermal_ticket(sale_id):
         Sale.query.options(selectinload(Sale.items).selectinload(SaleItem.product)),
         Sale,
     ).filter(Sale.id == sale_id).first_or_404()
-    result = ThermalPrinterService().print_sale_ticket(company, sale)
+    authorized_fiscal_document = _authorized_fiscal_document_for_sale(sale)
+    result = ThermalPrinterService().print_sale_ticket(
+        company,
+        sale,
+        fiscal_document=authorized_fiscal_document,
+    )
     if result.printed:
         flash("Ticket enviado a la impresora térmica.", "success")
     else:
@@ -2079,6 +2094,47 @@ def api_recent_sales():
     )
 
 
+def _authorized_fiscal_document_for_sale(sale):
+    """Load only the authorized fiscal document belonging to this tenant's sale."""
+    from app import FiscalDocument
+
+    if sale is None or not getattr(sale, "company_id", None):
+        return None
+    return (
+        FiscalDocument.query.filter_by(
+            company_id=sale.company_id,
+            source_type="sale",
+            source_id=sale.id,
+            status="authorized",
+        )
+        .order_by(FiscalDocument.id.desc())
+        .first()
+    )
+
+
+def _fiscal_ticket_qr_data(fiscal_document):
+    """Build the official ARCA QR image/URL; never fabricate one for a pending CAE."""
+    if not fiscal_document:
+        return {"fiscal_qr_data_uri": None, "fiscal_qr_url": None}
+    try:
+        import base64
+        from services.fiscal.qr_service import build_qr_url, create_qr_png
+
+        qr_buffer = create_qr_png(fiscal_document, box_size=4)
+        encoded = base64.b64encode(qr_buffer.getvalue()).decode("ascii")
+        return {
+            "fiscal_qr_data_uri": f"data:image/png;base64,{encoded}",
+            "fiscal_qr_url": build_qr_url(fiscal_document),
+        }
+    except Exception:
+        current_app.logger.warning(
+            "No se pudo preparar el QR ARCA para el ticket de la venta %s.",
+            getattr(fiscal_document, "source_id", None),
+            exc_info=True,
+        )
+        return {"fiscal_qr_data_uri": None, "fiscal_qr_url": None}
+
+
 def _ticket_context(sale=None):
     from app import Company
 
@@ -2094,10 +2150,11 @@ def _ticket_brand_name(sale=None):
     return _ticket_context(sale).get("ticket_name") or "STOCK ARMOBILE"
 
 
-def _ticket_text(sale, ticket_brand=None):
+def _ticket_text(sale, ticket_brand=None, fiscal_document=None):
     return ReceiptService.ticket_text(
         sale,
         ticket_brand=(ticket_brand or _ticket_brand_name(sale) or "STOCK ARMOBILE"),
+        fiscal_document=fiscal_document,
     )
 
 
