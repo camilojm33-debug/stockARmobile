@@ -811,26 +811,29 @@
         nextLink.href = next.href;
 
         if (next.key === "points") {
-          const readiness = data.point_of_sale_readiness || {};
-          const inactiveAssignments = readiness.inactive_branch_assignments || [];
-          const incompleteAssignments = (readiness.assignments || []).filter(item => !item.ready);
-          if (inactiveAssignments.length) {
-            const stale = inactiveAssignments.map(item =>
-              item.branch_name + " (punto " + (item.point_numbers || []).join(", ") + ")"
-            ).join("; ");
-            nextDetail.textContent = "Hay puntos asociados a sucursales inactivas: " + stale +
-              ". Elegí la sucursal activa equivalente en la tabla; la asignación anterior no completa esta etapa.";
-          } else if (incompleteAssignments.length) {
-            const missing = incompleteAssignments.map(item => {
-              const name = item.branch_name || "Sucursal";
-              const numbers = (item.point_numbers || []).join(", ");
-              return name + (numbers ? " (puntos " + numbers + ")" : "");
-            }).join("; ");
-            nextDetail.textContent = "Todavía falta una asignación única de punto activo para: " + missing +
-              ". Seleccioná una sucursal activa en cada fila y esperá la confirmación de guardado.";
+          if (requiresWsfe) {
+            const readiness = data.point_of_sale_readiness || {};
+            const inactiveAssignments = readiness.inactive_branch_assignments || [];
+            const incompleteAssignments = (readiness.assignments || []).filter(item => !item.ready);
+            if (inactiveAssignments.length) {
+              const stale = inactiveAssignments.map(item =>
+                item.branch_name + " (punto " + (item.point_numbers || []).join(", ") + ")"
+              ).join("; ");
+              nextDetail.textContent = "Hay puntos asociados a sucursales inactivas: " + stale +
+                ". Elegí la sucursal activa equivalente en la tabla; la asignación anterior no completa esta etapa.";
+            } else if (incompleteAssignments.length) {
+              const missing = incompleteAssignments.map(item => {
+                const name = item.branch_name || "Sucursal";
+                const numbers = (item.point_numbers || []).join(", ");
+                return name + (numbers ? " (puntos " + numbers + ")" : "");
+              }).join("; ");
+              nextDetail.textContent = "Todavía falta una asignación única de punto activo para: " + missing +
+                ". Seleccioná una sucursal activa en cada fila y esperá la confirmación de guardado.";
+            }
           }
           if (requiresWsfex && !exportPointsReady) {
-            nextDetail.textContent += " También falta sincronizar y asignar un punto FEEWS para cada sucursal que opere con Factura E.";
+            nextDetail.textContent += (requiresWsfe ? " También" : "") +
+              " falta sincronizar y asignar un punto FEEWS para cada sucursal que opere con Factura E.";
           }
           if (requiresWsfex && !requiresWsfe) {
             nextTitle.textContent = "Asigná los puntos de exportación";
@@ -899,9 +902,14 @@
         : requiresWsfex
           ? (exportPointsReady ? "Puntos FEEWS asignados" : "Puntos FEEWS pendientes")
           : "No requeridos por los tipos habilitados";
-      document.getElementById("arca-pos-count").textContent = pointsReady
-        ? (points.length + (points.length === 1 ? " punto" : " puntos") + " · una asignación por sucursal")
-        : (points.length + " puntos · " + ((posReadiness.missing_branch_ids || []).length) + " sucursales sin punto único");
+      document.getElementById("arca-pos-count").textContent = requiresWsfe
+        ? (pointsReady
+            ? (points.length + (points.length === 1 ? " punto" : " puntos") + " · una asignación por sucursal")
+            : (points.length + " puntos · " + ((posReadiness.missing_branch_ids || []).length) + " sucursales sin punto único"))
+        : requiresWsfex
+          ? ((data.export_points_of_sale || []).length + " puntos FEEWS · " +
+              (exportPointsReady ? "asignaciones completas" : "revisar asignaciones"))
+          : "No requeridos por los tipos habilitados";
       const indicator = document.getElementById("arca-status-indicator");
       if (!requiresGateway) {
         indicator.className = "arca-status-indicator is-pending";
