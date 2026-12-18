@@ -260,3 +260,72 @@ def test_fiscal_pos_selector_offers_only_active_branches_and_flags_legacy_assign
     assert "Asignación anterior: sucursal inactiva" in template
     assert "inactive_branch_assignments" in helper
     assert "Elegí la sucursal activa" in template
+
+
+def test_fiscal_setup_requirements_follow_enabled_document_types():
+    from services.fiscal.setup_requirements import get_fiscal_setup_requirements
+
+    domestic_only = get_fiscal_setup_requirements(
+        {
+            "factura_b": True,
+            "factura_c": True,
+            "factura_e": False,
+            "recibo": True,
+            "presupuesto": True,
+        },
+        6,
+    )
+    assert domestic_only["requires_gateway"] is True
+    assert domestic_only["requires_wsfe"] is True
+    assert domestic_only["requires_wsfex"] is False
+    assert domestic_only["factura_e_enabled"] is False
+    assert domestic_only["requires_external_factura_e"] is False
+
+    internal_documents_only = get_fiscal_setup_requirements(
+        {"ticket": True, "recibo": True, "presupuesto": True},
+        6,
+    )
+    assert internal_documents_only["requires_gateway"] is False
+    assert internal_documents_only["requires_wsfe"] is False
+    assert internal_documents_only["requires_wsfex"] is False
+
+
+def test_monotributo_factura_e_uses_external_arca_flow_without_wsfex_prerequisites():
+    from services.fiscal.setup_requirements import get_fiscal_setup_requirements
+
+    requirements = get_fiscal_setup_requirements(
+        {"factura_e": True, "factura_c": True},
+        6,
+    )
+    assert requirements["factura_e_enabled"] is True
+    assert requirements["requires_external_factura_e"] is True
+    assert requirements["requires_wsfex"] is False
+    assert requirements["requires_wsfe"] is True
+
+
+def test_non_monotributo_factura_e_requires_wsfex_only_when_enabled():
+    from services.fiscal.setup_requirements import get_fiscal_setup_requirements
+
+    enabled = get_fiscal_setup_requirements({"factura_e": True}, 1)
+    assert enabled["requires_wsfex"] is True
+    assert enabled["requires_gateway"] is True
+
+    disabled = get_fiscal_setup_requirements({"factura_e": False}, 1)
+    assert disabled["requires_wsfex"] is False
+    assert disabled["requires_gateway"] is False
+
+
+def test_fiscal_status_and_ui_use_saved_enabled_document_requirements():
+    source = (ROOT / "company_billing.py").read_text(encoding="utf-8")
+    template = (ROOT / "templates/company_billing/business_billing.html").read_text(encoding="utf-8")
+    sales_source = (ROOT / "sales.py").read_text(encoding="utf-8")
+    status_start = source.index("def arca_fiscal_connection_status():")
+    status_end = source.index('@bp.post("/facturacion/arca/api/conexion")', status_start)
+    status_route = source[status_start:status_end]
+
+    assert "get_fiscal_setup_requirements(" in status_route
+    assert '"fiscal_requirements": fiscal_requirements' in status_route
+    assert "requiresWsfex" in template
+    assert "Factura E está deshabilitada: WSFEX y los puntos FEEWS no son requisitos." in template
+    assert "arca-export-pos-panel" in template
+    assert 'if not bool((enabled_documents or {}).get("factura_e"))' in sales_source
