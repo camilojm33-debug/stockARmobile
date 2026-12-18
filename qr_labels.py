@@ -1183,7 +1183,7 @@ def print_all():
 @bp.route("/ticket/<int:sale_id>.pdf")
 @tenant_required
 def generate_pdf_ticket(sale_id):
-    from app import Company, Sale, SaleItem
+    from app import Company, FiscalDocument, Sale, SaleItem
     from flask import current_app
     from pathlib import Path
     from reportlab.lib.styles import ParagraphStyle
@@ -1195,7 +1195,21 @@ def generate_pdf_ticket(sale_id):
     sale = _sale_ticket_accessible_query(sale_query, Sale).filter(Sale.id == sale_id).first_or_404()
     company = Company.query.filter_by(id=sale.company_id).first() if sale.company_id else None
     context = ReceiptService.ticket_context(company=company, sale=sale)
-    ticket_text = ReceiptService.ticket_text(sale, context["ticket_name"])
+    authorized_fiscal_document = (
+        FiscalDocument.query.filter_by(
+            company_id=sale.company_id,
+            source_type="sale",
+            source_id=sale.id,
+            status="authorized",
+        )
+        .order_by(FiscalDocument.id.desc())
+        .first()
+    )
+    ticket_text = ReceiptService.ticket_text(
+        sale,
+        context["ticket_name"],
+        fiscal_document=authorized_fiscal_document,
+    )
 
     settings = context.get("printer_settings") or {}
     paper_size = str(settings.get("paper_size") or "Ticket80").strip().lower()
