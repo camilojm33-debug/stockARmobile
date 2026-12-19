@@ -56,7 +56,7 @@ def test_thermal_ticket_inline_script_defines_discount_inside_its_own_template_b
     assert setup in inline_block
     assert "discount: {{ thermal_effective_discount|tojson }}," in inline_block
 
-    rendered = Environment(undefined=StrictUndefined).from_string(
+    rendered = Environment(undefined=StrictUndefined, autoescape=True).from_string(
         setup + '\ndiscount: {{ thermal_effective_discount|tojson }}'
     ).render(
         sale=SimpleNamespace(discount=0),
