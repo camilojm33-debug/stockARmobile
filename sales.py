@@ -583,7 +583,11 @@ def index():
             sale_fiscal_status_by_id[int(fiscal_row.source_id)] = fiscal_row
     from services.business_billing_service import BusinessBillingService
     billing_config = BusinessBillingService.load_config(company) if company else {}
-    billing_documents_enabled = billing_config.get("documents_enabled") or {}
+    can_use_arca_pos = _can_issue_arca_pos()
+    billing_documents_enabled = (
+        billing_config.get("documents_enabled") or {}
+        if can_use_arca_pos else {}
+    )
     company_preferences = {}
     try:
         company_preferences = json.loads(getattr(company, "preferences_json", None) or "{}") if company else {}
@@ -616,6 +620,7 @@ def index():
         pos_user_name=getattr(current_user, "username", ""),
         quote_cart_prefill=quote_cart_prefill,
         billing_documents_enabled=billing_documents_enabled,
+        can_issue_arca_pos=can_use_arca_pos,
     )
 
 
