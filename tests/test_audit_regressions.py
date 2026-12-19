@@ -378,3 +378,14 @@ def test_pos_hides_integrated_invoice_choices_from_employees_without_arca_pos_pe
     assert "if can_use_arca_pos else {}" in sales
     assert "can_issue_arca_pos=can_use_arca_pos" in sales
     assert "{% if current_user.role == 'admin' %}<option value=\"factura_e\"" in pos
+
+
+
+def test_employee_arca_pos_issue_and_pdf_are_limited_to_own_sales_and_active_branch():
+    billing = (REPO_ROOT / "company_billing.py").read_text(encoding="utf-8")
+
+    assert "def _scope_arca_pos_sale_query(query, sale_model):" in billing
+    assert "query = query.filter(sale_model.seller_id == current_user.id)" in billing
+    assert "query = query.filter(sale_model.branch_id == active_branch_id)" in billing
+    assert "sale_query = _scope_arca_pos_sale_query(" in billing
+    assert 'if (getattr(current_user, "role", None) or "").strip().lower() == "user":\n            abort(404)' in billing
