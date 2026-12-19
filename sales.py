@@ -46,6 +46,21 @@ def _can_issue_arca_pos(user=None):
     )
 
 
+def _arca_sale_document_enabled(sale):
+    """Check the merchant's explicit A/B/C enablement before showing POS issuance."""
+    document_type = str(getattr(sale, "tipo_comprobante", "") or "").strip().lower()
+    if document_type not in {"factura_a", "factura_b", "factura_c"}:
+        return False
+    from app import Company
+    from services.business_billing_service import BusinessBillingService
+
+    company = Company.query.filter_by(id=getattr(sale, "company_id", None)).first()
+    if company is None:
+        return False
+    config = BusinessBillingService.load_config(company)
+    return bool((config.get("documents_enabled") or {}).get(document_type))
+
+
 def _api_exception(message, exc: Exception, status=400, **extra):
     # Diagnostics stay server-side; API clients receive only a safe message.
     current_app.logger.exception("%s (%s)", message, exc.__class__.__name__)
@@ -566,6 +581,9 @@ def index():
             # Keep the latest fiscal attempt for each sale. A commercial
             # legacy flag alone is never treated as proof of CAE authorization.
             sale_fiscal_status_by_id[int(fiscal_row.source_id)] = fiscal_row
+    from services.business_billing_service import BusinessBillingService
+    billing_config = BusinessBillingService.load_config(company) if company else {}
+    billing_documents_enabled = billing_config.get("documents_enabled") or {}
     company_preferences = {}
     try:
         company_preferences = json.loads(getattr(company, "preferences_json", None) or "{}") if company else {}
@@ -597,6 +615,7 @@ def index():
         active_branch=active_branch,
         pos_user_name=getattr(current_user, "username", ""),
         quote_cart_prefill=quote_cart_prefill,
+        billing_documents_enabled=billing_documents_enabled,
     )
 
 
@@ -1703,6 +1722,7 @@ def success(sale_id):
         latest_fiscal_sale_document=latest_fiscal_sale_document,
         authorized_fiscal_sale_document=authorized_fiscal_sale_document,
         can_issue_arca_pos=_can_issue_arca_pos(),
+        arca_pos_sale_document_enabled=_arca_sale_document_enabled(sale),
     )
 
 
@@ -1765,6 +1785,11 @@ def view_sale(sale_id):
         issuer_iva_condition_id=issuer_iva_condition_id,
         fiscal_environment=fiscal_environment,
         can_issue_arca_pos=_can_issue_arca_pos(),
+        arca_pos_sale_document_enabled=bool(
+            (billing_config.get("documents_enabled") or {}).get(
+                str(sale.tipo_comprobante or "").strip().lower()
+            )
+        ),
     )
 
 
