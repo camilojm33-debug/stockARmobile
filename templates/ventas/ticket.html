@@ -166,6 +166,8 @@
 {% endblock %}
 
 {% block extra_scripts_inline %}
+{% set thermal_line_discount = rows|sum(attribute="discount") %}
+{% set thermal_effective_discount = [sale.discount or 0, thermal_line_discount or 0]|max %}
 <script>
   const STOCKARMOBILE_PRINT_AGENT = 'http://127.0.0.1:8765';
   const STOCKARMOBILE_PRINTER_SETTINGS = {{ printer_settings|default({})|tojson }};
@@ -200,7 +202,7 @@
           {% endfor %}
         ],
         subtotal: {{ sale.subtotal|tojson }},
-        discount: {{ effective_discount|tojson }},
+        discount: {{ thermal_effective_discount|tojson }},
         surcharge: {{ sale.surcharge|tojson }},
         tax: {{ sale.tax|tojson }},
         total: {{ sale.total_amount|tojson }},
