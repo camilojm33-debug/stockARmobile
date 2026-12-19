@@ -35,6 +35,17 @@ def _api_error(message, status=400, **extra):
     return api_error(message, status, **extra)
 
 
+def _can_issue_arca_pos(user=None):
+    """True for tenant admins or employees granted the dedicated ARCA POS permission."""
+    from stockarmobile.permissions import parse_permissions_json
+
+    user = user or current_user
+    role = str(getattr(user, "role", "") or "").strip().lower()
+    return role in {"admin", "superadmin"} or "arca_pos" in parse_permissions_json(
+        getattr(user, "permissions_json", None)
+    )
+
+
 def _api_exception(message, exc: Exception, status=400, **extra):
     # Diagnostics stay server-side; API clients receive only a safe message.
     current_app.logger.exception("%s (%s)", message, exc.__class__.__name__)
@@ -1691,6 +1702,7 @@ def success(sale_id):
         pdf_url=url_for("qr_labels.generate_pdf_ticket", sale_id=sale.id),
         latest_fiscal_sale_document=latest_fiscal_sale_document,
         authorized_fiscal_sale_document=authorized_fiscal_sale_document,
+        can_issue_arca_pos=_can_issue_arca_pos(),
     )
 
 
@@ -1752,6 +1764,7 @@ def view_sale(sale_id):
         latest_fiscal_sale_document=latest_fiscal_sale_document,
         issuer_iva_condition_id=issuer_iva_condition_id,
         fiscal_environment=fiscal_environment,
+        can_issue_arca_pos=_can_issue_arca_pos(),
     )
 
 
@@ -1937,6 +1950,7 @@ def thermal_ticket(sale_id):
         fiscal_print_footer=" | ".join(fiscal_lines),
         fiscal_qr_data_uri=qr_data["fiscal_qr_data_uri"],
         fiscal_qr_url=qr_data["fiscal_qr_url"],
+        can_issue_arca_pos=_can_issue_arca_pos(),
     )
 
 
