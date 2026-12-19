@@ -45,6 +45,34 @@
               <p class="small mb-0">Seleccionar Factura al cobrar no autoriza el comprobante automáticamente. Esta operación todavía no tiene una autorización ARCA confirmada.</p>
             </div>
             {% endif %}
+            {% if sale.tipo_comprobante in ['factura_a', 'factura_b', 'factura_c'] and can_issue_arca_pos and not authorized_fiscal_sale_document %}
+            <section class="card border-primary-subtle shadow-sm mb-3" id="arca-pos-issue-panel">
+              <div class="card-body">
+                <span class="badge text-bg-primary mb-2">ARCA · POS</span>
+                <h2 class="h5 fw-bold mb-1">Emitir {{ (sale.tipo_comprobante or '')|replace('_', ' ')|title }} con ARCA</h2>
+                {% if latest_fiscal_sale_document and latest_fiscal_sale_document.status in ['pending', 'unknown'] %}
+                <p class="small text-warning-emphasis mb-2">Ya existe un intento. Consultá el resultado del mismo comprobante; no se generará una segunda factura.</p>
+                {% elif latest_fiscal_sale_document and latest_fiscal_sale_document.status == 'rejected' %}
+                <p class="small text-danger mb-2">ARCA rechazó el último intento. Un administrador debe revisar las observaciones y corregir los datos antes de emitir nuevamente.</p>
+                {% elif sale.comprobante_emitido %}
+                <p class="small text-muted mb-0">La venta figura marcada manualmente. Esa marca no acredita un CAE de ARCA.</p>
+                {% else %}
+                <p class="small text-muted mb-2">La venta ya está registrada. Al confirmar, StockArMobile solicitará a ARCA el CAE del tipo de factura seleccionado en el POS.</p>
+                {% endif %}
+                {% if (not latest_fiscal_sale_document or latest_fiscal_sale_document.status in ['pending', 'unknown']) and not sale.comprobante_emitido %}
+                <form data-fiscal-issue-form
+                      data-fiscal-url="{{ url_for('company_billing.arca_fiscal_issue_sale', sale_id=sale.id) }}"
+                      data-fiscal-csrf="{{ csrf_token() }}"
+                      data-fiscal-status="{{ latest_fiscal_sale_document.status if latest_fiscal_sale_document else '' }}">
+                  <button class="btn btn-primary" type="submit">
+                    {% if latest_fiscal_sale_document and latest_fiscal_sale_document.status in ['pending', 'unknown'] %}Consultar ARCA{% else %}Emitir {{ (sale.tipo_comprobante or '')|replace('_', ' ')|title }} y obtener CAE{% endif %}
+                  </button>
+                  <span class="small text-muted ms-2" data-fiscal-issue-feedback role="status" aria-live="polite"></span>
+                </form>
+                {% endif %}
+              </div>
+            </section>
+            {% endif %}
             <a class="btn btn-outline-primary btn-sm mb-3" href="{{ url_for('sales.view_sale', sale_id=sale.id) }}">Ver estado fiscal y gestión de comprobante</a>
           {% endif %}
 
@@ -58,6 +86,11 @@
             <a href="{{ pdf_url }}" target="_blank" class="btn btn-outline-primary w-100 w-md-auto">
               <i class="bi bi-filetype-pdf me-2"></i>Ver PDF
             </a>
+            {% if authorized_fiscal_sale_document and can_issue_arca_pos %}
+            <a href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=authorized_fiscal_sale_document.id) }}" target="_blank" class="btn btn-outline-success w-100 w-md-auto">
+              <i class="bi bi-file-earmark-check me-1"></i>Factura fiscal ARCA (PDF)
+            </a>
+            {% endif %}
             <div class="action-wrap">
               <form class="w-100 w-md-auto" method="post" action="{{ url_for('sales.print_thermal_ticket', sale_id=sale.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -82,4 +115,10 @@
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{% if can_issue_arca_pos and sale.requiere_comprobante and sale.tipo_comprobante in ['factura_a', 'factura_b', 'factura_c'] and not authorized_fiscal_sale_document %}
+<script src="{{ url_for('static', filename='assets/js/arca-pos-issue.js') }}" defer></script>
+{% endif %}
 {% endblock %}
