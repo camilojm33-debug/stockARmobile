@@ -213,6 +213,9 @@ def test_employee_endpoint_permission_matrix():
     assert employee_endpoint_permission("ai_agents.index", "GET") == "ai_access"
     assert employee_endpoint_permission("whatsapp_agent.ai_orders", "GET") == "ai_access"
     assert employee_endpoint_permission("company_billing.company_settings", "GET") == EMPLOYEE_ADMIN_ONLY
+    assert employee_endpoint_permission("company_billing.arca_fiscal_issue_sale", "POST") == "arca_pos"
+    assert employee_endpoint_permission("company_billing.arca_fiscal_document_pdf", "GET") == "arca_pos"
+    assert employee_endpoint_permission("company_billing.arca_fiscal_configure_connection", "POST") is None
     assert employee_endpoint_permission("company_billing.create_checkout", "POST") == EMPLOYEE_ADMIN_ONLY
     assert employee_endpoint_permission("company_billing.create_mercadopago_subscription", "POST") == EMPLOYEE_ADMIN_ONLY
     assert employee_endpoint_permission("company_billing.subscription_change_confirm", "POST") == EMPLOYEE_ADMIN_ONLY
