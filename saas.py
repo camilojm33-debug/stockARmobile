@@ -1755,7 +1755,15 @@ def attention_panel():
 
 COMMERCIAL_CRM_CHANNELS = {"email_commercial", "whatsapp_commercial"}
 
-def _crm_inbox_rows(company, *, q: str = "", channel: str = "all", state: str = "all", limit: int = 100):
+def _crm_inbox_rows(
+    company,
+    *,
+    q: str = "",
+    channel: str = "all",
+    state: str = "all",
+    limit: int = 100,
+    offset: int = 0,
+):
     """Return a unified, human-readable inbox for StockArMobile commercial conversations."""
     from app import SaaSLead, db
     from stockarmobile.models.conversations import Conversation, ConversationMessage, ConversationParticipant
@@ -1771,6 +1779,7 @@ def _crm_inbox_rows(company, *, q: str = "", channel: str = "all", state: str = 
             Conversation.channel.in_(COMMERCIAL_CRM_CHANNELS),
         )
         .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+        .offset(max(0, int(offset or 0)))
         .limit(max(1, min(int(limit or 100), 200)))
         .all()
     )
@@ -1968,6 +1977,8 @@ def crm_inbox():
 
     _require_superadmin()
     company = get_commercial_company()
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    per_page = 50
     q = (request.args.get("q") or "").strip()
     channel = (request.args.get("channel") or "all").strip().lower()
     state = (request.args.get("state") or "all").strip().lower()
@@ -1976,28 +1987,46 @@ def crm_inbox():
     if state not in {"all", "pending", "waiting"}:
         state = "all"
 
-    all_rows = _crm_inbox_rows(company, q="", channel="all", state="all", limit=200)
-    rows = list(all_rows)
-    if channel == "email":
-        rows = [row for row in rows if row["channel"] == "email_commercial"]
-    elif channel == "whatsapp":
-        rows = [row for row in rows if row["channel"] == "whatsapp_commercial"]
-    if state == "pending":
-        rows = [row for row in rows if row["needs_reply"]]
-    elif state == "waiting":
-        rows = [row for row in rows if not row["needs_reply"]]
-    if q:
-        query = q.lower()
-        rows = [
-            row for row in rows
-            if query in " ".join(str(row.get(key) or "") for key in ("contact_name", "company_name", "email", "phone", "subject", "latest_text")).lower()
-        ]
+    conversation_total = 0
+    if company is not None:
+        conversation_total = Conversation.query.filter(
+            Conversation.company_id == int(company.id),
+            Conversation.channel.in_(COMMERCIAL_CRM_CHANNELS),
+        ).count()
+    has_filters = bool(q or channel != "all" or state != "all")
+    if has_filters:
+        rows = []
+        for offset in range(0, conversation_total, per_page):
+            rows.extend(
+                _crm_inbox_rows(
+                    company,
+                    q=q,
+                    channel=channel,
+                    state=state,
+                    limit=per_page,
+                    offset=offset,
+                )
+            )
+        filtered_total = len(rows)
+        pages = max(1, (filtered_total + per_page - 1) // per_page)
+        page = min(page, pages)
+        rows = rows[(page - 1) * per_page:page * per_page]
+    else:
+        filtered_total = conversation_total
+        pages = max(1, (filtered_total + per_page - 1) // per_page)
+        page = min(page, pages)
+        rows = _crm_inbox_rows(
+            company,
+            limit=per_page,
+            offset=(page - 1) * per_page,
+        )
 
     counts = {
-        "total": len(all_rows),
-        "pending": sum(1 for row in all_rows if row["needs_reply"]),
-        "email": sum(1 for row in all_rows if row["channel"] == "email_commercial"),
-        "whatsapp": sum(1 for row in all_rows if row["channel"] == "whatsapp_commercial"),
+        "total": filtered_total,
+        "page_total": len(rows),
+        "pending": sum(1 for row in rows if row["needs_reply"]),
+        "email": sum(1 for row in rows if row["channel"] == "email_commercial"),
+        "whatsapp": sum(1 for row in rows if row["channel"] == "whatsapp_commercial"),
     }
 
     selected_id = request.args.get("conversation_id", type=int)
@@ -2136,6 +2165,8 @@ def crm_inbox():
         channel=channel,
         state=state,
         counts=counts,
+        page=page,
+        pages=pages,
         gmail_sync_configured=(
             bool(os.getenv("GMAIL_COMMERCIAL_REFRESH_TOKEN"))
             and bool(os.getenv("GOOGLE_GMAIL_CLIENT_ID"))
@@ -2487,6 +2518,14 @@ def crm_panel():
     except (TypeError, ValueError):
         per_page = 50
     alert_status = (request.args.get("alert_status") or "all").strip().lower()
+    try:
+        task_page = max(1, int(request.args.get("task_page") or 1))
+    except (TypeError, ValueError):
+        task_page = 1
+    try:
+        alert_page = max(1, int(request.args.get("alert_page") or 1))
+    except (TypeError, ValueError):
+        alert_page = 1
 
     lead_query = SaaSLead.query
     task_query = SaaSTask.query
@@ -2533,8 +2572,24 @@ def crm_panel():
     lead_total = lead_query.count()
     # Keep newly created/imported prospects at the top even when older leads were edited later.
     leads = lead_query.order_by(SaaSLead.created_at.desc().nullslast(), SaaSLead.id.desc()).offset((page - 1) * per_page).limit(per_page).all()
-    tasks = task_query.order_by(SaaSTask.updated_at.desc(), SaaSTask.id.desc()).limit(20).all()
-    alerts = alert_query.order_by(SaaSAlert.updated_at.desc(), SaaSAlert.id.desc()).limit(20).all()
+    task_total = task_query.count()
+    task_pages = max(1, (task_total + 19) // 20)
+    task_page = min(task_page, task_pages)
+    tasks = (
+        task_query.order_by(SaaSTask.updated_at.desc(), SaaSTask.id.desc())
+        .offset((task_page - 1) * 20)
+        .limit(20)
+        .all()
+    )
+    alert_total = alert_query.count()
+    alert_pages = max(1, (alert_total + 19) // 20)
+    alert_page = min(alert_page, alert_pages)
+    alerts = (
+        alert_query.order_by(SaaSAlert.updated_at.desc(), SaaSAlert.id.desc())
+        .offset((alert_page - 1) * 20)
+        .limit(20)
+        .all()
+    )
 
     lead_counts = {status: SaaSLead.query.filter(SaaSLead.status == status).count() for status in CRM_LEAD_STATUSES}
     task_counts = {status: SaaSTask.query.filter(SaaSTask.status == status).count() for status in CRM_TASK_STATUSES}
@@ -2542,18 +2597,28 @@ def crm_panel():
 
     from services.saas_commercial_whatsapp import commercial_whatsapp_summary, get_commercial_company
     commercial_whatsapp = commercial_whatsapp_summary()
+    inbox_error = False
     try:
         commercial_company = get_commercial_company()
         inbox_rows = _crm_inbox_rows(commercial_company, q="", channel="all", state="all", limit=200)
         recent_conversations = inbox_rows[:8]
+        conversation_total = 0
+        if commercial_company is not None:
+            from stockarmobile.models.conversations import Conversation
+            conversation_total = Conversation.query.filter(
+                Conversation.company_id == int(commercial_company.id),
+                Conversation.channel.in_(COMMERCIAL_CRM_CHANNELS),
+            ).count()
         inbox_counts = {
-            "total": len(inbox_rows),
+            "total": conversation_total,
             "pending": sum(1 for row in inbox_rows if row["needs_reply"]),
+            "truncated": conversation_total > len(inbox_rows),
         }
     except Exception:
         current_app.logger.exception("No se pudo cargar la bandeja comercial para el Centro CRM.")
+        inbox_error = True
         recent_conversations = []
-        inbox_counts = {"total": 0, "pending": 0}
+        inbox_counts = {"total": 0, "pending": 0, "truncated": False}
 
     return render_template(
         "saas/crm.html",
@@ -2562,12 +2627,22 @@ def crm_panel():
         alerts=alerts,
         companies=companies,
         users=users,
-        filters={"q": q, "lead_status": lead_status, "task_status": task_status, "alert_status": alert_status, "industry": industry_filter, "province": province_filter, "consent": consent_filter},
+        filters={
+            "q": q,
+            "lead_status": lead_status,
+            "task_status": task_status,
+            "alert_status": alert_status,
+            "industry": industry_filter,
+            "province": province_filter,
+            "consent": consent_filter,
+            "per_page": per_page,
+        },
         lead_counts=lead_counts,
         task_counts=task_counts,
         alert_counts=alert_counts,
         recent_conversations=recent_conversations,
         inbox_counts=inbox_counts,
+        inbox_error=inbox_error,
         commercial_whatsapp=commercial_whatsapp,
         CRM_LEAD_STATUSES=sorted(CRM_LEAD_STATUSES),
         CRM_TASK_STATUSES=sorted(CRM_TASK_STATUSES),
@@ -2577,6 +2652,12 @@ def crm_panel():
         lead_page=page,
         lead_per_page=per_page,
         lead_pages=max(1, (lead_total + per_page - 1) // per_page),
+        task_total=task_total,
+        task_page=task_page,
+        task_pages=task_pages,
+        alert_total=alert_total,
+        alert_page=alert_page,
+        alert_pages=alert_pages,
         gmail_status=__import__("services.gmail_commercial_service", fromlist=["commercial_gmail_configuration_status"]).commercial_gmail_configuration_status(),
         gmail_oauth_configured=bool(os.getenv("GOOGLE_GMAIL_CLIENT_ID") and os.getenv("GOOGLE_GMAIL_CLIENT_SECRET")),
         gmail_refresh_configured=bool(os.getenv("GMAIL_COMMERCIAL_REFRESH_TOKEN")),
@@ -2923,7 +3004,21 @@ def crm_campaigns():
         flash("Borrador de campaña creado.", "success")
         return redirect(url_for("saas.crm_campaign_detail", campaign_id=campaign.id))
 
-    campaigns = SaaSCampaign.query.order_by(SaaSCampaign.created_at.desc(), SaaSCampaign.id.desc()).limit(100).all()
+    campaign_total = SaaSCampaign.query.count()
+    campaign_per_page = 50
+    try:
+        campaign_page = max(1, int(request.args.get("page") or 1))
+    except (TypeError, ValueError):
+        campaign_page = 1
+    campaign_pages = max(1, (campaign_total + campaign_per_page - 1) // campaign_per_page)
+    campaign_page = min(campaign_page, campaign_pages)
+    campaigns = (
+        SaaSCampaign.query
+        .order_by(SaaSCampaign.created_at.desc(), SaaSCampaign.id.desc())
+        .offset((campaign_page - 1) * campaign_per_page)
+        .limit(campaign_per_page)
+        .all()
+    )
     statuses = ["BORRADOR", "APROBADA", "ENVIANDO", "ENVIADA", "ENVIADA_PARCIAL", "FALLIDA", "SIN_ENVIO", "CANCELADA"]
     summary = {status: SaaSCampaign.query.filter_by(status=status).count() for status in statuses}
     summary["TOTAL"] = SaaSCampaign.query.count()
@@ -2939,6 +3034,9 @@ def crm_campaigns():
     return render_template(
         "saas/crm_campaigns.html",
         campaigns=campaigns,
+        campaign_total=campaign_total,
+        campaign_page=campaign_page,
+        campaign_pages=campaign_pages,
         summary=summary,
         campaign_filters=campaign_filters,
         import_batches=import_batches,
@@ -4435,7 +4533,7 @@ def crm_alert_status(alert_id):
     if status == "resuelta":
         alert.resolved_at = utcnow()
     else:
-        alert.resolved_at = None if status == "abierta" else alert.resolved_at
+        alert.resolved_at = None
     record_audit(
         action="saas_alert_status_update",
         entity="saas_alert",
