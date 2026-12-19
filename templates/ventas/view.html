@@ -62,7 +62,7 @@
         </div>
       </div>
 
-      {% if sale.requiere_comprobante and sale.tipo_comprobante in ['factura_a', 'factura_b', 'factura_c'] and can_issue_arca_pos %}
+      {% if sale.requiere_comprobante and sale.tipo_comprobante in ['factura_a', 'factura_b', 'factura_c'] and can_issue_arca_pos and arca_pos_sale_document_enabled %}
       {% if authorized_export_fiscal_document %}
       <div class="alert alert-success mt-3 mb-4">
         <div class="fw-semibold">Comprobante autorizado por ARCA · {{ 'Homologación' if authorized_export_fiscal_document.environment == 'homologacion' else 'Producción' }}</div>
@@ -273,7 +273,7 @@
 {% endblock %}
 
 {% block extra_js %}
-{% if can_issue_arca_pos and sale.requiere_comprobante and sale.tipo_comprobante in ['factura_a', 'factura_b', 'factura_c'] and not authorized_export_fiscal_document and not sale.comprobante_emitido %}
+{% if can_issue_arca_pos and arca_pos_sale_document_enabled and sale.requiere_comprobante and sale.tipo_comprobante in ['factura_a', 'factura_b', 'factura_c'] and not authorized_export_fiscal_document and not sale.comprobante_emitido %}
 <script src="{{ url_for('static', filename='assets/js/arca-pos-issue.js') }}" defer></script>
 {% endif %}
 {% if sale.requiere_comprobante and sale.tipo_comprobante == 'factura_e' and not sale.comprobante_emitido and current_user.role == 'admin' %}
