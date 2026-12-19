@@ -40,6 +40,11 @@ def normalize_whatsapp_number(value: str | None) -> str:
     if not digits:
         return ""
 
+    if digits.startswith("549"):
+        national_number = digits[3:].lstrip("0")
+        if len(national_number) >= 9:
+            return f"549{national_number}"
+
     if digits.startswith("54"):
         national_number = digits[2:].lstrip("0")
         if national_number.startswith("9"):

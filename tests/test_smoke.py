@@ -155,6 +155,7 @@ def test_normalize_whatsapp_number_handles_argentina_mobile_formats():
     assert normalize_whatsapp_number("(362) 15-422-8296") == "5493624228296"
     assert normalize_whatsapp_number("011 2222-3333") == "5491122223333"
     assert normalize_whatsapp_number("00 54 9 11 2222-3333") == "5491122223333"
+    assert normalize_whatsapp_number("549362428396") == "549362428396"
     assert normalize_whatsapp_number("") == ""
 
 
