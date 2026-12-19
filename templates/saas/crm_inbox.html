@@ -101,15 +101,15 @@
 
   <div class="row g-2 mb-3">
     <div class="col-6 col-lg-3"><div class="crm-stat"><div class="label">Conversaciones</div><div class="value mt-1">{{ counts.total }}</div><div class="small text-muted mt-1">Todos los canales</div></div></div>
-    <div class="col-6 col-lg-3"><div class="crm-stat"><div class="label">Requieren respuesta</div><div class="value mt-1">{{ counts.pending }}</div><div class="small text-muted mt-1">Último mensaje recibido</div></div></div>
-    <div class="col-6 col-lg-3"><div class="crm-stat"><div class="label">Gmail</div><div class="value mt-1">{{ counts.email }}</div><div class="small text-muted mt-1">Conversaciones por correo</div></div></div>
-    <div class="col-6 col-lg-3"><div class="crm-stat"><div class="label">WhatsApp</div><div class="value mt-1">{{ counts.whatsapp }}</div><div class="small text-muted mt-1">Conversaciones comerciales</div></div></div>
+    <div class="col-6 col-lg-3"><div class="crm-stat"><div class="label">Requieren respuesta</div><div class="value mt-1">{{ counts.pending }}</div><div class="small text-muted mt-1">En esta página</div></div></div>
+    <div class="col-6 col-lg-3"><div class="crm-stat"><div class="label">Gmail</div><div class="value mt-1">{{ counts.email }}</div><div class="small text-muted mt-1">En esta página</div></div></div>
+    <div class="col-6 col-lg-3"><div class="crm-stat"><div class="label">WhatsApp</div><div class="value mt-1">{{ counts.whatsapp }}</div><div class="small text-muted mt-1">En esta página</div></div></div>
   </div>
 
   <form class="crm-filter-bar row g-2 mb-3" method="get" action="{{ url_for('saas.crm_inbox') }}" role="search" aria-label="Buscar conversaciones">
     <div class="col-12 col-lg-6">
       <label class="visually-hidden" for="crmInboxSearch">Buscar conversaciones</label>
-      <input class="form-control form-control-lg" id="crmInboxSearch" name="q" value="{{ q }}" placeholder="Buscar empresa, contacto, email, teléfono o mensaje">
+      <input class="form-control form-control-lg" id="crmInboxSearch" name="q" value="{{ q }}" placeholder="Buscar en todo el historial: empresa, contacto, email o mensaje">
     </div>
     <div class="col-6 col-lg-2">
       <label class="visually-hidden" for="crmInboxChannel">Canal</label>
@@ -136,11 +136,11 @@
       <section class="crm-conversation-list" aria-label="Lista de conversaciones">
         <div class="crm-list-heading">
           <div><div class="fw-bold">Conversaciones</div><div class="small text-muted">Más recientes primero</div></div>
-          <span class="badge rounded-pill text-bg-light border crm-inbox-count">{{ rows|length }} resultados</span>
+          <span class="badge rounded-pill text-bg-light border crm-inbox-count">{{ rows|length }} en esta página · {{ counts.total }} en total</span>
         </div>
         <div class="crm-list-items">
           {% for row in rows %}
-          <a class="crm-conv-row {% if selected and selected.conversation_id == row.conversation_id %}active{% endif %}" href="{{ url_for('saas.crm_inbox', q=q, channel=channel, state=state, conversation_id=row.conversation_id) }}" {% if selected and selected.conversation_id == row.conversation_id %}aria-current="page"{% endif %}>
+          <a class="crm-conv-row {% if selected and selected.conversation_id == row.conversation_id %}active{% endif %}" href="{{ url_for('saas.crm_inbox', q=q, channel=channel, state=state, page=page, conversation_id=row.conversation_id) }}" {% if selected and selected.conversation_id == row.conversation_id %}aria-current="page"{% endif %}>
             <div class="d-flex gap-3">
               <div class="crm-avatar {{ 'whatsapp' if row.channel == 'whatsapp_commercial' else '' }}"><i class="bi {{ 'bi-whatsapp' if row.channel == 'whatsapp_commercial' else 'bi-envelope-at' }}"></i></div>
               <div class="min-w-0 flex-grow-1">
@@ -169,6 +169,15 @@
           </div>
           {% endfor %}
         </div>
+        {% if pages > 1 %}
+        <nav class="p-3 border-top" aria-label="Paginación de conversaciones">
+          <ul class="pagination pagination-sm justify-content-center mb-0">
+            <li class="page-item {% if page == 1 %}disabled{% endif %}"><a class="page-link" href="{{ url_for('saas.crm_inbox', q=q, channel=channel, state=state, page=page-1) if page > 1 else '#' }}">Anterior</a></li>
+            <li class="page-item disabled"><span class="page-link">Página {{ page }} de {{ pages }}</span></li>
+            <li class="page-item {% if page == pages %}disabled{% endif %}"><a class="page-link" href="{{ url_for('saas.crm_inbox', q=q, channel=channel, state=state, page=page+1) if page < pages else '#' }}">Siguiente</a></li>
+          </ul>
+        </nav>
+        {% endif %}
       </section>
     </div>
 
@@ -177,7 +186,7 @@
         {% if selected %}
         <header class="crm-pane-header">
           <div class="d-flex align-items-start gap-3">
-            <a class="btn btn-sm btn-outline-secondary crm-mobile-back" href="{{ url_for('saas.crm_inbox', q=q, channel=channel, state=state) }}"><i class="bi bi-arrow-left me-1"></i>Conversaciones</a>
+            <a class="btn btn-sm btn-outline-secondary crm-mobile-back" href="{{ url_for('saas.crm_inbox', q=q, channel=channel, state=state, page=page) }}"><i class="bi bi-arrow-left me-1"></i>Conversaciones</a>
             <div class="crm-avatar {{ 'whatsapp' if selected.channel == 'whatsapp_commercial' else '' }}"><i class="bi {{ 'bi-whatsapp' if selected.channel == 'whatsapp_commercial' else 'bi-envelope-at' }}"></i></div>
             <div class="crm-pane-contact flex-grow-1">
               <div class="d-flex flex-wrap align-items-center gap-2">

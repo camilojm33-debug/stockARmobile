@@ -104,7 +104,7 @@
         <div class="fw-bold">Tus campañas</div>
         <div class="small text-muted">Las más recientes aparecen primero. Abrí una campaña para revisar audiencia, preparación y resultados.</div>
       </div>
-      <span class="campaign-meta-pill"><i class="bi bi-database"></i>{{ campaigns|length }} mostradas</span>
+      <span class="campaign-meta-pill"><i class="bi bi-database"></i>{{ campaign_total }} campañas · página {{ campaign_page }} de {{ campaign_pages }}</span>
     </div>
     <div class="table-responsive">
       <table class="table campaign-table mb-0 align-middle">
@@ -198,6 +198,19 @@
         </tbody>
       </table>
     </div>
+    {% if campaign_pages > 1 %}
+    <nav class="p-3 border-top" aria-label="Paginación de campañas">
+      <ul class="pagination pagination-sm justify-content-center mb-0">
+        <li class="page-item {% if campaign_page == 1 %}disabled{% endif %}">
+          <a class="page-link" href="{{ url_for('saas.crm_campaigns', page=campaign_page-1) if campaign_page > 1 else '#' }}">Anterior</a>
+        </li>
+        <li class="page-item disabled"><span class="page-link">Página {{ campaign_page }} de {{ campaign_pages }}</span></li>
+        <li class="page-item {% if campaign_page == campaign_pages %}disabled{% endif %}">
+          <a class="page-link" href="{{ url_for('saas.crm_campaigns', page=campaign_page+1) if campaign_page < campaign_pages else '#' }}">Siguiente</a>
+        </li>
+      </ul>
+    </nav>
+    {% endif %}
   </section>
 </div>
 

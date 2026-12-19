@@ -582,6 +582,49 @@ def test_crm_email_message_delete_is_tenant_scoped_and_prevents_reimport(commerc
     ).count() == 0
 
 
+def test_crm_inbox_search_finds_conversations_older_than_first_page(commercial_database):
+    from datetime import datetime, timedelta
+    from stockarmobile.models.conversations import ConversationMessage
+
+    company = commercial_database["company"]
+    actor = commercial_database["actor"]
+    base = datetime(2026, 1, 1)
+    for index in range(51):
+        created_at = base + timedelta(days=index)
+        sender_email = "older-match@example.test" if index == 0 else f"contact-{index}@example.test"
+        conversation = Conversation(
+            company_id=company.id,
+            channel="email_commercial",
+            external_conversation_id=f"email:{sender_email}",
+            status="open",
+            metadata_json={"sender_email": sender_email},
+            created_at=created_at,
+            updated_at=created_at,
+        )
+        db.session.add(conversation)
+        db.session.flush()
+        db.session.add(ConversationMessage(
+            company_id=company.id,
+            conversation_id=conversation.id,
+            sender_type="user",
+            role="user",
+            content="Consulta comercial",
+            metadata_json={},
+            created_at=created_at,
+        ))
+    db.session.commit()
+
+    client = stock_app.app.test_client()
+    with client.session_transaction() as browser_session:
+        browser_session["_user_id"] = str(actor.id)
+        browser_session["_fresh"] = True
+    response = client.get("/superadmin/crm/inbox?q=older-match")
+
+    assert response.status_code == 200
+    assert b"older-match@example.test" in response.data
+    assert b"1 en esta p\xc3\xa1gina" in response.data
+
+
 def test_crm_message_delete_rejects_non_commercial_conversation(commercial_database):
     from services.saas_commercial_service import delete_commercial_conversation_message
     from stockarmobile.models.conversations import Conversation, ConversationMessage

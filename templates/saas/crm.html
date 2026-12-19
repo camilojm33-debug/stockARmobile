@@ -7,7 +7,8 @@
     <div class="modal-header"><h5 class="modal-title">Canales · {{ lead.company_name }}</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
     <form method="post" action="{{ url_for('saas.crm_lead_contact_preferences', lead_id=lead.id) }}">
       <div class="modal-body"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <div class="small text-muted mb-3">Un email público no se interpreta automáticamente como permiso de marketing.</div>\n        {% if lead.consent and lead.consent.consent_token %}<div class="alert alert-success small"><div class="fw-semibold mb-1">Enlace de consentimiento</div><div class="input-group input-group-sm"><input class="form-control" readonly value="{{ url_for('saas.crm_consent', token=lead.consent.consent_token, _external=True) }}"><button class="btn btn-outline-success" type="button" onclick="navigator.clipboard && navigator.clipboard.writeText(this.previousElementSibling.value)">Copiar</button></div><div class="mt-1">Compartilo con el prospecto. Él decide qué canales autoriza.</div></div>{% else %}<div class="alert alert-light border small">Generá el enlace con el botón de enlace de la fila.</div>{% endif %}
+        <div class="small text-muted mb-3">Un email público no se interpreta automáticamente como permiso de marketing.</div>
+        {% if lead.consent and lead.consent.consent_token %}<div class="alert alert-success small"><div class="fw-semibold mb-1">Enlace de consentimiento</div><div class="input-group input-group-sm"><input class="form-control" readonly value="{{ url_for('saas.crm_consent', token=lead.consent.consent_token, _external=True) }}"><button class="btn btn-outline-success" type="button" onclick="navigator.clipboard && navigator.clipboard.writeText(this.previousElementSibling.value)">Copiar</button></div><div class="mt-1">Compartilo con el prospecto. Él decide qué canales autoriza.</div></div>{% else %}<div class="alert alert-light border small">Generá el enlace con el botón de enlace de la fila.</div>{% endif %}
         {% for field,label,current in [('email_consent_status','Email',lead.email_consent_status),('whatsapp_consent_status','WhatsApp',lead.whatsapp_consent_status),('phone_consent_status','Llamada',lead.phone_consent_status)] %}
         <label class="form-label fw-semibold">{{ label }}</label><select class="form-select mb-3" name="{{ field }}"><option value="unknown" {% if current == 'unknown' %}selected{% endif %}>Desconocido</option><option value="opted_in" {% if current == 'opted_in' %}selected{% endif %}>Autorizado</option><option value="opted_out" {% if current == 'opted_out' %}selected{% endif %}>No autorizado / baja</option></select>
         {% endfor %}
@@ -201,7 +202,7 @@
           {% endif %}
         </div>
         <div class="crm-hero-actions d-flex flex-wrap gap-2">
-          <a class="btn btn-primary" href="{{ url_for('saas.crm_inbox') }}"><i class="bi bi-inbox me-1"></i>Bandeja <span class="badge text-bg-light ms-1">{{ inbox_counts.pending }}</span></a>
+          <a class="btn btn-primary" href="{{ url_for('saas.crm_inbox') }}"><i class="bi bi-inbox me-1"></i>Bandeja <span class="badge text-bg-light ms-1">{{ '—' if inbox_error else inbox_counts.pending }}</span></a>
           <button class="btn btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#newLeadModal"><i class="bi bi-person-plus me-1"></i>Nuevo prospecto</button>
           <button class="btn btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#newTaskModal"><i class="bi bi-plus-lg me-1"></i>Nueva tarea</button>
         </div>
@@ -210,10 +211,10 @@
 
     <div class="row g-3 mb-3">
       <div class="col-6 col-xl-3">
-        <a class="crm-kpi-link" href="{{ url_for('saas.crm_inbox') }}"><div class="crm-kpi"><div class="d-flex align-items-start justify-content-between gap-2"><div><div class="label">Conversaciones</div><div class="value mt-2">{{ inbox_counts.total }}</div><div class="meta mt-1">Gmail + WhatsApp</div></div><div class="crm-kpi-icon"><i class="bi bi-chat-square-text"></i></div></div></div></a>
+        <a class="crm-kpi-link" href="{{ url_for('saas.crm_inbox') }}"><div class="crm-kpi"><div class="d-flex align-items-start justify-content-between gap-2"><div><div class="label">Conversaciones</div><div class="value mt-2">{{ '—' if inbox_error else inbox_counts.total }}</div><div class="meta mt-1">Gmail + WhatsApp</div></div><div class="crm-kpi-icon"><i class="bi bi-chat-square-text"></i></div></div></div></a>
       </div>
       <div class="col-6 col-xl-3">
-        <a class="crm-kpi-link" href="{{ url_for('saas.crm_inbox', state='pending') }}"><div class="crm-kpi"><div class="d-flex align-items-start justify-content-between gap-2"><div><div class="label">Por responder</div><div class="value mt-2">{{ inbox_counts.pending }}</div><div class="meta mt-1">Acción inmediata</div></div><div class="crm-kpi-icon danger"><i class="bi bi-chat-left-dots"></i></div></div></div></a>
+        <a class="crm-kpi-link" href="{{ url_for('saas.crm_inbox', state='pending') }}"><div class="crm-kpi"><div class="d-flex align-items-start justify-content-between gap-2"><div><div class="label">Por responder</div><div class="value mt-2">{{ '—' if inbox_error else inbox_counts.pending }}</div><div class="meta mt-1">En las 200 conversaciones más recientes</div></div><div class="crm-kpi-icon danger"><i class="bi bi-chat-left-dots"></i></div></div></div></a>
       </div>
       <div class="col-6 col-xl-3">
         <a class="crm-kpi-link" href="{{ url_for('saas.crm_panel', lead_status='nuevo') }}#crmLeads"><div class="crm-kpi"><div class="d-flex align-items-start justify-content-between gap-2"><div><div class="label">Prospectos nuevos</div><div class="value mt-2">{{ lead_counts['nuevo'] }}</div><div class="meta mt-1">Para contactar</div></div><div class="crm-kpi-icon success"><i class="bi bi-person-plus"></i></div></div></div></a>
@@ -247,11 +248,25 @@
           {% else %}
           <div class="p-5 text-center">
             <div class="crm-mini-avatar mx-auto mb-3"><i class="bi bi-inbox"></i></div>
+            {% if inbox_error %}
+            <div class="fw-semibold">No se pudo cargar la actividad comercial</div>
+            <div class="small text-muted mt-1">Revisá la conexión o los logs antes de concluir que no hay conversaciones.</div>
+            {% else %}
             <div class="fw-semibold">Todavía no hay conversaciones</div>
             <div class="small text-muted mt-1">Cuando llegue actividad comercial, la vas a ver acá.</div>
+            {% endif %}
           </div>
           {% endfor %}
         </section>
+        {% if inbox_error %}
+        <div class="alert alert-danger small" role="alert">
+          No se pudo cargar el resumen de conversaciones. Los indicadores de Gmail y WhatsApp no están disponibles; abrí la bandeja o revisá los logs.
+        </div>
+        {% elif inbox_counts.truncated %}
+        <div class="alert alert-info small" role="status">
+          El indicador de conversaciones pendientes se calcula sobre las 200 conversaciones más recientes. Usá la bandeja paginada para revisar el historial completo.
+        </div>
+        {% endif %}
       </div>
 
       <div class="col-xl-4">
@@ -262,7 +277,13 @@
           </div>
           <div class="p-3 d-grid gap-2">
             <a class="crm-attention" href="{{ url_for('saas.crm_inbox', state='pending') }}">
-              <div class="d-flex gap-3 align-items-center"><div class="crm-attention-icon danger"><i class="bi bi-chat-left-text"></i></div><div class="flex-grow-1"><div class="d-flex justify-content-between gap-2"><span class="fw-semibold">Responder prospectos</span><span class="badge text-bg-danger">{{ inbox_counts.pending }}</span></div><div class="small text-muted mt-1">Mensajes pendientes en Gmail y WhatsApp.</div></div></div>
+              <div class="d-flex gap-3 align-items-center">
+                <div class="crm-attention-icon danger"><i class="bi bi-chat-left-text"></i></div>
+                <div class="flex-grow-1">
+                  <div class="d-flex justify-content-between gap-2"><span class="fw-semibold">Responder prospectos</span><span class="badge text-bg-danger">{{ '—' if inbox_error else inbox_counts.pending }}</span></div>
+                  <div class="small text-muted mt-1">Mensajes pendientes en Gmail y WhatsApp.</div>
+                </div>
+              </div>
             </a>
             <a class="crm-attention" href="{{ url_for('saas.crm_panel') }}#crmTasks">
               <div class="d-flex gap-3 align-items-center"><div class="crm-attention-icon warning"><i class="bi bi-calendar-check"></i></div><div class="flex-grow-1"><div class="d-flex justify-content-between gap-2"><span class="fw-semibold">Cumplir seguimientos</span><span class="badge text-bg-warning">{{ task_counts['pendiente'] }}</span></div><div class="small text-muted mt-1">Tareas abiertas que siguen sin cerrar.</div></div></div>
@@ -302,11 +323,27 @@
       <div><div class="crm-kicker"><i class="bi bi-database"></i> Gestión del CRM</div><h2 class="h5 fw-bold mb-0 mt-1">Operación diaria</h2><div class="small text-muted">Acá administrás personas, seguimientos y alertas.</div></div>
       <div class="small text-muted">Datos actualizados al cargar la página</div>
     </div>
+    <form method="get" action="{{ url_for('saas.crm_panel') }}" class="card app-card mb-3">
+      <div class="card-body">
+        <div class="row g-2 align-items-end">
+          <div class="col-lg-3"><label class="form-label small fw-semibold" for="crmQuery">Buscar</label><input id="crmQuery" class="form-control" name="q" value="{{ filters.q }}" placeholder="Empresa, contacto, tarea o alerta"></div>
+          <div class="col-md-6 col-lg-2"><label class="form-label small fw-semibold" for="crmLeadStatus">Estado de prospecto</label><select class="form-select" id="crmLeadStatus" name="lead_status"><option value="all">Todos</option>{% for status in CRM_LEAD_STATUSES %}<option value="{{ status }}" {% if filters.lead_status == status %}selected{% endif %}>{{ status|replace('_',' ') }}</option>{% endfor %}</select></div>
+          <div class="col-md-6 col-lg-2"><label class="form-label small fw-semibold" for="crmIndustry">Rubro</label><input class="form-control" id="crmIndustry" name="industry" value="{{ filters.industry }}" placeholder="Todos"></div>
+          <div class="col-md-6 col-lg-2"><label class="form-label small fw-semibold" for="crmProvince">Provincia</label><input class="form-control" id="crmProvince" name="province" value="{{ filters.province }}" placeholder="Todas"></div>
+          <div class="col-md-6 col-lg-3"><label class="form-label small fw-semibold" for="crmConsent">Consentimiento email</label><select class="form-select" id="crmConsent" name="consent"><option value="all" {% if filters.consent == 'all' %}selected{% endif %}>Todos</option><option value="opted_in" {% if filters.consent == 'opted_in' %}selected{% endif %}>Autorizado</option><option value="opted_out" {% if filters.consent == 'opted_out' %}selected{% endif %}>No autorizado</option><option value="unknown" {% if filters.consent == 'unknown' %}selected{% endif %}>Desconocido</option></select></div>
+          <div class="col-md-6 col-lg-3"><label class="form-label small fw-semibold" for="crmTaskStatus">Estado de tarea</label><select class="form-select" id="crmTaskStatus" name="task_status"><option value="all">Todos</option>{% for status in CRM_TASK_STATUSES %}<option value="{{ status }}" {% if filters.task_status == status %}selected{% endif %}>{{ status|replace('_',' ') }}</option>{% endfor %}</select></div>
+          <div class="col-md-6 col-lg-3"><label class="form-label small fw-semibold" for="crmAlertStatus">Estado de alerta</label><select class="form-select" id="crmAlertStatus" name="alert_status"><option value="all">Todos</option>{% for status in CRM_ALERT_STATUSES %}<option value="{{ status }}" {% if filters.alert_status == status %}selected{% endif %}>{{ status|replace('_',' ') }}</option>{% endfor %}</select></div>
+          <div class="col-md-6 col-lg-2"><label class="form-label small fw-semibold" for="crmPerPage">Prospectos por página</label><select class="form-select" id="crmPerPage" name="per_page">{% for size in [20, 50, 100] %}<option value="{{ size }}" {% if filters.per_page == size %}selected{% endif %}>{{ size }}</option>{% endfor %}</select></div>
+          <div class="col-md-6 col-lg-2 d-grid"><button class="btn btn-primary" type="submit"><i class="bi bi-funnel me-1"></i>Aplicar filtros</button></div>
+          <div class="col-md-6 col-lg-2 d-grid"><a class="btn btn-outline-secondary" href="{{ url_for('saas.crm_panel') }}">Limpiar</a></div>
+        </div>
+      </div>
+    </form>
 
     <ul class="nav nav-tabs crm-tabs mb-3" id="crmTabs" role="tablist">
-      <li class="nav-item" role="presentation"><button class="nav-link active" id="leads-tab" data-bs-toggle="tab" data-bs-target="#crmLeads" type="button" role="tab"><i class="bi bi-people me-1"></i>Prospectos <span class="badge text-bg-secondary ms-1">{{ leads|length }}</span></button></li>
-      <li class="nav-item" role="presentation"><button class="nav-link" id="tasks-tab" data-bs-toggle="tab" data-bs-target="#crmTasks" type="button" role="tab"><i class="bi bi-check2-square me-1"></i>Tareas <span class="badge text-bg-secondary ms-1">{{ tasks|length }}</span></button></li>
-      <li class="nav-item" role="presentation"><button class="nav-link" id="alerts-tab" data-bs-toggle="tab" data-bs-target="#crmAlerts" type="button" role="tab"><i class="bi bi-bell me-1"></i>Alertas <span class="badge text-bg-secondary ms-1">{{ alerts|length }}</span></button></li>
+      <li class="nav-item" role="presentation"><button class="nav-link active" id="leads-tab" data-bs-toggle="tab" data-bs-target="#crmLeads" type="button" role="tab"><i class="bi bi-people me-1"></i>Prospectos <span class="badge text-bg-secondary ms-1">{{ lead_total }}</span></button></li>
+      <li class="nav-item" role="presentation"><button class="nav-link" id="tasks-tab" data-bs-toggle="tab" data-bs-target="#crmTasks" type="button" role="tab"><i class="bi bi-check2-square me-1"></i>Tareas <span class="badge text-bg-secondary ms-1">{{ task_total }}</span></button></li>
+      <li class="nav-item" role="presentation"><button class="nav-link" id="alerts-tab" data-bs-toggle="tab" data-bs-target="#crmAlerts" type="button" role="tab"><i class="bi bi-bell me-1"></i>Alertas <span class="badge text-bg-secondary ms-1">{{ alert_total }}</span></button></li>
     </ul>
 
     <div class="tab-content" id="crmTabContent">
@@ -402,8 +439,8 @@
           <div class="d-flex justify-content-between align-items-center p-3 border-top">
             <div class="crm-table-muted">Página {{ lead_page }} de {{ lead_pages }}</div>
             <div class="d-flex gap-2">
-              {% if lead_page > 1 %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('saas.crm_panel', q=filters.q, lead_status=filters.lead_status, task_status=filters.task_status, alert_status=filters.alert_status, page=lead_page-1) }}"><i class="bi bi-chevron-left"></i></a>{% endif %}
-              {% if lead_page < lead_pages %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('saas.crm_panel', q=filters.q, lead_status=filters.lead_status, task_status=filters.task_status, alert_status=filters.alert_status, page=lead_page+1) }}"><i class="bi bi-chevron-right"></i></a>{% endif %}
+              {% if lead_page > 1 %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('saas.crm_panel', q=filters.q, lead_status=filters.lead_status, industry=filters.industry, province=filters.province, consent=filters.consent, task_status=filters.task_status, alert_status=filters.alert_status, per_page=lead_per_page, page=lead_page-1) }}#crmLeads"><i class="bi bi-chevron-left"></i></a>{% endif %}
+              {% if lead_page < lead_pages %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('saas.crm_panel', q=filters.q, lead_status=filters.lead_status, industry=filters.industry, province=filters.province, consent=filters.consent, task_status=filters.task_status, alert_status=filters.alert_status, per_page=lead_per_page, page=lead_page+1) }}#crmLeads"><i class="bi bi-chevron-right"></i></a>{% endif %}
             </div>
           </div>
           {% endif %}
@@ -412,7 +449,7 @@
 
       <div class="tab-pane fade" id="crmTasks" role="tabpanel" aria-labelledby="tasks-tab">
         <div class="crm-panel">
-          <div class="crm-panel-head d-flex flex-wrap justify-content-between align-items-center gap-3"><div><div class="crm-section-title">Tareas</div><div class="crm-section-sub">Seguimientos abiertos, próximos y bloqueados.</div></div><button class="btn btn-sm btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#newTaskModal"><i class="bi bi-plus-lg me-1"></i>Nueva tarea</button></div>
+          <div class="crm-panel-head d-flex flex-wrap justify-content-between align-items-center gap-3"><div><div class="crm-section-title">Tareas</div><div class="crm-section-sub">{{ task_total }} en total · página {{ task_page }} de {{ task_pages }}</div></div><button class="btn btn-sm btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#newTaskModal"><i class="bi bi-plus-lg me-1"></i>Nueva tarea</button></div>
           <div class="crm-table-wrap">
             <table class="table table-hover align-middle mb-0">
               <thead><tr><th>Tarea</th><th>Prospecto</th><th>Estado</th><th>Prioridad</th><th>Vencimiento</th><th>Asignado</th><th class="text-end">Acción</th></tr></thead>
@@ -437,12 +474,19 @@
               </tbody>
             </table>
           </div>
+          {% if task_pages > 1 %}
+          <nav class="p-3 border-top" aria-label="Paginación de tareas"><ul class="pagination pagination-sm justify-content-center mb-0">
+            <li class="page-item {% if task_page == 1 %}disabled{% endif %}"><a class="page-link" href="{{ url_for('saas.crm_panel', q=filters.q, lead_status=filters.lead_status, industry=filters.industry, province=filters.province, consent=filters.consent, task_status=filters.task_status, alert_status=filters.alert_status, per_page=lead_per_page, page=lead_page, task_page=task_page-1) if task_page > 1 else '#' }}">Anterior</a></li>
+            <li class="page-item disabled"><span class="page-link">Página {{ task_page }} de {{ task_pages }}</span></li>
+            <li class="page-item {% if task_page == task_pages %}disabled{% endif %}"><a class="page-link" href="{{ url_for('saas.crm_panel', q=filters.q, lead_status=filters.lead_status, industry=filters.industry, province=filters.province, consent=filters.consent, task_status=filters.task_status, alert_status=filters.alert_status, per_page=lead_per_page, page=lead_page, task_page=task_page+1) if task_page < task_pages else '#' }}">Siguiente</a></li>
+          </ul></nav>
+          {% endif %}
         </div>
       </div>
 
       <div class="tab-pane fade" id="crmAlerts" role="tabpanel" aria-labelledby="alerts-tab">
         <div class="crm-panel">
-          <div class="crm-panel-head d-flex flex-wrap justify-content-between align-items-center gap-3"><div><div class="crm-section-title">Alertas</div><div class="crm-section-sub">Situaciones que requieren revisión o seguimiento.</div></div><button class="btn btn-sm btn-outline-danger" type="button" data-bs-toggle="modal" data-bs-target="#newAlertModal"><i class="bi bi-plus-lg me-1"></i>Nueva alerta</button></div>
+          <div class="crm-panel-head d-flex flex-wrap justify-content-between align-items-center gap-3"><div><div class="crm-section-title">Alertas</div><div class="crm-section-sub">{{ alert_total }} en total · página {{ alert_page }} de {{ alert_pages }}</div></div><button class="btn btn-sm btn-outline-danger" type="button" data-bs-toggle="modal" data-bs-target="#newAlertModal"><i class="bi bi-plus-lg me-1"></i>Nueva alerta</button></div>
           <div class="crm-table-wrap">
             <table class="table table-hover align-middle mb-0">
               <thead><tr><th>Título</th><th>Detalle</th><th>Estado</th><th>Severidad</th><th>Vínculo</th><th class="text-end">Acción</th></tr></thead>
@@ -466,6 +510,13 @@
               </tbody>
             </table>
           </div>
+          {% if alert_pages > 1 %}
+          <nav class="p-3 border-top" aria-label="Paginación de alertas"><ul class="pagination pagination-sm justify-content-center mb-0">
+            <li class="page-item {% if alert_page == 1 %}disabled{% endif %}"><a class="page-link" href="{{ url_for('saas.crm_panel', q=filters.q, lead_status=filters.lead_status, industry=filters.industry, province=filters.province, consent=filters.consent, task_status=filters.task_status, alert_status=filters.alert_status, per_page=lead_per_page, page=lead_page, alert_page=alert_page-1) if alert_page > 1 else '#' }}">Anterior</a></li>
+            <li class="page-item disabled"><span class="page-link">Página {{ alert_page }} de {{ alert_pages }}</span></li>
+            <li class="page-item {% if alert_page == alert_pages %}disabled{% endif %}"><a class="page-link" href="{{ url_for('saas.crm_panel', q=filters.q, lead_status=filters.lead_status, industry=filters.industry, province=filters.province, consent=filters.consent, task_status=filters.task_status, alert_status=filters.alert_status, per_page=lead_per_page, page=lead_page, alert_page=alert_page+1) if alert_page < alert_pages else '#' }}">Siguiente</a></li>
+          </ul></nav>
+          {% endif %}
         </div>
       </div>
     </div>
@@ -611,6 +662,15 @@
 {% block extra_scripts_inline %}
 <script>
 document.addEventListener("DOMContentLoaded", function () {
+  const activateTabFromHash = () => {
+    const target = window.location.hash;
+    if (!["#crmLeads", "#crmTasks", "#crmAlerts"].includes(target) || !window.bootstrap?.Tab) return;
+    const trigger = document.querySelector('[data-bs-target="' + target + '"]');
+    if (trigger) window.bootstrap.Tab.getOrCreateInstance(trigger).show();
+  };
+  activateTabFromHash();
+  window.addEventListener("hashchange", activateTabFromHash);
+
   const form = document.getElementById("crmBulkConsentForm");
   const idsBox = document.getElementById("crmBulkLeadIds");
   const deleteForm = document.getElementById("crmBulkDeleteConfirmForm");

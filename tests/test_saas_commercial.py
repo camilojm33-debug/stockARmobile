@@ -725,6 +725,132 @@ def test_delete_saas_lead_removes_crm_children_and_detaches_checkout(app):
         assert db.session.get(SaaSLead, other_lead.id) is not None
 
 
+def test_crm_alert_reopening_clears_resolution_timestamp(app):
+    from datetime import datetime
+    from app import SaaSAlert, User, db
+
+    with app.app_context():
+        admin = User(
+            username="alert-status-admin",
+            email="alert-status-admin@example.test",
+            role="superadmin",
+            active=True,
+        )
+        admin.set_password("test-password")
+        db.session.add(admin)
+        db.session.flush()
+        alert = SaaSAlert(
+            title="Alerta resuelta",
+            message="Revisar el cambio de estado",
+            status="resuelta",
+            resolved_at=datetime(2026, 12, 1),
+            created_by_user_id=admin.id,
+        )
+        db.session.add(alert)
+        db.session.commit()
+        alert_id = alert.id
+        admin_id = admin.id
+
+        client = app.test_client()
+        with client.session_transaction() as browser_session:
+            browser_session["_user_id"] = str(admin_id)
+            browser_session["_fresh"] = True
+        response = client.post(
+            f"/superadmin/crm/alerts/{alert_id}/status",
+            data={"status": "revisada"},
+        )
+
+        assert response.status_code == 302
+        db.session.expire_all()
+        updated = db.session.get(SaaSAlert, alert_id)
+        assert updated.status == "revisada"
+        assert updated.resolved_at is None
+
+
+def test_crm_tasks_and_alerts_are_paginated_independently(app):
+    from app import SaaSAlert, SaaSTask, User, db
+
+    with app.app_context():
+        admin = User(
+            username="crm-pagination-admin",
+            email="crm-pagination-admin@example.test",
+            role="superadmin",
+            active=True,
+        )
+        admin.set_password("test-password")
+        db.session.add(admin)
+        db.session.flush()
+        db.session.add_all([
+            SaaSTask(
+                title=f"CRM pagination task {index}",
+                status="pendiente",
+                priority="media",
+                created_by_user_id=admin.id,
+            )
+            for index in range(21)
+        ])
+        db.session.add_all([
+            SaaSAlert(
+                title=f"CRM pagination alert {index}",
+                message="Pagination test",
+                status="abierta",
+                created_by_user_id=admin.id,
+            )
+            for index in range(21)
+        ])
+        db.session.commit()
+        admin_id = admin.id
+
+        client = app.test_client()
+        with client.session_transaction() as browser_session:
+            browser_session["_user_id"] = str(admin_id)
+            browser_session["_fresh"] = True
+        response = client.get("/superadmin/crm?task_page=2&alert_page=2")
+
+        assert response.status_code == 200
+        assert b"CRM pagination task 0" in response.data
+        assert b"CRM pagination alert 0" in response.data
+        assert b"Pagina 2 de 2" in response.data or b"P\xc3\xa1gina 2 de 2" in response.data
+
+
+def test_campaign_list_paginates_beyond_the_first_fifty(app):
+    from app import SaaSCampaign, User, db
+
+    with app.app_context():
+        admin = User(
+            username="campaign-pagination-admin",
+            email="campaign-pagination-admin@example.test",
+            role="superadmin",
+            active=True,
+        )
+        admin.set_password("test-password")
+        db.session.add(admin)
+        db.session.flush()
+        db.session.add_all([
+            SaaSCampaign(
+                name=f"CRM pagination campaign {index}",
+                subject="Campaign pagination",
+                channel="email",
+                status="BORRADOR",
+                body_html="<p>Test</p>",
+                created_by_user_id=admin.id,
+            )
+            for index in range(51)
+        ])
+        db.session.commit()
+        admin_id = admin.id
+
+        client = app.test_client()
+        with client.session_transaction() as browser_session:
+            browser_session["_user_id"] = str(admin_id)
+            browser_session["_fresh"] = True
+        response = client.get("/superadmin/crm/campaigns?page=2")
+
+        assert response.status_code == 200
+        assert b"CRM pagination campaign 0" in response.data
+        assert b"pagina 2 de 2" in response.data.lower() or b"p\xc3\xa1gina 2 de 2" in response.data.lower()
+
+
 def test_campaign_recipient_claim_is_idempotent(app):
     from app import SaaSCampaign, SaaSCampaignRecipient, SaaSLead, User, db
     from services.saas_commercial_service import _claim_campaign_recipient
