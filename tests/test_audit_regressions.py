@@ -354,3 +354,16 @@ def test_pos_success_page_can_issue_only_the_invoice_type_selected_for_the_sale(
     assert "Emitir {{ (sale.tipo_comprobante or '')|replace('_', ' ')|title }} y obtener CAE" in success
     assert "can_issue_arca_pos=_can_issue_arca_pos()" in sales
     assert "La venta ya está registrada" in success
+
+
+
+def test_pos_only_offers_merchant_enabled_a_b_c_invoice_types():
+    pos = (REPO_ROOT / "templates" / "ventas" / "index.html").read_text(encoding="utf-8")
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    billing = (REPO_ROOT / "company_billing.py").read_text(encoding="utf-8")
+
+    assert "billing_documents_enabled=billing_documents_enabled" in sales
+    assert "billing_documents_enabled.get('factura_a')" in pos
+    assert "billing_documents_enabled.get('factura_b')" in pos
+    assert "billing_documents_enabled.get('factura_c')" in pos
+    assert 'if not bool((config.get("documents_enabled") or {}).get(invoice_type)):' in billing
