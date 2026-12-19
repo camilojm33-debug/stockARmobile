@@ -200,6 +200,7 @@ EMPLOYEE_PERMISSIONS = [
     ("economic_stats", "Puede visualizar estadísticas económicas"),
     ("ai_access", "Agentes IA"),
     ("billing", "Facturación del negocio"),
+    ("arca_pos", "Facturación ARCA desde POS (emitir/consultar A, B y C)"),
 ]
 
 BILLING_DOCUMENT_TYPES = [
@@ -422,6 +423,23 @@ def business_billing_admin_required(func):
         if (getattr(current_user, "role", None) or "").strip().lower() != "admin":
             abort(403)
         return func(*args, **kwargs)
+
+    return decorated
+
+
+def business_billing_arca_pos_required(func):
+    """Allow admins and explicitly authorized employees to issue/query A/B/C from POS.
+
+    This does not grant access to fiscal setup, certificates, connection settings,
+    point-of-sale administration, or subscription/payment management.
+    """
+    @wraps(func)
+    @tenant_required
+    def decorated(*args, **kwargs):
+        role = (getattr(current_user, "role", None) or "").strip().lower()
+        if role == "admin" or (role == "user" and "arca_pos" in _user_permissions(current_user)):
+            return func(*args, **kwargs)
+        abort(403)
 
     return decorated
 
@@ -7027,7 +7045,7 @@ def arca_fiscal_map_point_of_sale(point_id):
 
 
 @bp.get("/facturacion/arca/api/comprobantes/<int:fiscal_document_id>/pdf")
-@business_billing_view_required
+@business_billing_arca_pos_required
 def arca_fiscal_document_pdf(fiscal_document_id):
     from app import Company, FiscalDocument, Sale
     from services.fiscal.exceptions import FiscalAuthorizationError
@@ -7178,7 +7196,7 @@ def arca_fiscal_refresh_sale_receiver_snapshot(sale_id):
 
 
 @bp.post("/facturacion/arca/api/ventas/<int:sale_id>/emitir")
-@business_billing_admin_required
+@business_billing_arca_pos_required
 def arca_fiscal_issue_sale(sale_id):
     import hashlib
     from decimal import Decimal
