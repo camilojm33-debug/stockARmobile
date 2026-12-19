@@ -42,3 +42,24 @@ def test_ticket_never_displays_a_cae_for_pending_or_rejected_documents():
 def test_ticket_never_displays_a_cae_without_a_valid_fiscal_environment():
     assert ReceiptService.fiscal_lines(_document(environment="")) == []
     assert ReceiptService.fiscal_lines(_document(cae="")) == []
+
+
+def test_thermal_ticket_inline_script_defines_discount_inside_its_own_template_block():
+    from pathlib import Path
+
+    from jinja2 import Environment, StrictUndefined
+
+    template_path = Path(__file__).resolve().parents[1] / "templates" / "ventas" / "ticket.html"
+    source = template_path.read_text(encoding="utf-8")
+    inline_block = source.split("{% block extra_scripts_inline %}", 1)[1]
+    setup = '{% set thermal_line_discount = rows|sum(attribute="discount") %}\n{% set thermal_effective_discount = [sale.discount or 0, thermal_line_discount or 0]|max %}'
+    assert setup in inline_block
+    assert "discount: {{ thermal_effective_discount|tojson }}," in inline_block
+
+    rendered = Environment(undefined=StrictUndefined).from_string(
+        setup + '\ndiscount: {{ thermal_effective_discount|tojson }}'
+    ).render(
+        sale=SimpleNamespace(discount=0),
+        rows=[SimpleNamespace(discount=12.5), SimpleNamespace(discount=7.5)],
+    )
+    assert "discount: 20.0" in rendered
