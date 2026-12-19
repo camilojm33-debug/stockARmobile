@@ -437,7 +437,7 @@ def business_billing_arca_pos_required(func):
     @tenant_required
     def decorated(*args, **kwargs):
         role = (getattr(current_user, "role", None) or "").strip().lower()
-        if role == "admin" or (role == "user" and "arca_pos" in _user_permissions(current_user)):
+        if role in {"admin", "superadmin"} or (role == "user" and "arca_pos" in _user_permissions(current_user)):
             return func(*args, **kwargs)
         abort(403)
 
