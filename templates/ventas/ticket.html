@@ -104,7 +104,7 @@
     <div class="ticket-actions no-print">
       <button class="btn btn-success" type="button" id="thermal-print-btn" onclick="printThermalTicket()">Imprimir en térmica</button>
       <a class="btn btn-primary" href="javascript:window.print()">Imprimir</a>
-      {% if authorized_fiscal_document %}
+      {% if authorized_fiscal_document and can_issue_arca_pos %}
       <a class="btn btn-outline-success" href="{{ url_for('company_billing.arca_fiscal_document_pdf', fiscal_document_id=authorized_fiscal_document.id) }}" target="_blank" rel="noopener">Factura fiscal completa (PDF)</a>
       {% endif %}
       <a class="btn btn-outline-secondary" href="{{ url_for('sales.view_sale', sale_id=sale.id) }}">Volver</a>
