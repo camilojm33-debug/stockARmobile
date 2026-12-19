@@ -236,8 +236,8 @@ def index():
                 flash("Proveedor no encontrado para esta empresa.", "danger")
                 return redirect(url_for("purchases.index", company_id=company_id))
         try:
-            from stockarmobile.branch_context import get_active_branch_id
-            branch_id = get_active_branch_id()
+            from stockarmobile.branch_context import get_active_branch_id_for_company
+            branch_id = get_active_branch_id_for_company(company_id)
             lines = _parse_purchase_lines(enforce_branch_precision=branch_id is not None)
             product_totals = {}
             resolved_lines = []
@@ -283,8 +283,8 @@ def index():
         return redirect(url_for("purchases.index", company_id=company_id))
     suppliers = _company_scope(Supplier.query.filter_by(active=True), Supplier, company_id).order_by(Supplier.name).all()
     products = _company_scope(Product.query.filter_by(active=True), Product, company_id).order_by(Product.name).all()
-    from stockarmobile.branch_context import get_active_branch_id
-    branch_id = get_active_branch_id()
+    from stockarmobile.branch_context import get_active_branch_id_for_company
+    branch_id = get_active_branch_id_for_company(company_id)
     if branch_id is not None:
         from stockarmobile.branch_inventory import available_stock
         for product in products:
@@ -438,8 +438,8 @@ def supplier_purchases_pdf(supplier_id):
 
 def _supplier_purchases_query(PurchaseOrder, supplier, company_id, db):
     query = _company_scope(PurchaseOrder.query, PurchaseOrder, company_id).filter(PurchaseOrder.supplier_id == supplier.id)
-    from stockarmobile.branch_context import get_active_branch_id
-    branch_id = get_active_branch_id()
+    from stockarmobile.branch_context import get_active_branch_id_for_company
+    branch_id = get_active_branch_id_for_company(company_id)
     if branch_id is not None:
         query = query.filter(PurchaseOrder.branch_id == branch_id)
     search = (request.args.get("q") or "").strip(); status = (request.args.get("status") or "").strip().lower()
@@ -476,8 +476,8 @@ def edit_supplier_purchase(supplier_id, purchase_id):
     _purchase_access_guard(); company_id = _resolve_company_id(required=True); _require_company_context_or_forbid(company_id)
     supplier = _company_scope(db.session.query(Supplier), Supplier, company_id).filter(Supplier.id == supplier_id).first_or_404()
     purchase_query = _company_scope(db.session.query(PurchaseOrder), PurchaseOrder, company_id).filter(PurchaseOrder.id == purchase_id, PurchaseOrder.supplier_id == supplier.id)
-    from stockarmobile.branch_context import get_active_branch_id
-    active_branch_id = get_active_branch_id()
+    from stockarmobile.branch_context import get_active_branch_id_for_company
+    active_branch_id = get_active_branch_id_for_company(company_id)
     if active_branch_id is not None:
         purchase_query = purchase_query.filter(PurchaseOrder.branch_id == active_branch_id)
     from sqlalchemy.orm import selectinload
@@ -613,8 +613,8 @@ def import_supplier_purchases(supplier_id):
     if not upload or not upload.filename.lower().endswith((".xlsx", ".xlsm")):
         flash("Selecciona un archivo Excel .xlsx válido.", "danger"); return redirect(url_for("purchases.supplier_purchases", supplier_id=supplier.id, company_id=company_id))
     try:
-        from stockarmobile.branch_context import get_active_branch_id
-        branch_id = get_active_branch_id()
+        from stockarmobile.branch_context import get_active_branch_id_for_company
+        branch_id = get_active_branch_id_for_company(company_id)
         wb = load_workbook(upload, read_only=True, data_only=True); ws = wb.active; rows = list(ws.iter_rows(values_only=True)); wb.close()
         if not rows: raise ValueError("El Excel está vacío.")
         headers = {str(v or "").strip().lower(): i for i, v in enumerate(rows[0])}

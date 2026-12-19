@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from app import Branch, Company, Quote, User, db
+from app import Branch, Company, Quote, Sale, User, UserBranchAccess, db
 from stockarmobile.models.conversations import Conversation, WhatsAppChannelRegistration
 from services.ai_agent.config_service import configure_whatsapp_connection
 
@@ -174,6 +174,97 @@ def test_branch_cannot_be_deactivated_with_a_pending_ai_payment_even_if_quote_is
         db.session.flush()
 
         assert branches._has_pending_ai_vendor_orders(company.id, branch.id) is True
+
+
+def test_explicit_company_branch_resolution_rejects_branch_from_another_tenant(app, monkeypatch):
+    from flask import session
+    from flask_login import login_user
+    from stockarmobile.branch_context import (
+        SESSION_KEY,
+        get_active_branch_id_for_company,
+    )
+
+    with app.app_context():
+        company_a = _company("Sucursal explícita A")
+        company_b = _company("Sucursal explícita B")
+        central_a = _branch(company_a, "CENTRAL-A", default=True)
+        north_a = _branch(company_a, "NORTE-A")
+        central_b = _branch(company_b, "CENTRAL-B", default=True)
+        north_b = _branch(company_b, "NORTE-B")
+        superadmin = _user(company_a, "superadmin-explicit-branch", role="superadmin")
+        db.session.commit()
+
+        feature = __import__("types").SimpleNamespace(allowed=True)
+        monkeypatch.setattr(
+            "services.ai_agent.usage_service.can_use_commercial_feature",
+            lambda company, feature_name: feature,
+        )
+
+        with app.test_request_context("/"):
+            login_user(superadmin)
+            session[SESSION_KEY] = north_b.id
+
+            resolved_a = get_active_branch_id_for_company(company_a.id)
+            assert resolved_a in {central_a.id, north_a.id}
+            assert resolved_a != north_b.id
+            assert resolved_a == central_a.id
+
+        db.session.rollback()
+
+
+def test_report_tenant_scope_stays_on_the_selected_company(app, monkeypatch):
+    from flask_login import login_user
+    import reports
+
+    with app.app_context():
+        company_a = _company("Reportes empresa A")
+        company_b = _company("Reportes empresa B")
+        central_a = _branch(company_a, "CENTRAL-REPORT-A", default=True)
+        central_b = _branch(company_b, "CENTRAL-REPORT-B", default=True)
+        superadmin = _user(company_a, "superadmin-report-scope", role="superadmin")
+        sale_a = Sale(company_id=company_a.id, branch_id=central_a.id, customer="A", subtotal=10, total_amount=10, status="confirmada")
+        sale_b = Sale(company_id=company_b.id, branch_id=central_b.id, customer="B", subtotal=20, total_amount=20, status="confirmada")
+        db.session.add_all([sale_a, sale_b])
+        db.session.commit()
+
+        monkeypatch.setattr(reports, "_selected_report_company_id", lambda: company_a.id)
+
+        with app.test_request_context("/reportes/?company_id=%d" % company_a.id):
+            login_user(superadmin)
+            rows = reports._apply_report_tenant_scope(Sale.query, Sale).all()
+
+        assert [row.id for row in rows] == [sale_a.id]
+        db.session.rollback()
+
+
+def test_employee_loses_only_north_branch_access_after_downgrade(app, monkeypatch):
+    from flask import session
+    from flask_login import login_user
+    from werkzeug.exceptions import Forbidden
+    from stockarmobile.branch_context import SESSION_KEY, get_active_branch_id_for_company
+
+    with app.app_context():
+        company = _company("Empresa downgrade sucursal")
+        central = _branch(company, "CENTRAL-DOWNGRADE", default=True)
+        north = _branch(company, "NORTE-DOWNGRADE")
+        employee = _user(company, "employee-downgrade", role="user")
+        db.session.add(UserBranchAccess(company_id=company.id, user_id=employee.id, branch_id=north.id))
+        db.session.commit()
+
+        feature = __import__("types").SimpleNamespace(allowed=False)
+        monkeypatch.setattr(
+            "services.ai_agent.usage_service.can_use_commercial_feature",
+            lambda company, feature_name: feature,
+        )
+
+        with app.test_request_context("/"):
+            login_user(employee)
+            session[SESSION_KEY] = north.id
+            with pytest.raises(Forbidden):
+                get_active_branch_id_for_company(company.id)
+
+        assert central.active is True
+        db.session.rollback()
 
 
 def test_test_database_safety_guard_runs_before_app_import():
