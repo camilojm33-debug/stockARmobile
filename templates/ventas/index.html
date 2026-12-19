@@ -326,7 +326,7 @@
               <select id="checkout-document-type" class="form-select" name="document_type">
                 <option value="venta" selected>Consumidor final (ticket)</option>
                 {% if billing_documents_enabled.get('factura_c') %}<option value="factura_c">Factura C</option>{% endif %}
-                <option value="factura_e">Factura E · Exportación</option>
+                {% if current_user.role == 'admin' %}<option value="factura_e">Factura E · Exportación</option>{% endif %}
                 {% if billing_documents_enabled.get('factura_b') %}<option value="factura_b">Factura B</option>{% endif %}
                 {% if billing_documents_enabled.get('factura_a') %}<option value="factura_a">Factura A</option>{% endif %}
                 <option value="presupuesto">Presupuesto</option>
@@ -334,7 +334,7 @@
                 <option value="apartado">Apartado</option>
               </select>
             </div>
-            {% if not billing_documents_enabled.get('factura_a') and not billing_documents_enabled.get('factura_b') and not billing_documents_enabled.get('factura_c') %}
+            {% if can_issue_arca_pos and not billing_documents_enabled.get('factura_a') and not billing_documents_enabled.get('factura_b') and not billing_documents_enabled.get('factura_c') %}
             <div class="col-12"><div class="form-text text-warning">No hay Facturas A, B o C habilitadas para este comercio. Un administrador puede configurarlas en Mi Empresa → Facturación.</div></div>
             {% endif %}
             <div class="col-md-6">
