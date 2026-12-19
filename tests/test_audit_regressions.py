@@ -367,3 +367,14 @@ def test_pos_only_offers_merchant_enabled_a_b_c_invoice_types():
     assert "billing_documents_enabled.get('factura_b')" in pos
     assert "billing_documents_enabled.get('factura_c')" in pos
     assert 'if not bool((config.get("documents_enabled") or {}).get(invoice_type)):' in billing
+
+
+
+def test_pos_hides_integrated_invoice_choices_from_employees_without_arca_pos_permission():
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    pos = (REPO_ROOT / "templates" / "ventas" / "index.html").read_text(encoding="utf-8")
+
+    assert "can_use_arca_pos = _can_issue_arca_pos()" in sales
+    assert "if can_use_arca_pos else {}" in sales
+    assert "can_issue_arca_pos=can_use_arca_pos" in sales
+    assert "{% if current_user.role == 'admin' %}<option value=\"factura_e\"" in pos
