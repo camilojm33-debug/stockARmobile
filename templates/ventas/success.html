@@ -45,7 +45,7 @@
               <p class="small mb-0">Seleccionar Factura al cobrar no autoriza el comprobante automáticamente. Esta operación todavía no tiene una autorización ARCA confirmada.</p>
             </div>
             {% endif %}
-            {% if sale.tipo_comprobante in ['factura_a', 'factura_b', 'factura_c'] and can_issue_arca_pos and not authorized_fiscal_sale_document %}
+            {% if sale.tipo_comprobante in ['factura_a', 'factura_b', 'factura_c'] and can_issue_arca_pos and arca_pos_sale_document_enabled and not authorized_fiscal_sale_document %}
             <section class="card border-primary-subtle shadow-sm mb-3" id="arca-pos-issue-panel">
               <div class="card-body">
                 <span class="badge text-bg-primary mb-2">ARCA · POS</span>
@@ -72,6 +72,9 @@
                 {% endif %}
               </div>
             </section>
+            {% endif %}
+            {% if sale.tipo_comprobante in ['factura_a', 'factura_b', 'factura_c'] and can_issue_arca_pos and not arca_pos_sale_document_enabled and not authorized_fiscal_sale_document %}
+            <div class="alert alert-warning mb-3">El tipo de factura seleccionado no está habilitado en la configuración de facturación del comercio. Solicitá al administrador que lo habilite antes de emitir el CAE.</div>
             {% endif %}
             <a class="btn btn-outline-primary btn-sm mb-3" href="{{ url_for('sales.view_sale', sale_id=sale.id) }}">Ver estado fiscal y gestión de comprobante</a>
           {% endif %}
@@ -118,7 +121,7 @@
 {% endblock %}
 
 {% block extra_js %}
-{% if can_issue_arca_pos and sale.requiere_comprobante and sale.tipo_comprobante in ['factura_a', 'factura_b', 'factura_c'] and not authorized_fiscal_sale_document %}
+{% if can_issue_arca_pos and arca_pos_sale_document_enabled and sale.requiere_comprobante and sale.tipo_comprobante in ['factura_a', 'factura_b', 'factura_c'] and not authorized_fiscal_sale_document %}
 <script src="{{ url_for('static', filename='assets/js/arca-pos-issue.js') }}" defer></script>
 {% endif %}
 {% endblock %}
