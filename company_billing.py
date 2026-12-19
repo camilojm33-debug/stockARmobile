@@ -444,6 +444,18 @@ def business_billing_arca_pos_required(func):
     return decorated
 
 
+def _scope_arca_pos_sale_query(query, sale_model):
+    """Match POS employee sale visibility: own seller plus the selected branch."""
+    if (getattr(current_user, "role", None) or "").strip().lower() == "user":
+        query = query.filter(sale_model.seller_id == current_user.id)
+        from stockarmobile.branch_context import get_active_branch_id
+
+        active_branch_id = get_active_branch_id()
+        if active_branch_id is not None:
+            query = query.filter(sale_model.branch_id == active_branch_id)
+    return query
+
+
 def _parse_date(value):
     return parse_date_yyyy_mm_dd(value)
 
@@ -7057,8 +7069,14 @@ def arca_fiscal_document_pdf(fiscal_document_id):
         id=fiscal_document_id, company_id=company.id, status="authorized"
     ).first_or_404()
     if document.source_type == "sale":
-        sale = Sale.query.filter_by(id=document.source_id, company_id=company.id).first_or_404()
+        sale_query = _scope_arca_pos_sale_query(
+            Sale.query.filter_by(id=document.source_id, company_id=company.id),
+            Sale,
+        )
+        sale = sale_query.first_or_404()
     elif document.source_type in {"credit_note", "debit_note"}:
+        if (getattr(current_user, "role", None) or "").strip().lower() == "user":
+            abort(404)
         # Fiscal adjustment PDFs are rendered only from the immutable note snapshot.
         sale = None
     else:
@@ -7211,9 +7229,12 @@ def arca_fiscal_issue_sale(sale_id):
     # Lock the sale snapshot before building the fiscal payload. The fiscal
     # gateway persists its connection-level issuance lock before releasing
     # this row lock, so a concurrent edit cannot slip into the preflight gap.
+    sale_query = _scope_arca_pos_sale_query(
+        Sale.query.filter_by(id=sale_id, company_id=company.id),
+        Sale,
+    )
     sale = (
-        Sale.query.filter_by(id=sale_id, company_id=company.id)
-        .with_for_update()
+        sale_query.with_for_update()
         .populate_existing()
         .first_or_404()
     )
