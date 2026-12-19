@@ -247,6 +247,7 @@ def test_pos_checkout_is_online_only_until_safe_offline_sale_flow_exists():
 def test_sale_detail_distinguishes_arca_cae_from_manual_invoice_mark_and_exposes_action():
     sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
     template = (REPO_ROOT / "templates" / "ventas" / "view.html").read_text(encoding="utf-8")
+    script = (REPO_ROOT / "static" / "assets" / "js" / "arca-pos-issue.js").read_text(encoding="utf-8")
 
     assert "latest_fiscal_sale_document = (" in sales
     assert "latest_fiscal_sale_document=latest_fiscal_sale_document" in sales
@@ -256,11 +257,11 @@ def test_sale_detail_distinguishes_arca_cae_from_manual_invoice_mark_and_exposes
     assert "data-fiscal-issue-form" in template
     assert "url_for('company_billing.arca_fiscal_issue_sale', sale_id=sale.id)" in template
     assert "Consultar ARCA" in template
-    assert "no se creará una segunda factura" in template
+    assert "no se creará otro" in script
     assert "Este botón no reenvía un comprobante rechazado." in template
-    assert 'button.disabled = true;' in template
-    assert 'Rechazado · revisar observaciones' in template
-    assert 'if (form.dataset.fiscalStatus !== "rejected") button.disabled = false;' in template
+    assert 'button.disabled = true;' in script
+    assert 'Rechazado · revisar' in script
+    assert 'if (form.dataset.fiscalStatus !== "rejected") {' in script
     assert "{% if not latest_fiscal_sale_document or latest_fiscal_sale_document.status in ['pending', 'unknown'] %}" in template
 
 
