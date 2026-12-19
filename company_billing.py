@@ -7323,6 +7323,13 @@ def arca_fiscal_issue_sale(sale_id):
         point = point_candidates[0]
 
         config = _billing_business_config(company)
+        invoice_type = str(getattr(sale, "tipo_comprobante", "") or "").strip().lower()
+        if invoice_type not in {"factura_a", "factura_b", "factura_c"}:
+            raise FiscalError("Desde el POS solo se pueden emitir Facturas A, B o C mediante este flujo.")
+        if not bool((config.get("documents_enabled") or {}).get(invoice_type)):
+            raise FiscalError(
+                f"La {invoice_type.replace('_', ' ').title()} no está habilitada en la configuración de facturación de esta empresa."
+            )
         fiscal_payload = FiscalInvoiceBuilder.build(
             company=company,
             sale=sale,
