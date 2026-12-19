@@ -327,3 +327,30 @@ def test_sale_detail_marks_authorized_fiscal_environment_explicitly():
     assert "Homologación" in template
     assert "Producción" in template
     assert "authorized_export_fiscal_document.environment" in template
+
+
+
+def test_arca_pos_permission_is_limited_to_invoice_issue_and_authorized_pdf():
+    permissions = (REPO_ROOT / "stockarmobile" / "permissions.py").read_text(encoding="utf-8")
+    billing = (REPO_ROOT / "company_billing.py").read_text(encoding="utf-8")
+
+    assert '("arca_pos", "Facturación ARCA desde POS (emitir/consultar A, B y C)")' in billing
+    assert 'if ep in {"company_billing.arca_fiscal_issue_sale", "company_billing.arca_fiscal_document_pdf"}:' in permissions
+    assert 'return "arca_pos"' in permissions
+    assert "def business_billing_arca_pos_required" in billing
+    assert '@business_billing_arca_pos_required\ndef arca_fiscal_issue_sale' in billing
+    assert '@business_billing_arca_pos_required\ndef arca_fiscal_document_pdf' in billing
+    assert '@business_billing_admin_required\ndef arca_fiscal_configure_connection' in billing
+
+
+def test_pos_success_page_can_issue_only_the_invoice_type_selected_for_the_sale():
+    success = (REPO_ROOT / "templates" / "ventas" / "success.html").read_text(encoding="utf-8")
+    view = (REPO_ROOT / "templates" / "ventas" / "view.html").read_text(encoding="utf-8")
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+
+    allowed_types = "['factura_a', 'factura_b', 'factura_c']"
+    assert allowed_types in success
+    assert allowed_types in view
+    assert "Emitir {{ (sale.tipo_comprobante or '')|replace('_', ' ')|title }} y obtener CAE" in success
+    assert "can_issue_arca_pos=_can_issue_arca_pos()" in sales
+    assert "La venta ya está registrada" in success
