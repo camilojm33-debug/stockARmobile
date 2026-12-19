@@ -247,6 +247,7 @@ def test_pos_checkout_is_online_only_until_safe_offline_sale_flow_exists():
 def test_sale_detail_distinguishes_arca_cae_from_manual_invoice_mark_and_exposes_action():
     sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
     template = (REPO_ROOT / "templates" / "ventas" / "view.html").read_text(encoding="utf-8")
+    script = (REPO_ROOT / "static" / "assets" / "js" / "arca-pos-issue.js").read_text(encoding="utf-8")
 
     assert "latest_fiscal_sale_document = (" in sales
     assert "latest_fiscal_sale_document=latest_fiscal_sale_document" in sales
@@ -256,11 +257,11 @@ def test_sale_detail_distinguishes_arca_cae_from_manual_invoice_mark_and_exposes
     assert "data-fiscal-issue-form" in template
     assert "url_for('company_billing.arca_fiscal_issue_sale', sale_id=sale.id)" in template
     assert "Consultar ARCA" in template
-    assert "no se creará una segunda factura" in template
+    assert "no se creará otro" in script
     assert "Este botón no reenvía un comprobante rechazado." in template
-    assert 'button.disabled = true;' in template
-    assert 'Rechazado · revisar observaciones' in template
-    assert 'if (form.dataset.fiscalStatus !== "rejected") button.disabled = false;' in template
+    assert 'button.disabled = true;' in script
+    assert 'Rechazado · revisar' in script
+    assert 'if (form.dataset.fiscalStatus !== "rejected") {' in script
     assert "{% if not latest_fiscal_sale_document or latest_fiscal_sale_document.status in ['pending', 'unknown'] %}" in template
 
 
@@ -327,3 +328,65 @@ def test_sale_detail_marks_authorized_fiscal_environment_explicitly():
     assert "Homologación" in template
     assert "Producción" in template
     assert "authorized_export_fiscal_document.environment" in template
+
+
+
+def test_arca_pos_permission_is_limited_to_invoice_issue_and_authorized_pdf():
+    permissions = (REPO_ROOT / "stockarmobile" / "permissions.py").read_text(encoding="utf-8")
+    billing = (REPO_ROOT / "company_billing.py").read_text(encoding="utf-8")
+
+    assert '("arca_pos", "Facturación ARCA desde POS (emitir/consultar A, B y C)")' in billing
+    assert 'if ep in {"company_billing.arca_fiscal_issue_sale", "company_billing.arca_fiscal_document_pdf"}:' in permissions
+    assert 'return "arca_pos"' in permissions
+    assert "def business_billing_arca_pos_required" in billing
+    assert '@business_billing_arca_pos_required\ndef arca_fiscal_issue_sale' in billing
+    assert '@business_billing_arca_pos_required\ndef arca_fiscal_document_pdf' in billing
+    assert '@business_billing_admin_required\ndef arca_fiscal_configure_connection' in billing
+
+
+def test_pos_success_page_can_issue_only_the_invoice_type_selected_for_the_sale():
+    success = (REPO_ROOT / "templates" / "ventas" / "success.html").read_text(encoding="utf-8")
+    view = (REPO_ROOT / "templates" / "ventas" / "view.html").read_text(encoding="utf-8")
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+
+    allowed_types = "['factura_a', 'factura_b', 'factura_c']"
+    assert allowed_types in success
+    assert allowed_types in view
+    assert "Emitir {{ (sale.tipo_comprobante or '')|replace('_', ' ')|title }} y obtener CAE" in success
+    assert "can_issue_arca_pos=_can_issue_arca_pos()" in sales
+    assert "La venta ya está registrada" in success
+
+
+
+def test_pos_only_offers_merchant_enabled_a_b_c_invoice_types():
+    pos = (REPO_ROOT / "templates" / "ventas" / "index.html").read_text(encoding="utf-8")
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    billing = (REPO_ROOT / "company_billing.py").read_text(encoding="utf-8")
+
+    assert "billing_documents_enabled=billing_documents_enabled" in sales
+    assert "billing_documents_enabled.get('factura_a')" in pos
+    assert "billing_documents_enabled.get('factura_b')" in pos
+    assert "billing_documents_enabled.get('factura_c')" in pos
+    assert 'if not bool((config.get("documents_enabled") or {}).get(invoice_type)):' in billing
+
+
+
+def test_pos_hides_integrated_invoice_choices_from_employees_without_arca_pos_permission():
+    sales = (REPO_ROOT / "sales.py").read_text(encoding="utf-8")
+    pos = (REPO_ROOT / "templates" / "ventas" / "index.html").read_text(encoding="utf-8")
+
+    assert "can_use_arca_pos = _can_issue_arca_pos()" in sales
+    assert "if can_use_arca_pos else {}" in sales
+    assert "can_issue_arca_pos=can_use_arca_pos" in sales
+    assert "{% if current_user.role == 'admin' %}<option value=\"factura_e\"" in pos
+
+
+
+def test_employee_arca_pos_issue_and_pdf_are_limited_to_own_sales_and_active_branch():
+    billing = (REPO_ROOT / "company_billing.py").read_text(encoding="utf-8")
+
+    assert "def _scope_arca_pos_sale_query(query, sale_model):" in billing
+    assert "query = query.filter(sale_model.seller_id == current_user.id)" in billing
+    assert "query = query.filter(sale_model.branch_id == active_branch_id)" in billing
+    assert "sale_query = _scope_arca_pos_sale_query(" in billing
+    assert 'if (getattr(current_user, "role", None) or "").strip().lower() == "user":\n            abort(404)' in billing

@@ -200,6 +200,7 @@ EMPLOYEE_PERMISSIONS = [
     ("economic_stats", "Puede visualizar estadísticas económicas"),
     ("ai_access", "Agentes IA"),
     ("billing", "Facturación del negocio"),
+    ("arca_pos", "Facturación ARCA desde POS (emitir/consultar A, B y C)"),
 ]
 
 BILLING_DOCUMENT_TYPES = [
@@ -424,6 +425,35 @@ def business_billing_admin_required(func):
         return func(*args, **kwargs)
 
     return decorated
+
+
+def business_billing_arca_pos_required(func):
+    """Allow admins and explicitly authorized employees to issue/query A/B/C from POS.
+
+    This does not grant access to fiscal setup, certificates, connection settings,
+    point-of-sale administration, or subscription/payment management.
+    """
+    @wraps(func)
+    @tenant_required
+    def decorated(*args, **kwargs):
+        role = (getattr(current_user, "role", None) or "").strip().lower()
+        if role in {"admin", "superadmin"} or (role == "user" and "arca_pos" in _user_permissions(current_user)):
+            return func(*args, **kwargs)
+        abort(403)
+
+    return decorated
+
+
+def _scope_arca_pos_sale_query(query, sale_model):
+    """Match POS employee sale visibility: own seller plus the selected branch."""
+    if (getattr(current_user, "role", None) or "").strip().lower() == "user":
+        query = query.filter(sale_model.seller_id == current_user.id)
+        from stockarmobile.branch_context import get_active_branch_id
+
+        active_branch_id = get_active_branch_id()
+        if active_branch_id is not None:
+            query = query.filter(sale_model.branch_id == active_branch_id)
+    return query
 
 
 def _parse_date(value):
@@ -7027,7 +7057,7 @@ def arca_fiscal_map_point_of_sale(point_id):
 
 
 @bp.get("/facturacion/arca/api/comprobantes/<int:fiscal_document_id>/pdf")
-@business_billing_view_required
+@business_billing_arca_pos_required
 def arca_fiscal_document_pdf(fiscal_document_id):
     from app import Company, FiscalDocument, Sale
     from services.fiscal.exceptions import FiscalAuthorizationError
@@ -7039,8 +7069,14 @@ def arca_fiscal_document_pdf(fiscal_document_id):
         id=fiscal_document_id, company_id=company.id, status="authorized"
     ).first_or_404()
     if document.source_type == "sale":
-        sale = Sale.query.filter_by(id=document.source_id, company_id=company.id).first_or_404()
+        sale_query = _scope_arca_pos_sale_query(
+            Sale.query.filter_by(id=document.source_id, company_id=company.id),
+            Sale,
+        )
+        sale = sale_query.first_or_404()
     elif document.source_type in {"credit_note", "debit_note"}:
+        if (getattr(current_user, "role", None) or "").strip().lower() == "user":
+            abort(404)
         # Fiscal adjustment PDFs are rendered only from the immutable note snapshot.
         sale = None
     else:
@@ -7178,7 +7214,7 @@ def arca_fiscal_refresh_sale_receiver_snapshot(sale_id):
 
 
 @bp.post("/facturacion/arca/api/ventas/<int:sale_id>/emitir")
-@business_billing_admin_required
+@business_billing_arca_pos_required
 def arca_fiscal_issue_sale(sale_id):
     import hashlib
     from decimal import Decimal
@@ -7193,9 +7229,12 @@ def arca_fiscal_issue_sale(sale_id):
     # Lock the sale snapshot before building the fiscal payload. The fiscal
     # gateway persists its connection-level issuance lock before releasing
     # this row lock, so a concurrent edit cannot slip into the preflight gap.
+    sale_query = _scope_arca_pos_sale_query(
+        Sale.query.filter_by(id=sale_id, company_id=company.id),
+        Sale,
+    )
     sale = (
-        Sale.query.filter_by(id=sale_id, company_id=company.id)
-        .with_for_update()
+        sale_query.with_for_update()
         .populate_existing()
         .first_or_404()
     )
@@ -7305,6 +7344,13 @@ def arca_fiscal_issue_sale(sale_id):
         point = point_candidates[0]
 
         config = _billing_business_config(company)
+        invoice_type = str(getattr(sale, "tipo_comprobante", "") or "").strip().lower()
+        if invoice_type not in {"factura_a", "factura_b", "factura_c"}:
+            raise FiscalError("Desde el POS solo se pueden emitir Facturas A, B o C mediante este flujo.")
+        if not bool((config.get("documents_enabled") or {}).get(invoice_type)):
+            raise FiscalError(
+                f"La {invoice_type.replace('_', ' ').title()} no está habilitada en la configuración de facturación de esta empresa."
+            )
         fiscal_payload = FiscalInvoiceBuilder.build(
             company=company,
             sale=sale,

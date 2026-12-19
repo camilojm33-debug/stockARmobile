@@ -35,6 +35,32 @@ def _api_error(message, status=400, **extra):
     return api_error(message, status, **extra)
 
 
+def _can_issue_arca_pos(user=None):
+    """True for tenant admins or employees granted the dedicated ARCA POS permission."""
+    from stockarmobile.permissions import parse_permissions_json
+
+    user = user or current_user
+    role = str(getattr(user, "role", "") or "").strip().lower()
+    return role in {"admin", "superadmin"} or "arca_pos" in parse_permissions_json(
+        getattr(user, "permissions_json", None)
+    )
+
+
+def _arca_sale_document_enabled(sale):
+    """Check the merchant's explicit A/B/C enablement before showing POS issuance."""
+    document_type = str(getattr(sale, "tipo_comprobante", "") or "").strip().lower()
+    if document_type not in {"factura_a", "factura_b", "factura_c"}:
+        return False
+    from app import Company
+    from services.business_billing_service import BusinessBillingService
+
+    company = Company.query.filter_by(id=getattr(sale, "company_id", None)).first()
+    if company is None:
+        return False
+    config = BusinessBillingService.load_config(company)
+    return bool((config.get("documents_enabled") or {}).get(document_type))
+
+
 def _api_exception(message, exc: Exception, status=400, **extra):
     # Diagnostics stay server-side; API clients receive only a safe message.
     current_app.logger.exception("%s (%s)", message, exc.__class__.__name__)
@@ -555,6 +581,13 @@ def index():
             # Keep the latest fiscal attempt for each sale. A commercial
             # legacy flag alone is never treated as proof of CAE authorization.
             sale_fiscal_status_by_id[int(fiscal_row.source_id)] = fiscal_row
+    from services.business_billing_service import BusinessBillingService
+    billing_config = BusinessBillingService.load_config(company) if company else {}
+    can_use_arca_pos = _can_issue_arca_pos()
+    billing_documents_enabled = (
+        billing_config.get("documents_enabled") or {}
+        if can_use_arca_pos else {}
+    )
     company_preferences = {}
     try:
         company_preferences = json.loads(getattr(company, "preferences_json", None) or "{}") if company else {}
@@ -586,6 +619,8 @@ def index():
         active_branch=active_branch,
         pos_user_name=getattr(current_user, "username", ""),
         quote_cart_prefill=quote_cart_prefill,
+        billing_documents_enabled=billing_documents_enabled,
+        can_issue_arca_pos=can_use_arca_pos,
     )
 
 
@@ -1691,6 +1726,8 @@ def success(sale_id):
         pdf_url=url_for("qr_labels.generate_pdf_ticket", sale_id=sale.id),
         latest_fiscal_sale_document=latest_fiscal_sale_document,
         authorized_fiscal_sale_document=authorized_fiscal_sale_document,
+        can_issue_arca_pos=_can_issue_arca_pos(),
+        arca_pos_sale_document_enabled=_arca_sale_document_enabled(sale),
     )
 
 
@@ -1752,6 +1789,12 @@ def view_sale(sale_id):
         latest_fiscal_sale_document=latest_fiscal_sale_document,
         issuer_iva_condition_id=issuer_iva_condition_id,
         fiscal_environment=fiscal_environment,
+        can_issue_arca_pos=_can_issue_arca_pos(),
+        arca_pos_sale_document_enabled=bool(
+            (billing_config.get("documents_enabled") or {}).get(
+                str(sale.tipo_comprobante or "").strip().lower()
+            )
+        ),
     )
 
 
@@ -1937,6 +1980,7 @@ def thermal_ticket(sale_id):
         fiscal_print_footer=" | ".join(fiscal_lines),
         fiscal_qr_data_uri=qr_data["fiscal_qr_data_uri"],
         fiscal_qr_url=qr_data["fiscal_qr_url"],
+        can_issue_arca_pos=_can_issue_arca_pos(),
     )
 
 

@@ -88,6 +88,8 @@ def employee_endpoint_permission(endpoint: str | None, method: str = "GET"):
     }:
         return "ai_access"
 
+    if ep in {"company_billing.arca_fiscal_issue_sale", "company_billing.arca_fiscal_document_pdf"}:
+        return "arca_pos"
     if ep == "company_billing.business_billing_hub":
         return "billing"
     if ep.startswith("company_billing.company_settings"):
