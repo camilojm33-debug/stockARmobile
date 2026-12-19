@@ -17,7 +17,7 @@
 | Fase | Responsable | Dependencia | Trabajo y criterio de salida |
 |---|---|---|---|
 | 0. Congelar release candidato | DevOps + Desarrollo | Ninguna | Identificar SHA aprobado, rama, workflow, migraciones pendientes y ventana de cambio. El SHA del build debe coincidir con el aprobado antes de continuar. |
-| 1. Verificación Render de sólo lectura | DevOps | Fase 0 | Confirmar servicio web LIVE, commit desplegado, región/plan, health check `/readyz`, comando build/start, workers, DB PostgreSQL, disco `/var/data`, variables presentes (sólo presencia/estado; nunca compartir valores), cron y logs. Adjuntar captura o export seguro sin secretos. |
+| 1. Verificación Render de sólo lectura | DevOps | Fase 0 | **Parcialmente aprobada:** evidencia consultada el 2026-12-19 01:41 UTC confirma servicio `stockARmobile` LIVE, deploy `dep-dcita3vlot8c73dk9a70`, build/deploy correctos, SHA `56fe5e749038e3aa43c851039ea37db7f5f4cdd4` y `/readyz` HTTP 200 en logs. Confirmar por separado migraciones, región/plan, comando activo, workers, DB, disco, cron y logs completos. Se conocen nombres de variables, no sus valores efectivos. |
 | 2. Copia y recuperación | DevOps + QA | Acceso a PostgreSQL/backup | Crear copia en entorno aislado, restaurar, comprobar conteos/integridad y documentar RPO/RTO. No restaurar sobre producción. La CI ya valida casos en PostgreSQL efímero, no la recuperación de una copia productiva. |
 | 3. Migraciones | DevOps + Desarrollo | Fases 0–2 | Comparar `flask db heads` con revisión de `alembic_version`; ensayar `upgrade` con copia/staging; medir locks y duración. Sólo luego aprobar la ventana productiva y rollback. |
 | 4. Pagos Mercado Pago sandbox | Responsable de pagos + QA | Fases 0–3 | Probar checkout, pago aprobado/pendiente/rechazado, firma webhook, idempotencia, renovación, cancelación, cambio de plan y reconciliación con cuentas sandbox. No cambiar endpoints/estados/lógica del circuito durante la prueba. |
@@ -29,12 +29,13 @@
 
 ## Puertas de aprobación
 
-1. **Sin acceso Render autenticado no se certifica despliegue.** La respuesta pública HTTP 200 no basta.
-2. **No habilitar `ARCA_PRODUCTION_ENABLED`** hasta aprobar homologación, certificados, autorización de empresa, perfil de producción, punto por sucursal y responsables fiscales.
-3. **No hacer compras reales para QA.** Usar cuentas de sandbox y órdenes controladas; confirmar que no quedan cargos, preaprobaciones o clientes reales.
-4. **No modificar Mercado Pago** para facilitar pruebas. Mantener el contrato actual, conciliación y estados.
-5. **No ejecutar migraciones destructivas** ni restaurar backups sobre producción como parte de una prueba.
-6. **No declarar estabilidad** por una compilación o health check solamente.
+1. El estado LIVE y el SHA del servicio web están verificados para el deploy indicado. **No generalizar este resultado a cron, workers ni todos los procesos de Render.**
+2. **P0: verificar el valor efectivo de `ARCA_PRODUCTION_ENABLED`.** La variable existe y `render.yaml` declara `0`; no se conoce el valor efectivo, por lo que no afirmar que ARCA productivo esté habilitado.
+3. **No habilitar emisión ARCA productiva** hasta aprobar homologación, certificados, autorización de empresa, perfil de producción, punto por sucursal y responsables fiscales.
+4. **No hacer compras reales para QA.** Usar cuentas de sandbox y órdenes controladas; confirmar que no quedan cargos, preaprobaciones o clientes reales.
+5. **No modificar Mercado Pago** para facilitar pruebas. Mantener el contrato actual, conciliación y estados.
+6. **No ejecutar migraciones destructivas** ni restaurar backups sobre producción como parte de una prueba.
+7. **No declarar estabilidad** por una compilación, estado LIVE o health check solamente.
 
 ## Rollback
 
@@ -46,7 +47,8 @@
 
 ## Dependencias externas todavía requeridas
 
-- Acceso de sólo lectura al dashboard/API de Render y al historial de deploys.
+- Verificación segura por el responsable de Render de los valores efectivos necesarios, especialmente `ARCA_PRODUCTION_ENABLED`; no compartir secretos ni valores sensibles en el informe.
+- Acceso de sólo lectura para completar evidencia de migraciones, cron/workers, configuración de base, disco y logs completos; la evidencia actual cubre únicamente el servicio web y el deploy indicado.
 - Responsable con acceso a datos de entorno/DB; compartir únicamente checklist de presencia, no valores secretos.
 - Cuentas sandbox de Mercado Pago y configuración verificable de webhooks.
 - CUIT/certificados/relación ARCA de homologación para cada modalidad.
@@ -54,3 +56,17 @@
 - Copia de backup productivo anonimizada o entorno restaurable aislado.
 
 Hasta completar esas fases, la decisión permanece **NO GO para lanzamiento comercial integral**.
+
+## Evidencia Render disponible al corte
+
+Consultada el **2026-12-19 01:41 UTC**:
+
+- Servicio web: `stockARmobile`, estado **LIVE**.
+- Deploy: `dep-dcita3vlot8c73dk9a70`.
+- Build y deploy: finalizaron correctamente.
+- SHA desplegado: `56fe5e749038e3aa43c851039ea37db7f5f4cdd4`, igual al commit de partida.
+- `/readyz`: HTTP 200 en los logs consultados.
+- Se verificó la existencia/nombre de `ARCA_PRODUCTION_ENABLED`, no su valor efectivo.
+- No se declara verificado el SHA, estado ni salud de cron, workers u otros procesos.
+
+La coincidencia del SHA de la aplicación web queda **resuelta** para este deploy. El **NO GO** permanece hasta completar las pruebas controladas de ARCA, Mercado Pago y el recorrido E2E comercial, así como las validaciones de infraestructura restantes.

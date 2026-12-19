@@ -8,7 +8,7 @@
 
 La aplicación contiene perfiles fiscales por empresa para certificado propio y operador delegado, usa WSAA, WSFEv1 y un cliente separado WSFEXv1, cifra material fiscal y mantiene estados/eventos de emisión. La suite actual incluye pruebas unitarias, de integración y PostgreSQL para aislamiento, concurrencia y recuperación.
 
-La configuración versionada de [render.yaml](./render.yaml) declara `ARCA_PRODUCTION_ENABLED=0`; también declara secretos de operador para homologación, no los secretos productivos de operador. El servicio bloquea producción cuando el flag global está desactivado. No se tuvo acceso al dashboard de Render para verificar si esos valores fueron sobreescritos. Por eso:
+La evidencia de Render consultada el 2026-12-19 01:41 UTC confirma que el servicio web `stockARmobile` está LIVE en el deploy `dep-dcita3vlot8c73dk9a70`, con SHA `56fe5e749038e3aa43c851039ea37db7f5f4cdd4`; los logs consultados registran `/readyz` HTTP 200. La integración confirmó que la variable `ARCA_PRODUCTION_ENABLED` existe, pero no permitió consultar su valor efectivo. La configuración versionada de [render.yaml](./render.yaml) declara `ARCA_PRODUCTION_ENABLED=0`; también declara secretos de operador para homologación, no los secretos productivos de operador. El servicio bloquea producción cuando el flag global está desactivado. Por eso:
 
 - Homologación/código: **probado en CI con certificados/servicios simulados**, no probado en ARCA real durante esta revisión.
 - Producción: **NO VERIFICADA; bloqueada por configuración declarada** hasta confirmar valores efectivos y autorización.
@@ -68,7 +68,7 @@ Esta modalidad requiere trámite y autorización formal externos. El estado `del
 
 ## Bloqueos y riesgos abiertos
 
-1. **P0 de lanzamiento:** el manifiesto declara la guardia global de producción en `0`. Confirmar el valor efectivo de Render y aprobar formalmente antes de habilitarla.
+1. **P0 de lanzamiento:** la variable existe, su valor efectivo no se verificó y el manifiesto declara la guardia global de producción en `0`. Confirmar el valor en el entorno efectivo y aprobar formalmente antes de habilitarla; el deploy LIVE no implica que ARCA productivo esté habilitado.
 2. **P0 de facturación:** no se verificó la existencia/validez de certificados productivos, sus vigencias, servicios asociados ni CUIT operadora en Render.
 3. **P1:** no se ejecutó homologación real para ambas modalidades en este corte.
 4. **P1:** no se verificó el tipo de responsable fiscal, actividad y datos del receptor con una empresa real de prueba; no afirmar cumplimiento tributario sólo por validaciones de software.

@@ -1,6 +1,6 @@
 # Manual operativo de StockArMobile
 
-**Alcance:** guía inicial basada en pantallas, rutas, permisos y servicios identificados en el repositorio. La auditoría no completó recorridos visuales con navegador ni con una cuenta de cliente; los nombres de navegación deben confirmarse contra la versión desplegada antes de distribuir esta guía como manual definitivo.
+**Alcance:** guía inicial basada en pantallas, rutas, permisos y servicios identificados en el repositorio. El servicio web de Render fue verificado LIVE en el SHA `56fe5e749038e3aa43c851039ea37db7f5f4cdd4` (deploy `dep-dcita3vlot8c73dk9a70`, 2026-12-19). La auditoría no completó recorridos visuales con navegador ni con una cuenta de cliente; los nombres de navegación deben confirmarse visualmente antes de distribuir esta guía como manual definitivo.
 
 ## 1. Roles y límites
 

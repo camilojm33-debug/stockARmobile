@@ -10,6 +10,8 @@ El requisito de máxima criticidad se respetó: **no se modificó ningún archiv
 
 La auditoría y las pruebas observadas no sustituyen un ensayo de sandbox. No se declara que el cobro productivo ni la habilitación automática hayan sido verificados.
 
+La aplicación web de Render está LIVE con SHA `56fe5e749038e3aa43c851039ea37db7f5f4cdd4` en el deploy `dep-dcita3vlot8c73dk9a70` (evidencia consultada 2026-12-19 01:41 UTC). Esto confirma la versión del servicio web, no la presencia/validez de secretos de Mercado Pago, la salud de workers ni el funcionamiento real de cobros y webhooks.
+
 ## Componentes revisados
 
 - `services/mercadopago_service.py`: API client, checkout, idempotency headers, preapproval y validación de firma/timestamp de webhook.

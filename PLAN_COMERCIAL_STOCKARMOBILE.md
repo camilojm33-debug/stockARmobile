@@ -3,6 +3,8 @@
 **Corte del código:** 2026-12-19, commit `56fe5e749038e3aa43c851039ea37db7f5f4cdd4`.
 **Importante:** es un inventario del código y de valores de bootstrap, no una cotización ni confirmación de precios productivos. El catálogo de planes persiste en la base y puede ser modificado por Superadmin; la base de producción no fue consultada.
 
+El servicio web de Render está LIVE en el deploy `dep-dcita3vlot8c73dk9a70` con el mismo SHA (evidencia consultada 2026-12-19 01:41 UTC). Esto no verifica precios efectivos, cron/workers, cobros reales ni emisión ARCA productiva.
+
 ## Producto que puede describirse con evidencia de código
 
 StockArMobile es una aplicación SaaS de gestión para comercios con inventario, productos, clientes, ventas/POS, caja, compras, reportes, sucursales, CRM, presupuestos, promociones, precios mayoristas, integraciones y herramientas de IA. Algunas funciones dependen de permisos, módulos contratados, límites y configuración externa.
@@ -66,7 +68,7 @@ Pruebas actuales verifican herramientas, cuotas, aislamiento, permisos y borrado
 - Código: Facturas A/B/C en POS y componentes para exportación E/WSFEX separados.
 - Verificado en CI: reglas, estados, aislamiento, concurrencia y tickets con CAE condicionado a autorización persistida.
 - No validado en vivo: certificados, delegaciones, CAE de homologación/productivo y PDF/ticket con hardware real.
-- El manifiesto Render declara `ARCA_PRODUCTION_ENABLED=0`; la configuración efectiva no fue accesible.
+- El manifiesto Render declara `ARCA_PRODUCTION_ENABLED=0`; la variable existe en Render, pero su valor efectivo no fue verificado. No afirmar que ARCA productivo esté habilitado.
 - No comercializar “emisión productiva ARCA lista” hasta completar [AUDITORIA_ARCA.md](./AUDITORIA_ARCA.md).
 
 ## Elementos que faltan para vender sin intervención manual

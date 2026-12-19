@@ -5,7 +5,7 @@
 **Rama de trabajo:** `audit/production-readiness-20261219`
 **Conclusión del corte:** **NO APTO PARA PRODUCCIÓN Y COMERCIALIZACIÓN** hasta cerrar los bloqueos descritos abajo.
 
-> Este informe registra una auditoría basada en código, pruebas del commit y comprobaciones públicas. No afirma que todos los módulos hayan pasado una prueba manual/E2E, ni que Render, Mercado Pago o ARCA hayan sido verificados con credenciales productivas. Los estados de implementación, test, despliegue y validación real se mantienen separados.
+> Este informe registra una auditoría basada en código, pruebas del commit, comprobaciones públicas y evidencia de Render. No afirma que todos los módulos hayan pasado una prueba manual/E2E, ni que Mercado Pago o ARCA hayan sido verificados con credenciales productivas. Los estados de implementación, test, despliegue y validación real se mantienen separados.
 
 ## Resumen ejecutivo
 
@@ -13,8 +13,9 @@
 - La suite de GitHub Actions `StockArMobile tests`, ejecutada sobre el commit indicado, terminó con **1.565 aprobadas, 0 fallidas, 4 omitidas y 493 advertencias**. La ejecución local con Python 3.14.2 terminó con **1.565 aprobadas, 0 fallidas, 4 omitidas y 492 advertencias en 773,24 s**. La diferencia de una advertencia entre runners queda pendiente de clasificación.
 - Las 4 omisiones locales se identificaron: 3 casos de `tests/test_postgres_transaction_concurrency.py` y 1 caso de `tests/test_tenant_load_capacity.py`, omitidos en SQLite porque requieren PostgreSQL real. El job PostgreSQL efímero del workflow `CI` ejecutó las suites de concurrencia y capacidad y aprobó. La suite automatizada también aprobó migración/validación, backup/restore y concurrencia/recuperación fiscal. Esto no es una prueba de la base productiva.
 - El paso CI de compilación, análisis de dependencias/código y verificación de una sola cabeza Alembic terminó correctamente. Esto es un control automatizado acotado, no una certificación de ausencia de vulnerabilidades.
-- `https://www.stockarmobile.com/` y `/readyz` respondieron HTTP 200 durante esta revisión. `/readyz` solamente acredita que la aplicación respondió y pudo ejecutar `SELECT 1`; no confirma versión desplegada, migraciones completas, servicios externos ni operación comercial.
-- El manifiesto [render.yaml](./render.yaml) declara `ARCA_PRODUCTION_ENABLED=0` y sólo declara secretos centrales de operador para homologación. La configuración efectiva del dashboard de Render no fue accesible desde esta sesión; por eso el estado fiscal productivo queda **bloqueado/no verificado**, no se supone que coincida con el manifiesto.
+- **Render web verificado el 2026-12-19 01:41 UTC:** servicio `stockARmobile` LIVE, deploy `dep-dcita3vlot8c73dk9a70`, build/deploy correctos y SHA `56fe5e749038e3aa43c851039ea37db7f5f4cdd4`, coincidente con el commit inspeccionado. Los logs consultados registraron `/readyz` HTTP 200. Esto resuelve la incertidumbre sobre el deploy del servicio web, no sobre cron, workers u otros procesos.
+- La integración de Render confirmó que `ARCA_PRODUCTION_ENABLED` existe, pero no permitió verificar su valor efectivo. El manifiesto [render.yaml](./render.yaml) declara `ARCA_PRODUCTION_ENABLED=0` y sólo declara secretos centrales de operador para homologación. **No se afirma que ARCA productivo esté habilitado**; la habilitación y las validaciones fiscales siguen como bloqueo P0.
+- `https://www.stockarmobile.com/` también respondió HTTP 200. `/readyz` sólo confirma que la aplicación pudo ejecutar `SELECT 1`; no demuestra migraciones completas, servicios externos ni operación comercial.
 - No se ejecutaron cobros, cambios de suscripción, mensajes, operaciones contra ARCA ni escrituras en datos de producción.
 - No se encontró una falla funcional confirmada que justificara cambiar código durante este corte. **No se modificó código de facturación, Mercado Pago, suscripciones ni activación.**
 
@@ -51,16 +52,12 @@ Los blueprints se registran en [app.py](./app.py); la aplicación también conti
 
 ### P0 — Bloqueos de salida comercial
 
-1. **ARCA productivo no habilitado en la configuración versionada; estado efectivo de Render desconocido.**
-   - Evidencia: `render.yaml` fija `ARCA_PRODUCTION_ENABLED=0`; `services/fiscal/connection_service.py` falla de forma cerrada si el flag no está habilitado.
-   - Riesgo: no poder emitir CAE en producción, aunque la interfaz y homologación funcionen.
+1. **P0 — Valor efectivo de `ARCA_PRODUCTION_ENABLED` y habilitación fiscal no verificados.**
+   - Evidencia: la variable existe en Render; su valor efectivo no se pudo consultar. `render.yaml` fija `ARCA_PRODUCTION_ENABLED=0`; `services/fiscal/connection_service.py` falla de forma cerrada si el flag no está habilitado.
+   - Riesgo: no poder emitir CAE en producción, aunque la interfaz y homologación funcionen. No se debe inferir habilitación a partir de que la variable exista o el deploy esté LIVE.
    - Acción: responsable de Render debe confirmar el valor efectivo, revisar secretos/certificados de producción y ejecutar el preflight y la emisión controlada descritos en [AUDITORIA_ARCA.md](./AUDITORIA_ARCA.md). No habilitar el flag sin autorización y homologación aprobada.
-   - Estado: **bloqueado por verificación externa**, no cambiado desde el repositorio.
-2. **No se pudo demostrar qué commit está desplegado ni el estado LIVE interno de Render.**
-   - Evidencia: respuesta HTTP pública 200; no hay token API de Render ni metadato de commit en la respuesta inspeccionada.
-   - Riesgo: el sitio puede estar disponible pero ejecutar una versión diferente o tener cron/migraciones/DB con problemas.
-   - Estado: **bloqueado** hasta revisión autenticada del dashboard/CLI por el responsable de infraestructura.
-3. **No hay evidencia de cadena completa de contratación y activación en un entorno real controlado.**
+   - Estado: **bloqueado P0** hasta verificar el valor y completar las validaciones fiscales; no se cambió configuración ni secreto.
+2. **P0 — No hay evidencia de cadena completa de contratación y activación en un entorno real controlado.**
    - Evidencia: pruebas automatizadas con dobles de Mercado Pago; no se hicieron transacciones sandbox ni se verificó una activación de extremo a extremo.
    - Riesgo: un prospecto puede pagar sin completar el onboarding o la habilitación.
    - Estado: **bloqueado** hasta ensayo sandbox y validación de conciliación.
@@ -70,7 +67,7 @@ Los blueprints se registran en [app.py](./app.py); la aplicación también conti
 - No se verificaron en navegador los flujos de todos los módulos, sucursales, usuarios y permisos.
 - No se probó emisión fiscal real en homologación ni el ciclo real de certificados/delegación; no emitir facturas reales en producción para probar.
 - No se validaron credenciales, webhooks ni renovaciones reales de Mercado Pago.
-- No se inspeccionaron logs/errores, reinicios, métricas, cron, configuración efectiva de base ni migraciones aplicadas en Render.
+- Sólo se verificaron los logs de deploy indicados arriba y el HTTP 200 de `/readyz`; no se revisaron logs completos/errores, reinicios, métricas, cron/workers, configuración efectiva de base ni migraciones aplicadas en Render.
 - No se ejecutó restauración sobre una copia real aislada de un backup productivo.
 - Los agentes IA tienen herramientas y controles de tenant probados con fixtures; no se midieron consumo, costos ni calidad con proveedor real.
 
@@ -104,9 +101,11 @@ Los blueprints se registran en [app.py](./app.py); la aplicación también conti
 | Suite local | 1.565 passed, 0 failed, 4 skipped, 492 warnings, 773,24 s | Los cuatro skips son casos PostgreSQL; se ejecutaron aparte en CI PostgreSQL |
 | CI compile/security/Alembic | Pasos aprobados en el commit revisado | No cubre todo riesgo de seguridad; artefactos de diagnóstico acotados |
 | CI PostgreSQL | Aprobadas migración/validación, backup/restore, concurrencia fiscal/DB y carga de 100 tenants | PostgreSQL efímero y pruebas de aplicación |
-| Sitio público | HTTP 200 | No identifica commit desplegado ni confirma operación autenticada |
-| `/readyz` | HTTP 200 | Sólo consulta de base `SELECT 1` |
-| Render LIVE/commit/migraciones/logs/cron | No verificable desde esta sesión | Falta acceso del responsable de Render |
+| Render servicio web | LIVE; deploy `dep-dcita3vlot8c73dk9a70`; build/deploy correctos; SHA coincide con `56fe5e749038e3aa43c851039ea37db7f5f4cdd4` (verificado 2026-12-19 01:41 UTC) | Evidencia del servicio web; no cubre cron, workers ni otros procesos |
+| `/readyz` en logs de deploy | HTTP 200 | Sólo confirma respuesta y query `SELECT 1` |
+| Variable `ARCA_PRODUCTION_ENABLED` en Render | Existe; valor efectivo no consultado | `render.yaml` declara `0`; producción permanece bloqueada/no verificada |
+| Migraciones, logs completos, cron/workers, métricas y configuración efectiva de DB | No verificados | Requiere revisión adicional del responsable de Render |
+| Sitio público | HTTP 200 | No confirma operación autenticada ni integraciones reales |
 | Mercado Pago/ARCA/IA/Meta en vivo | No ejecutado | Requiere sandbox y credenciales controladas |
 | Backup productivo | No ejecutado | Requiere copia aislada y autorización |
 
@@ -116,12 +115,14 @@ Los blueprints se registran en [app.py](./app.py); la aplicación también conti
 - Cambios de documentación: los siete documentos de esta auditoría y puesta en marcha.
 - Mercado Pago: código y configuración de pagos intactos.
 - No se aplicaron migraciones, no se escribieron datos productivos y no se emitieron comprobantes.
+- Evidencia Render agregada: servicio web LIVE, deploy y SHA coincidente; valor efectivo del flag ARCA y estado de cron/workers quedan expresamente pendientes.
 - El inventario y los pasos pendientes se detallan en [PLAN_PUESTA_PRODUCCION.md](./PLAN_PUESTA_PRODUCCION.md) y [CHECKLIST_GO_LIVE.md](./CHECKLIST_GO_LIVE.md).
 
 ## Fuentes
 
 - [CI del commit 56fe5e7](https://github.com/camilojm33-debug/stockARmobile/actions/runs/50421135278)
 - [CI principal y job PostgreSQL](https://github.com/camilojm33-debug/stockARmobile/actions/runs/50421135288)
+- Evidencia de Render consultada el 2026-12-19 01:41 UTC: servicio `stockARmobile`, deploy `dep-dcita3vlot8c73dk9a70`, SHA `56fe5e749038e3aa43c851039ea37db7f5f4cdd4`.
 - [Auditoría integral histórica](./docs/auditoria-integral-stockarmobile.md) (corte anterior; no sustituye este informe)
 - [Auditoría de capacidad histórica](./docs/auditoria-capacidad-100-comercios-20261117.md)
 - [Configuración Render como código](./render.yaml)

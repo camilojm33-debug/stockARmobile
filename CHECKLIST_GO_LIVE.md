@@ -18,8 +18,9 @@
 
 - [x] Sitio público devuelve HTTP 200.
 - [x] `/readyz` devuelve HTTP 200 durante esta revisión.
-- [ ] Confirmar en dashboard que Render está `LIVE`.
-- [ ] Confirmar commit desplegado y compararlo con el SHA aprobado.
+- [x] Confirmar servicio web Render `stockARmobile` en estado `LIVE`: deploy `dep-dcita3vlot8c73dk9a70`, build/deploy correctos (evidencia consultada 2026-12-19 01:41 UTC).
+- [x] Confirmar que el SHA del servicio web coincide con el aprobado: `56fe5e749038e3aa43c851039ea37db7f5f4cdd4`.
+- [ ] Verificar SHA/estado/salud de cron, workers y demás procesos; no cubiertos por la evidencia del servicio web.
 - [ ] Confirmar build/start command, worker/threads y health check en el servicio activo.
 - [ ] Confirmar PostgreSQL asociado, migraciones aplicadas y locks/errores.
 - [ ] Confirmar disco persistente y ubicación real de archivos.
@@ -76,7 +77,7 @@
 
 ## Go / No-Go
 
-**Estado de este corte: NO GO.** Los bloqueos de Render/SHA desplegado, emisión ARCA productiva, pagos sandbox y recorrido completo no pueden cerrarse con un HTTP 200 ni con CI.
+**Estado de este corte: NO GO.** El estado LIVE y el SHA del servicio web están verificados. Siguen bloqueando la salida el valor efectivo de `ARCA_PRODUCTION_ENABLED`, las validaciones fiscales, las pruebas sandbox de Mercado Pago, el recorrido E2E comercial y las verificaciones pendientes de cron/workers, migraciones y entorno.
 
 Para autorizar el lanzamiento:
 
