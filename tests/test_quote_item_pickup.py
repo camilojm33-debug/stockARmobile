@@ -309,7 +309,7 @@ def test_ai_full_pickup_requires_valid_csrf(pickup_scenario, monkeypatch):
 @pytest.mark.parametrize("failure_point", ["audit_after_flush", "audit_insert", "response", "commit_after_flush"])
 def test_ai_full_pickup_rolls_back_events_status_and_audit(pickup_scenario, monkeypatch, caplog, failure_point):
     import stockarmobile.audit as audit
-    from sqlalchemy import event
+    from sqlalchemy import event, func, select
     from sqlalchemy.orm import Session
 
     scenario = pickup_scenario
@@ -321,6 +321,7 @@ def test_ai_full_pickup_rolls_back_events_status_and_audit(pickup_scenario, monk
     original = audit.record_audit_entry
     calls = []
     commit_state = {}
+    rollback_calls = []
 
     def failing_audit(*args, **kwargs):
         calls.append(kwargs["action"])
@@ -342,6 +343,7 @@ def test_ai_full_pickup_rolls_back_events_status_and_audit(pickup_scenario, monk
         commit_state["audits"] = db_session.query(AuditLog).filter_by(
             action="ai_quote_pickup_all", entity_id=quote_id,
         ).count()
+        commit_state["delivery"] = db_session.query(QuoteDelivery).filter_by(quote_id=quote_id).one().pickup_status
         raise RuntimeError("simulated commit failure")
 
     monkeypatch.setattr(audit, "record_audit_entry", failing_audit)
@@ -354,6 +356,13 @@ def test_ai_full_pickup_rolls_back_events_status_and_audit(pickup_scenario, monk
         monkeypatch.setattr("whatsapp_agent.url_for", failing_url_for)
     client = _pickup_client(scenario, "authorized")
     if failure_point == "commit_after_flush":
+        original_rollback = db.session.rollback
+
+        def observed_rollback():
+            rollback_calls.append(commit_state.get("events") == 2 and commit_state.get("audits") == 1)
+            return original_rollback()
+
+        monkeypatch.setattr(db.session, "rollback", observed_rollback)
         with client.session_transaction() as browser:
             browser["_flashes"] = [("info", "Mensaje anterior")]
         event.listen(Session, "before_commit", failing_commit)
@@ -376,14 +385,25 @@ def test_ai_full_pickup_rolls_back_events_status_and_audit(pickup_scenario, monk
             ],
             "events": 2,
             "audits": 1,
+            "delivery": "picked_up",
         }
+        assert rollback_calls == [True], "El endpoint debe ejecutar rollback tras el fallo del commit."
         assert b"Se registraron todas las cantidades pendientes del retiro." not in response.data
         assert "simulated commit failure" in caplog.text
         assert "NameError" not in caplog.text
     with scenario["app"].app_context():
-        assert QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).count() == 0
-        assert AuditLog.query.filter_by(action="ai_quote_pickup_all", entity_id=quote_id).count() == 0
-        assert QuoteDelivery.query.filter_by(quote_id=quote_id).one().pickup_status == "pending"
+        with db.engine.connect() as connection:
+            assert connection.scalar(
+                select(func.count()).select_from(QuoteItemPickupEvent).filter_by(quote_id=quote_id)
+            ) == 0
+            assert connection.scalar(
+                select(func.count()).select_from(AuditLog).filter_by(
+                    action="ai_quote_pickup_all", entity_id=quote_id,
+                )
+            ) == 0
+            assert connection.scalar(
+                select(QuoteDelivery.pickup_status).filter_by(quote_id=quote_id)
+            ) == "pending"
 
 
 def test_pickup_quantity_parser_accepts_decimal_units_and_rejects_invalid_values():
