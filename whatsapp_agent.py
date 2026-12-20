@@ -1531,28 +1531,50 @@ def ai_order_mark_picked_up(quote_id: int):
     quote = _tenant_ai_order_query(company_id, quote_id).with_for_update().first()
     if quote is None:
         abort(404)
+    from app import AuditLog
     from services.quote_pickup_service import register_all_remaining_pickup
+    from stockarmobile.audit import record_audit_entry
     try:
-        changed, status = register_all_remaining_pickup(
+        changed, _status = register_all_remaining_pickup(
             company_id=int(company_id), quote_id=int(quote.id), actor_user_id=int(current_user.id),
             note="Retiro completo registrado desde la acción rápida de Pedidos IA.",
+            commit=False,
         )
     except LookupError:
+        db.session.rollback()
         abort(404)
     except ValueError as exc:
+        db.session.rollback()
         flash(str(exc), "warning")
         return redirect(url_for("whatsapp_agent.ai_order_detail", quote_id=quote.id))
-    if changed:
-        record_audit(
-            action="ai_quote_pickup_all", entity="quote", entity_id=quote.id,
-            detail=f"Retiro total rápido; renglones registrados: {changed}",
-            ip_address=request.remote_addr,
-        )
+    except Exception:
+        db.session.rollback()
+        raise
+    success_flash = (
+        ("success", "Se registraron todas las cantidades pendientes del retiro.")
+        if changed else ("info", "No quedaban cantidades pendientes; no se duplicó ningún retiro.")
+    )
+    flashed = False
+    try:
+        if changed:
+            record_audit_entry(
+                db.session, AuditLog, get_current_company_id,
+                action="ai_quote_pickup_all", entity="quote", entity_id=quote.id,
+                detail=f"Retiro total rápido; renglones registrados: {changed}",
+                ip_address=request.remote_addr,
+            )
+        response = redirect(url_for("whatsapp_agent.ai_order_detail", quote_id=quote.id))
+        flash(success_flash[1], success_flash[0])
+        flashed = True
         db.session.commit()
-        flash("Se registraron todas las cantidades pendientes del retiro.", "success")
-    else:
-        flash("No quedaban cantidades pendientes; no se duplicó ningún retiro.", "info")
-    return redirect(url_for("whatsapp_agent.ai_order_detail", quote_id=quote.id))
+    except Exception:
+        db.session.rollback()
+        if flashed:
+            flashes = session.get("_flashes", [])
+            if flashes and flashes[-1] == success_flash:
+                session["_flashes"] = flashes[:-1]
+        raise
+    return response
 
 
 @bp.get("/pedidos-ia/atencion-whatsapp")

@@ -211,6 +211,152 @@ def test_standard_quote_pickup_still_commits(pickup_scenario):
         assert AuditLog.query.filter_by(action="quote_item_pickup", entity_id=quote_id).count() == 1
 
 
+@pytest.mark.parametrize("role,expected", [("denied", 403), ("authorized", 302), ("admin", 302)])
+def test_ai_full_pickup_requires_permission_and_records_audit(pickup_scenario, role, expected):
+    scenario = pickup_scenario
+    quote_id, item_id = scenario["quotes"]["own"]
+    response = _pickup_client(scenario, role).post(f"/pedidos-ia/{quote_id}/retirar")
+    assert response.status_code == expected
+    with scenario["app"].app_context():
+        events = QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).all()
+        audits = AuditLog.query.filter_by(action="ai_quote_pickup_all", entity_id=quote_id).all()
+        if expected == 403:
+            assert events == []
+            assert audits == []
+            assert QuoteDelivery.query.filter_by(quote_id=quote_id).one().pickup_status == "pending"
+        else:
+            assert len(events) == len(audits) == 1
+            assert events[0].quote_item_id == item_id
+            assert events[0].quantity == 2
+            assert events[0].picked_up_by_user_id == audits[0].user_id == scenario[role]
+            assert events[0].company_id == audits[0].company_id == scenario["company"]
+            assert QuoteDelivery.query.filter_by(quote_id=quote_id).one().pickup_status == "picked_up"
+
+
+@pytest.mark.parametrize("target", ["other_branch", "other_company"])
+def test_ai_full_pickup_rejects_other_branch_and_company(pickup_scenario, target):
+    scenario = pickup_scenario
+    quote_id = scenario["quotes"][target][0]
+    response = _pickup_client(scenario, "authorized").post(f"/pedidos-ia/{quote_id}/retirar")
+    assert response.status_code == 404
+    with scenario["app"].app_context():
+        assert QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).count() == 0
+        assert AuditLog.query.filter_by(action="ai_quote_pickup_all", entity_id=quote_id).count() == 0
+        assert QuoteDelivery.query.filter_by(quote_id=quote_id).one().pickup_status == "pending"
+
+
+def test_ai_full_pickup_records_only_remaining_quantities_once(pickup_scenario):
+    from decimal import Decimal
+
+    scenario = pickup_scenario
+    quote_id, first_item_id = scenario["quotes"]["own"]
+    with scenario["app"].app_context():
+        second = QuoteItem(quote_id=quote_id, description="Segundo", quantity=3.125, unit_price=10)
+        db.session.add(second)
+        db.session.add(QuoteItemPickupEvent(
+            company_id=scenario["company"], quote_id=quote_id, quote_item_id=first_item_id,
+            quantity=Decimal("0.750"), picked_up_by_user_id=scenario["authorized"],
+        ))
+        db.session.commit()
+        second_item_id = second.id
+    client = _pickup_client(scenario, "authorized")
+    assert client.post(f"/pedidos-ia/{quote_id}/retirar").status_code == 302
+    assert client.post(f"/pedidos-ia/{quote_id}/retirar").status_code == 302
+    with scenario["app"].app_context():
+        events = QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).order_by(QuoteItemPickupEvent.id).all()
+        assert [(row.quote_item_id, row.quantity) for row in events] == [
+            (first_item_id, Decimal("0.750")), (first_item_id, Decimal("1.250")),
+            (second_item_id, Decimal("3.125")),
+        ]
+        assert AuditLog.query.filter_by(action="ai_quote_pickup_all", entity_id=quote_id).count() == 1
+        assert QuoteDelivery.query.filter_by(quote_id=quote_id).one().pickup_status == "picked_up"
+
+
+def test_full_pickup_service_keeps_default_commit(pickup_scenario):
+    from services.quote_pickup_service import register_all_remaining_pickup
+
+    scenario = pickup_scenario
+    quote_id, _ = scenario["quotes"]["own"]
+    with scenario["app"].app_context():
+        changed, status = register_all_remaining_pickup(
+            company_id=scenario["company"], quote_id=quote_id, actor_user_id=scenario["admin"],
+        )
+        db.session.remove()
+        assert (changed, status) == (1, "picked_up")
+        assert QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).count() == 1
+        assert QuoteDelivery.query.filter_by(quote_id=quote_id).one().pickup_status == "picked_up"
+
+
+def test_ai_full_pickup_requires_valid_csrf(pickup_scenario, monkeypatch):
+    scenario = pickup_scenario
+    quote_id, _ = scenario["quotes"]["own"]
+    monkeypatch.setitem(scenario["app"].config, "WTF_CSRF_ENABLED", True)
+    client = _pickup_client(scenario, "authorized")
+    assert client.post(f"/pedidos-ia/{quote_id}/retirar").status_code == 400
+    with scenario["app"].app_context():
+        assert QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).count() == 0
+    with scenario["app"].test_request_context():
+        token = generate_csrf()
+        csrf_secret = session["csrf_token"]
+    with client.session_transaction() as browser:
+        browser["csrf_token"] = csrf_secret
+    assert client.post(f"/pedidos-ia/{quote_id}/retirar", data={"csrf_token": token}).status_code == 302
+    with scenario["app"].app_context():
+        assert QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).count() == 1
+        assert AuditLog.query.filter_by(action="ai_quote_pickup_all", entity_id=quote_id).count() == 1
+
+
+@pytest.mark.parametrize("failure_point", ["audit_after_flush", "audit_insert", "response"])
+def test_ai_full_pickup_rolls_back_events_status_and_audit(pickup_scenario, monkeypatch, failure_point):
+    import stockarmobile.audit as audit
+    from sqlalchemy import event
+
+    scenario = pickup_scenario
+    quote_id, _ = scenario["quotes"]["own"]
+    with scenario["app"].app_context():
+        db.session.add(QuoteItem(quote_id=quote_id, description="Segundo", quantity=3, unit_price=10))
+        db.session.commit()
+    monkeypatch.setitem(scenario["app"].config, "PROPAGATE_EXCEPTIONS", False)
+    original = audit.record_audit_entry
+    calls = []
+
+    def failing_audit(*args, **kwargs):
+        calls.append(kwargs["action"])
+        original(*args, **kwargs)
+        if failure_point == "audit_after_flush":
+            db.session.flush()
+            assert QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).count() == 2
+            assert AuditLog.query.filter_by(action="ai_quote_pickup_all", entity_id=quote_id).count() == 1
+            raise RuntimeError("simulated failure after audit insert")
+
+    def failing_insert(mapper, connection, target):
+        if target.action == "ai_quote_pickup_all":
+            raise RuntimeError("simulated audit insert failure")
+
+    monkeypatch.setattr(audit, "record_audit_entry", failing_audit)
+    if failure_point == "audit_insert":
+        event.listen(AuditLog, "before_insert", failing_insert)
+    if failure_point == "response":
+        def failing_url_for(*args, **kwargs):
+            raise RuntimeError("simulated response failure")
+
+        monkeypatch.setattr("whatsapp_agent.url_for", failing_url_for)
+    client = _pickup_client(scenario, "authorized")
+    try:
+        response = client.post(f"/pedidos-ia/{quote_id}/retirar")
+    finally:
+        if failure_point == "audit_insert":
+            event.remove(AuditLog, "before_insert", failing_insert)
+    assert response.status_code == 500
+    assert calls == ["ai_quote_pickup_all"]
+    with client.session_transaction() as browser:
+        assert not browser.get("_flashes")
+    with scenario["app"].app_context():
+        assert QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).count() == 0
+        assert AuditLog.query.filter_by(action="ai_quote_pickup_all", entity_id=quote_id).count() == 0
+        assert QuoteDelivery.query.filter_by(quote_id=quote_id).one().pickup_status == "pending"
+
+
 def test_pickup_quantity_parser_accepts_decimal_units_and_rejects_invalid_values():
     assert _decimal("2.500") == 2.5
     assert _decimal(3) == 3
