@@ -1,9 +1,214 @@
 from pathlib import Path
 
+import pytest
+from flask import session
+from flask_wtf.csrf import generate_csrf
+
+from app import (
+    AuditLog, Branch, Company, Quote, QuoteDelivery, QuoteItem,
+    QuoteItemPickupEvent, User, UserBranchAccess, db,
+)
 from services.quote_pickup_service import _decimal
 
 
 ROOT = Path(__file__).resolve().parents[1]
+AI_MARKER = "Pedido generado por el Vendedor 24 hs de StockARmobile."
+
+
+@pytest.fixture
+def pickup_scenario(company_membership_app):
+    app = company_membership_app
+    with app.app_context():
+        company = Company(name="Pickup A", active=True)
+        other_company = Company(name="Pickup B", active=True)
+        db.session.add_all([company, other_company])
+        db.session.flush()
+        branch = Branch(company_id=company.id, name="Central", code="A", active=True, is_default=True)
+        other_branch = Branch(company_id=company.id, name="Otra", code="B", active=True)
+        foreign_branch = Branch(company_id=other_company.id, name="Central", code="C", active=True, is_default=True)
+        db.session.add_all([branch, other_branch, foreign_branch])
+        db.session.flush()
+        admin = User(username="pickup-admin", email="pickup-admin@example.test", password_hash="test",
+                     role="admin", active=True, company_id=company.id)
+        authorized = User(username="pickup-allowed", email="pickup-allowed@example.test", password_hash="test",
+                          role="user", active=True, company_id=company.id, permissions_json='["ai_access"]')
+        denied = User(username="pickup-denied", email="pickup-denied@example.test", password_hash="test",
+                      role="user", active=True, company_id=company.id, permissions_json="[]")
+        db.session.add_all([admin, authorized, denied])
+        db.session.flush()
+        for employee in (authorized, denied):
+            db.session.add(UserBranchAccess(company_id=company.id, user_id=employee.id, branch_id=branch.id))
+        quotes = {}
+        for key, owner, location in (
+            ("own", company, branch),
+            ("other_branch", company, other_branch),
+            ("other_company", other_company, foreign_branch),
+        ):
+            quote = Quote(number=f"PICKUP-{key}", company_id=owner.id, branch_id=location.id,
+                          created_by_user_id=admin.id, observations=AI_MARKER, status="CONVERTIDO")
+            db.session.add(quote)
+            db.session.flush()
+            item = QuoteItem(quote_id=quote.id, description="Producto", quantity=2, unit_price=10)
+            delivery = QuoteDelivery(quote_id=quote.id, company_id=owner.id, method="retiro")
+            db.session.add_all([item, delivery])
+            db.session.flush()
+            quotes[key] = (quote.id, item.id)
+        db.session.commit()
+        data = {
+            "app": app, "company": company.id, "branch": branch.id,
+            "admin": admin.id, "authorized": authorized.id, "denied": denied.id,
+            "quotes": quotes,
+        }
+    return data
+
+
+def _pickup_client(scenario, role):
+    client = scenario["app"].test_client()
+    with client.session_transaction() as browser:
+        browser["_user_id"] = str(scenario[role])
+        browser["_fresh"] = True
+        browser["stockarmobile_active_branch_id"] = scenario["branch"]
+    return client
+
+
+def _pickup_post(client, quote, *, csrf_token=None):
+    quote_id, item_id = quote
+    data = {"quote_item_id": item_id, "quantity": "1"}
+    if csrf_token:
+        data["csrf_token"] = csrf_token
+    return client.post(f"/pedidos-ia/{quote_id}/retirar-item", data=data)
+
+
+def _assert_pickup_state(app, quote_id, *, count, status, audit_count):
+    with app.app_context():
+        assert QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).count() == count
+        assert QuoteDelivery.query.filter_by(quote_id=quote_id).one().pickup_status == status
+        assert AuditLog.query.filter_by(action="ai_quote_item_pickup", entity_id=quote_id).count() == audit_count
+
+
+@pytest.mark.parametrize("role,expected", [("denied", 403), ("authorized", 302), ("admin", 302)])
+def test_ai_item_pickup_requires_permission_and_records_audit(pickup_scenario, role, expected):
+    scenario = pickup_scenario
+    response = _pickup_post(_pickup_client(scenario, role), scenario["quotes"]["own"])
+    assert response.status_code == expected
+    saved = int(expected == 302)
+    _assert_pickup_state(scenario["app"], scenario["quotes"]["own"][0],
+                         count=saved, status="partial" if saved else "pending", audit_count=saved)
+    if saved:
+        with scenario["app"].app_context():
+            event = QuoteItemPickupEvent.query.filter_by(quote_id=scenario["quotes"]["own"][0]).one()
+            audit = AuditLog.query.filter_by(action="ai_quote_item_pickup", entity_id=event.quote_id).one()
+            assert event.company_id == audit.company_id == scenario["company"]
+            assert event.picked_up_by_user_id == audit.user_id == scenario[role]
+            assert event.quantity == 1
+
+
+@pytest.mark.parametrize("target", ["other_branch", "other_company"])
+def test_ai_item_pickup_rejects_other_branch_and_company(pickup_scenario, target):
+    scenario = pickup_scenario
+    response = _pickup_post(_pickup_client(scenario, "authorized"), scenario["quotes"][target])
+    assert response.status_code == 404
+    _assert_pickup_state(scenario["app"], scenario["quotes"][target][0],
+                         count=0, status="pending", audit_count=0)
+
+
+def test_ai_item_pickup_uses_selected_branch_when_employee_has_multiple(pickup_scenario, monkeypatch):
+    scenario = pickup_scenario
+    monkeypatch.setattr("stockarmobile.branch_context.multibranch_enabled", lambda company: True)
+    with scenario["app"].app_context():
+        other_branch_id = db.session.get(Quote, scenario["quotes"]["other_branch"][0]).branch_id
+        db.session.add(UserBranchAccess(company_id=scenario["company"],
+                                        user_id=scenario["authorized"], branch_id=other_branch_id))
+        db.session.commit()
+    client = _pickup_client(scenario, "authorized")
+    assert _pickup_post(client, scenario["quotes"]["other_branch"]).status_code == 404
+    with client.session_transaction() as browser:
+        browser["stockarmobile_active_branch_id"] = other_branch_id
+    assert _pickup_post(client, scenario["quotes"]["other_branch"]).status_code == 302
+    _assert_pickup_state(scenario["app"], scenario["quotes"]["other_branch"][0],
+                         count=1, status="partial", audit_count=1)
+
+
+def test_ai_item_pickup_rejects_item_from_another_quote(pickup_scenario):
+    scenario = pickup_scenario
+    quote_id = scenario["quotes"]["own"][0]
+    foreign_item_id = scenario["quotes"]["other_company"][1]
+    response = _pickup_post(_pickup_client(scenario, "authorized"), (quote_id, foreign_item_id))
+    assert response.status_code == 404
+    _assert_pickup_state(scenario["app"], quote_id, count=0, status="pending", audit_count=0)
+
+
+def test_ai_item_pickup_requires_valid_csrf(pickup_scenario, monkeypatch):
+    scenario = pickup_scenario
+    monkeypatch.setitem(scenario["app"].config, "WTF_CSRF_ENABLED", True)
+    client = _pickup_client(scenario, "authorized")
+    assert _pickup_post(client, scenario["quotes"]["own"]).status_code == 400
+    assert _pickup_post(client, scenario["quotes"]["own"], csrf_token="invalid").status_code == 400
+    _assert_pickup_state(scenario["app"], scenario["quotes"]["own"][0],
+                         count=0, status="pending", audit_count=0)
+    with scenario["app"].test_request_context():
+        token = generate_csrf()
+        csrf_secret = session["csrf_token"]
+    with client.session_transaction() as browser:
+        browser["csrf_token"] = csrf_secret
+    assert _pickup_post(client, scenario["quotes"]["own"], csrf_token=token).status_code == 302
+    _assert_pickup_state(scenario["app"], scenario["quotes"]["own"][0],
+                         count=1, status="partial", audit_count=1)
+
+
+@pytest.mark.parametrize("failure_point", ["audit", "audit_insert", "response"])
+def test_ai_item_pickup_rolls_back_when_auditing_or_response_fails(pickup_scenario, monkeypatch, failure_point):
+    import stockarmobile.audit as audit
+    from sqlalchemy import event
+
+    scenario = pickup_scenario
+    monkeypatch.setitem(scenario["app"].config, "PROPAGATE_EXCEPTIONS", False)
+    original = audit.record_audit_entry
+    calls = []
+
+    def failing_audit(*args, **kwargs):
+        calls.append(kwargs["action"])
+        original(*args, **kwargs)
+        if failure_point == "audit":
+            raise RuntimeError("simulated audit failure")
+
+    monkeypatch.setattr(audit, "record_audit_entry", failing_audit)
+    def failing_insert(mapper, connection, target):
+        if target.action == "ai_quote_item_pickup":
+            raise RuntimeError("simulated audit insert failure")
+
+    if failure_point == "audit_insert":
+        event.listen(AuditLog, "before_insert", failing_insert)
+    if failure_point == "response":
+        def failing_url_for(*args, **kwargs):
+            raise RuntimeError("simulated response failure")
+
+        monkeypatch.setattr("whatsapp_agent.url_for", failing_url_for)
+    client = _pickup_client(scenario, "authorized")
+    try:
+        response = _pickup_post(client, scenario["quotes"]["own"])
+    finally:
+        if failure_point == "audit_insert":
+            event.remove(AuditLog, "before_insert", failing_insert)
+    assert response.status_code == 500
+    assert calls == ["ai_quote_item_pickup"]
+    with client.session_transaction() as browser:
+        assert not browser.get("_flashes")
+    _assert_pickup_state(scenario["app"], scenario["quotes"]["own"][0],
+                         count=0, status="pending", audit_count=0)
+
+
+def test_standard_quote_pickup_still_commits(pickup_scenario):
+    scenario = pickup_scenario
+    quote_id, item_id = scenario["quotes"]["own"]
+    response = _pickup_client(scenario, "admin").post(
+        f"/presupuestos/{quote_id}/retirar-item", data={"quote_item_id": item_id, "quantity": "1"}
+    )
+    assert response.status_code == 302
+    with scenario["app"].app_context():
+        assert QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).count() == 1
+        assert QuoteDelivery.query.filter_by(quote_id=quote_id).one().pickup_status == "partial"
+        assert AuditLog.query.filter_by(action="quote_item_pickup", entity_id=quote_id).count() == 1
 
 
 def test_pickup_quantity_parser_accepts_decimal_units_and_rejects_invalid_values():
