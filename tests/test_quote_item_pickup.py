@@ -306,10 +306,11 @@ def test_ai_full_pickup_requires_valid_csrf(pickup_scenario, monkeypatch):
         assert AuditLog.query.filter_by(action="ai_quote_pickup_all", entity_id=quote_id).count() == 1
 
 
-@pytest.mark.parametrize("failure_point", ["audit_after_flush", "audit_insert", "response"])
-def test_ai_full_pickup_rolls_back_events_status_and_audit(pickup_scenario, monkeypatch, failure_point):
+@pytest.mark.parametrize("failure_point", ["audit_after_flush", "audit_insert", "response", "commit_after_flush"])
+def test_ai_full_pickup_rolls_back_events_status_and_audit(pickup_scenario, monkeypatch, caplog, failure_point):
     import stockarmobile.audit as audit
     from sqlalchemy import event
+    from sqlalchemy.orm import Session
 
     scenario = pickup_scenario
     quote_id, _ = scenario["quotes"]["own"]
@@ -319,6 +320,7 @@ def test_ai_full_pickup_rolls_back_events_status_and_audit(pickup_scenario, monk
     monkeypatch.setitem(scenario["app"].config, "PROPAGATE_EXCEPTIONS", False)
     original = audit.record_audit_entry
     calls = []
+    commit_state = {}
 
     def failing_audit(*args, **kwargs):
         calls.append(kwargs["action"])
@@ -333,6 +335,15 @@ def test_ai_full_pickup_rolls_back_events_status_and_audit(pickup_scenario, monk
         if target.action == "ai_quote_pickup_all":
             raise RuntimeError("simulated audit insert failure")
 
+    def failing_commit(db_session):
+        commit_state["flashes"] = list(session.get("_flashes", []))
+        db_session.flush()
+        commit_state["events"] = db_session.query(QuoteItemPickupEvent).filter_by(quote_id=quote_id).count()
+        commit_state["audits"] = db_session.query(AuditLog).filter_by(
+            action="ai_quote_pickup_all", entity_id=quote_id,
+        ).count()
+        raise RuntimeError("simulated commit failure")
+
     monkeypatch.setattr(audit, "record_audit_entry", failing_audit)
     if failure_point == "audit_insert":
         event.listen(AuditLog, "before_insert", failing_insert)
@@ -342,15 +353,33 @@ def test_ai_full_pickup_rolls_back_events_status_and_audit(pickup_scenario, monk
 
         monkeypatch.setattr("whatsapp_agent.url_for", failing_url_for)
     client = _pickup_client(scenario, "authorized")
+    if failure_point == "commit_after_flush":
+        with client.session_transaction() as browser:
+            browser["_flashes"] = [("info", "Mensaje anterior")]
+        event.listen(Session, "before_commit", failing_commit)
     try:
         response = client.post(f"/pedidos-ia/{quote_id}/retirar")
     finally:
         if failure_point == "audit_insert":
             event.remove(AuditLog, "before_insert", failing_insert)
+        if failure_point == "commit_after_flush":
+            event.remove(Session, "before_commit", failing_commit)
     assert response.status_code == 500
     assert calls == ["ai_quote_pickup_all"]
     with client.session_transaction() as browser:
         assert not browser.get("_flashes")
+    if failure_point == "commit_after_flush":
+        assert commit_state == {
+            "flashes": [
+                ("info", "Mensaje anterior"),
+                ("success", "Se registraron todas las cantidades pendientes del retiro."),
+            ],
+            "events": 2,
+            "audits": 1,
+        }
+        assert b"Se registraron todas las cantidades pendientes del retiro." not in response.data
+        assert "simulated commit failure" in caplog.text
+        assert "NameError" not in caplog.text
     with scenario["app"].app_context():
         assert QuoteItemPickupEvent.query.filter_by(quote_id=quote_id).count() == 0
         assert AuditLog.query.filter_by(action="ai_quote_pickup_all", entity_id=quote_id).count() == 0
