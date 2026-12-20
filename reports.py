@@ -17,6 +17,35 @@ from stockarmobile.helpers.dates import local_day_bounds_utc_naive, local_today,
 bp = Blueprint("reports", __name__)
 
 
+def _spreadsheet_text_is_formula_like(value):
+    if not isinstance(value, str) or not value:
+        return False
+    candidate = value.lstrip(" \t\r\n")
+    if not candidate:
+        return value[0] in {"\t", "\r", "\n"}
+    return candidate[0] in {"=", "+", "-", "@", "\t", "\r", "\n"}
+
+
+def _csv_spreadsheet_value(value):
+    if _spreadsheet_text_is_formula_like(value):
+        return "'" + value
+    return value
+
+
+def _csv_spreadsheet_rows(rows):
+    return [
+        [_csv_spreadsheet_value(value) for value in row]
+        for row in rows
+    ]
+
+
+def _append_excel_row_as_text(sheet, row):
+    sheet.append(row)
+    for cell in sheet[sheet.max_row]:
+        if isinstance(cell.value, str):
+            cell.data_type = "s"
+
+
 def _selected_report_company_id():
     from app import Company
 
@@ -158,7 +187,7 @@ def balance_csv():
     output = StringIO()
     writer = csv.writer(output)
     writer.writerow(["Concepto", "Importe"])
-    writer.writerows(rows)
+    writer.writerows(_csv_spreadsheet_rows(rows))
     writer.writerow([])
     writer.writerow(["Desde", start_day.isoformat()])
     writer.writerow(["Hasta", end_day.isoformat()])
@@ -174,7 +203,7 @@ def export_csv(kind):
     rows, filename = _rows_for(kind)
     output = StringIO()
     writer = csv.writer(output)
-    writer.writerows(rows)
+    writer.writerows(_csv_spreadsheet_rows(rows))
     _, _, start_day, end_day, _ = _local_date_range(request.args.get("desde"), request.args.get("hasta"))
     response = make_response(output.getvalue())
     response.headers["Content-Type"] = "text/csv; charset=utf-8"
@@ -193,7 +222,7 @@ def export_excel(kind):
     header_fill = PatternFill("solid", fgColor="2563EB")
     header_font = Font(color="FFFFFF", bold=True)
     for row_index, row in enumerate(rows, start=1):
-        sheet.append(row)
+        _append_excel_row_as_text(sheet, row)
         if row_index == 1:
             for cell in sheet[row_index]:
                 cell.fill = header_fill
@@ -300,7 +329,7 @@ def balance_excel():
     sheet = workbook.active
     sheet.title = "Balance"
     for row in rows:
-        sheet.append(row)
+        _append_excel_row_as_text(sheet, row)
     header_fill = PatternFill("solid", fgColor="2563EB")
     header_font = Font(color="FFFFFF", bold=True)
     for cell in sheet[1]:

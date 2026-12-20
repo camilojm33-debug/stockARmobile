@@ -25,6 +25,12 @@ Al abrir la exportación en una hoja de cálculo, el valor controlado por un usu
 - Aplicar la misma neutralización en CSV.
 - Agregar regresiones que cubran nombres legítimos y prefijos de fórmula.
 
+## Corrección aplicada
+
+- Las exportaciones CSV de `reports.py` prefijan con apóstrofe los valores fórmula-like, incluidos los que siguen a espacios o caracteres de control iniciales.
+- Las exportaciones XLSX marcan cada cadena como texto (`data_type="s"`) sin convertir importes, cantidades, fechas ni otros tipos numéricos.
+- Se agregó una regresión de extremo a extremo para clientes con valores `=`, `+`, `-`, `@`, espacios, tabulaciones y saltos de línea.
+
 ## Exclusiones
 
 Esta revisión no modificó Mercado Pago, checkout, QR, webhooks, firmas, suscripciones, renovaciones, cancelaciones, conciliaciones, configuración de ARCA productivo, secretos ni variables de Render.

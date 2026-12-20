@@ -1,11 +1,13 @@
-from io import BytesIO
+import csv
+from decimal import Decimal
+from io import BytesIO, StringIO
 from urllib.parse import urlsplit
 
 import pytest
 from flask import url_for
 from openpyxl import load_workbook
 
-from app import Company, Product, ProductModification, User, db
+from app import Client, Company, Product, ProductModification, User, db
 from stockarmobile.helpers.strings import is_safe_relative_redirect
 
 
@@ -107,6 +109,73 @@ def test_tour_completion_preserves_a_valid_internal_next(authenticated_tenant_cl
 
     assert response.status_code in (301, 302)
     assert response.headers["Location"] == "/productos"
+
+
+def test_report_client_exports_keep_formula_like_user_values_literal(
+    authenticated_tenant_client,
+    app,
+):
+    unsafe_values = [
+        "=1+1",
+        "+1+1",
+        "-1+1",
+        "@SUM(1,1)",
+        " =1+1",
+        "\t=1+1",
+        "\r=1+1",
+        "\n=1+1",
+    ]
+    with app.app_context():
+        company = Company.query.filter_by(name="Empresa seguridad QA").one()
+        db.session.add_all([
+            Client(
+                company_id=company.id,
+                name=value,
+                balance=Decimal("123.45"),
+                credit_limit=Decimal("50.00"),
+                active=True,
+            )
+            for value in unsafe_values
+        ])
+        db.session.add(
+            Client(
+                company_id=company.id,
+                name="Cliente legítimo",
+                balance=Decimal("10.50"),
+                credit_limit=Decimal("20.00"),
+                active=True,
+            )
+        )
+        db.session.commit()
+
+    csv_response = authenticated_tenant_client.get("/reportes/clientes.csv")
+    assert csv_response.status_code == 200
+    csv_rows = list(csv.reader(StringIO(csv_response.get_data(as_text=True))))
+    csv_names = [row[1] for row in csv_rows[1:] if len(row) > 1]
+    for value in unsafe_values:
+        assert "'" + value in csv_names
+    assert "Cliente legítimo" in csv_names
+
+    xlsx_response = authenticated_tenant_client.get("/reportes/clientes.xlsx")
+    assert xlsx_response.status_code == 200
+    workbook = load_workbook(BytesIO(xlsx_response.data), data_only=False)
+    sheet = workbook.active
+    rows_by_name = {
+        row[1].value: row
+        for row in sheet.iter_rows(min_row=2)
+        if row[1].value is not None
+    }
+    for value in unsafe_values:
+        expected_xlsx_value = value.replace("\r", "\n")
+        cell = rows_by_name[expected_xlsx_value][1]
+        assert cell.value == expected_xlsx_value
+        assert cell.data_type == "s"
+    legitimate = rows_by_name["Cliente legítimo"]
+    assert legitimate[1].value == "Cliente legítimo"
+    assert legitimate[1].data_type == "s"
+    assert Decimal(str(legitimate[4].value)) == Decimal("10.50")
+    assert Decimal(str(legitimate[5].value)) == Decimal("20.00")
+    workbook.close()
 
 
 def test_product_xlsx_export_keeps_user_text_as_text(authenticated_tenant_client, app):
