@@ -575,6 +575,9 @@ def create_workbook(*, clients, client_stats, include_guide: bool = True) -> Byt
             float(stats.get("total_quoted", 0)),
         ]
         sheet.append(row)
+        for cell, value in zip(sheet[sheet.max_row], row):
+            if isinstance(value, str):
+                cell.data_type = "s"
 
     widths = {
         1: 10, 2: 28, 3: 30, 4: 20, 5: 20, 6: 34, 7: 20, 8: 20, 9: 14,

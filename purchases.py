@@ -506,6 +506,22 @@ def edit_supplier_purchase(supplier_id, purchase_id):
                 new_totals[product.id][1] += line["quantity"]
                 new_totals[product.id][2] += line["quantity"] * line["unit_cost"]
 
+            from decimal import Decimal, ROUND_HALF_UP
+            from stockarmobile.supplier_purchase_payments import PurchasePaymentDetail
+            subtotal = sum(line["quantity"] * line["unit_cost"] for _, line in resolved_lines)
+            new_total = Decimal(str(subtotal)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            payment = db.session.query(PurchasePaymentDetail).filter_by(
+                purchase_order_id=purchase.id, company_id=company_id,
+            ).first()
+            paid = (payment.paid_amount or Decimal("0")) + (
+                payment.secondary_paid_amount or Decimal("0")
+            ) if payment else Decimal("0")
+            if new_total < paid:
+                raise ValueError(
+                    "El total de la compra no puede ser inferior a los pagos ya registrados "
+                    f"(${paid:.2f})."
+                )
+
             old_totals = {}
             for item in list(purchase.items or []):
                 product = _company_scope(db.session.query(Product), Product, company_id).filter(Product.id == item.product_id).first()
@@ -581,12 +597,11 @@ def edit_supplier_purchase(supplier_id, purchase_id):
                 db.session.delete(old_item)
             for product, line in resolved_lines:
                 db.session.add(PurchaseItem(purchase_order_id=purchase.id, product_id=product.id, quantity=line["quantity"], unit_cost=line["unit_cost"]))
-            subtotal = sum(line["quantity"] * line["unit_cost"] for _, line in resolved_lines)
             purchase.supplier_id = supplier.id
             purchase.status = (request.form.get("status") or purchase.status or "recibida").strip()
             purchase.note = (request.form.get("note") or "").strip() or None
-            purchase.subtotal = subtotal
-            purchase.total_amount = subtotal
+            purchase.subtotal = new_total
+            purchase.total_amount = new_total
             record_audit(action="purchase_update", entity="purchase_order", entity_id=purchase.id, detail=f"Compra actualizada productos={len(resolved_lines)} proveedor={supplier.id} total={subtotal:.2f}")
             db.session.commit()
             flash(f"Compra #{purchase.id} actualizada correctamente con {len(resolved_lines)} producto(s).", "success")

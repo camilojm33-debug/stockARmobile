@@ -1,6 +1,10 @@
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
 
 from app import (
     Branch, BranchStock, CashMovement, CashSession, Client, Company, Expense, Product, PurchaseItem,
@@ -10,6 +14,118 @@ from services.backup_service import BackupService
 from stockarmobile.supplier_purchase_payments import PurchasePaymentDetail
 from pricing_controller import PriceControllerBatch, PriceControllerItem
 from promotions import Promotion
+
+
+def test_manual_backup_publication_is_unique_and_never_overwrites(tmp_path, monkeypatch):
+    monkeypatch.setattr(BackupService, "_backup_file_name", staticmethod(lambda _company: "same.json.gz"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        paths = list(pool.map(
+            lambda payload: BackupService._write_manual_backup(tmp_path, 1, payload),
+            [b"first", b"second"],
+        ))
+    assert paths[0] != paths[1]
+    assert {path.read_bytes() for path in paths} == {b"first", b"second"}
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_manual_backup_publication_retries_existing_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(BackupService, "_backup_file_name", staticmethod(lambda _company: "same.json.gz"))
+    existing = tmp_path / "same_collision.json.gz"
+    existing.write_bytes(b"previous")
+    values = iter([SimpleNamespace(hex="collision"), SimpleNamespace(hex="unique")])
+    monkeypatch.setattr("services.backup_service.uuid.uuid4", lambda: next(values))
+    result = BackupService._write_manual_backup(tmp_path, 1, b"new")
+    assert existing.read_bytes() == b"previous"
+    assert result.read_bytes() == b"new"
+
+
+def test_manual_backup_write_failure_does_not_publish(tmp_path, monkeypatch):
+    monkeypatch.setattr("services.backup_service.os.fsync", lambda _fd: (_ for _ in ()).throw(OSError("disk failure")))
+    with pytest.raises(OSError, match="disk failure"):
+        BackupService._write_manual_backup(tmp_path, 1, b"fixture")
+    assert not list(tmp_path.iterdir())
+
+
+def test_manual_backup_failed_flush_removes_only_new_file(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(BackupService, "_company_dir", staticmethod(lambda _company: tmp_path))
+    monkeypatch.setattr(BackupService, "_plan_context", staticmethod(lambda _company: {"code": "trial", "limit": 1}))
+    monkeypatch.setattr(BackupService, "_payload_for_company", staticmethod(
+        lambda _company: {"schema_version": 1, "system_version": "test"}
+    ))
+    monkeypatch.setattr(BackupService, "_encode_backup_payload", staticmethod(lambda _payload: b"fixture"))
+    existing = tmp_path / "existing.json.gz"
+    existing.write_bytes(b"old")
+    with app.app_context():
+        company = Company(name="Failed backup", active=True)
+        db.session.add(company)
+        db.session.commit()
+        company_id = company.id
+        monkeypatch.setattr(db.session, "flush", lambda: (_ for _ in ()).throw(RuntimeError("database failure")))
+        with pytest.raises(RuntimeError, match="database failure"):
+            BackupService.create_manual_backup(company_id, user_id=None)
+        db.session.rollback()
+    assert list(tmp_path.iterdir()) == [existing]
+    assert existing.read_bytes() == b"old"
+
+
+@pytest.mark.parametrize(("nested", "rollback", "removed"), [
+    (False, False, True), (False, True, False),
+    (True, False, True), (True, True, False),
+])
+def test_backup_retention_waits_for_outer_transaction(app, tmp_path, nested, rollback, removed):
+    path = tmp_path / "old.json.gz"
+    path.write_bytes(b"old")
+    session = db.session()
+    session.begin()
+    if nested:
+        savepoint = session.begin_nested()
+    BackupService._defer_retention_files(session, {path})
+    assert path.exists()
+    if nested:
+        savepoint.commit()
+        assert path.exists()
+    if rollback:
+        session.rollback()
+    else:
+        session.commit()
+    assert path.exists() is not removed
+
+
+def test_backup_retention_discards_rolled_back_savepoint(app, tmp_path):
+    path = tmp_path / "old.json.gz"
+    path.write_bytes(b"old")
+    session = db.session()
+    session.begin()
+    savepoint = session.begin_nested()
+    BackupService._defer_retention_files(session, {path})
+    savepoint.rollback()
+    session.commit()
+    assert path.read_bytes() == b"old"
+
+
+def test_backup_retention_preserves_existing_file_after_rollback(app, tmp_path, monkeypatch):
+    from app import BackupLog
+
+    monkeypatch.setattr(BackupService, "_company_dir", staticmethod(lambda _company: tmp_path))
+    monkeypatch.setattr(BackupService, "_plan_context", staticmethod(lambda _company: {"code": "trial", "limit": 1}))
+    monkeypatch.setattr(BackupService, "_payload_for_company", staticmethod(
+        lambda _company: {"schema_version": 1, "system_version": "test"}
+    ))
+    monkeypatch.setattr(BackupService, "_encode_backup_payload", staticmethod(lambda _payload: b"fixture"))
+    company = Company(name="Rollback backup", active=True)
+    db.session.add(company)
+    db.session.commit()
+    company_id = company.id
+    first, _ = BackupService.create_manual_backup(company_id, user_id=None)
+    db.session.commit()
+    first_id, first_path = first.id, __import__("pathlib").Path(first.path)
+    second, _ = BackupService.create_manual_backup(company_id, user_id=None)
+    second_path = __import__("pathlib").Path(second.path)
+    assert first_path.exists() and second_path.exists()
+    db.session.rollback()
+    assert first_path.read_bytes() == b"fixture"
+    assert db.session.get(BackupLog, first_id) is not None
+    assert second_path.read_bytes() == b"fixture"
 
 
 def test_backup_restore_round_trip_rolls_back_changes(app, monkeypatch):

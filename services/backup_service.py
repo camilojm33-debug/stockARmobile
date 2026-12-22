@@ -6,6 +6,8 @@ import gzip
 import io
 import json
 import os
+import tempfile
+import uuid
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -397,6 +399,78 @@ class BackupService:
         return f"backup_company_{int(company_id)}_{timestamp}.json.gz"
 
     @staticmethod
+    def _write_manual_backup(backup_dir: Path, company_id: int, payload: bytes) -> Path:
+        base_name = BackupService._backup_file_name(company_id).removesuffix(".json.gz")
+        temp_path = None
+        published_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", prefix=".backup-", suffix=".tmp", dir=backup_dir, delete=False,
+            ) as temp:
+                temp_path = Path(temp.name)
+                temp.write(payload)
+                temp.flush()
+                os.fsync(temp.fileno())
+            if temp_path.read_bytes() != payload:
+                raise OSError("El archivo temporal de backup está incompleto.")
+            for _ in range(10):
+                candidate = backup_dir / f"{base_name}_{uuid.uuid4().hex}.json.gz"
+                try:
+                    os.link(temp_path, candidate)
+                except FileExistsError:
+                    continue
+                published_path = candidate
+                break
+            if published_path is None:
+                raise FileExistsError("No se pudo reservar un nombre único para el backup.")
+            directory_fd = os.open(backup_dir, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+            return published_path
+        except Exception:
+            if published_path is not None:
+                published_path.unlink(missing_ok=True)
+            raise
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _defer_retention_files(session, paths):
+        if not paths:
+            return
+        key = "_backup_retention_files"
+        if key not in session.info:
+            session.info[key] = {}
+
+            def after_commit(current_session):
+                transaction = current_session.get_nested_transaction() or current_session.get_transaction()
+                pending = current_session.info[key]
+                committed = pending.pop(transaction, set())
+                if transaction.parent is not None:
+                    pending.setdefault(transaction.parent, set()).update(committed)
+                    return
+                for path in committed:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        current_app.logger.exception("No se pudo eliminar un backup fuera de retención.")
+
+            def after_rollback(current_session):
+                transaction = current_session.get_nested_transaction() or current_session.get_transaction()
+                current_session.info[key].pop(transaction, None)
+
+            sa.event.listen(session, "after_commit", after_commit)
+            sa.event.listen(session, "after_rollback", after_rollback)
+
+        transaction = session.get_nested_transaction() or session.get_transaction()
+        if transaction is None:
+            raise RuntimeError("No hay transacción activa para la retención de backups.")
+        session.info[key].setdefault(transaction, set()).update(paths)
+
+    @staticmethod
     def _sequence_reset_values(max_value):
         """Return valid PostgreSQL setval arguments, including for empty tables."""
         try:
@@ -770,16 +844,19 @@ class BackupService:
 
     @staticmethod
     def create_manual_backup(company_id: int, *, user_id: int | None, trigger_type: str = "manual"):
-        from app import BackupLog, db
+        from app import BackupLog, Company, db
+
+        company = db.session.query(Company).filter_by(id=company_id).with_for_update().first()
+        if company is None:
+            raise ValueError("No se encontró la empresa del backup.")
 
         plan = BackupService._plan_context(company_id)
-        file_name = BackupService._backup_file_name(company_id)
         backup_dir = BackupService._company_dir(company_id)
-        backup_path = backup_dir / file_name
 
         payload = BackupService._payload_for_company(company_id)
         compressed_payload = BackupService._encode_backup_payload(payload)
-        backup_path.write_bytes(compressed_payload)
+        backup_path = BackupService._write_manual_backup(backup_dir, company_id, compressed_payload)
+        file_name = backup_path.name
 
         size_bytes = len(compressed_payload)
         backup = BackupLog(
@@ -795,8 +872,15 @@ class BackupService:
             metadata_json=json.dumps({"company_id": company_id, "plan": plan["code"], "schema_version": payload["schema_version"], "system_version": payload["system_version"]}),
             detail="Backup creado correctamente.",
         )
-        db.session.add(backup)
-        db.session.flush()
+        try:
+            db.session.add(backup)
+            db.session.flush()
+        except Exception:
+            try:
+                backup_path.unlink(missing_ok=True)
+            except OSError:
+                current_app.logger.exception("No se pudo eliminar el archivo de backup tras fallar su registro.")
+            raise
 
         # Limite por plan: elimina automaticamente el mas antiguo.
         backups = (
@@ -805,14 +889,13 @@ class BackupService:
             .all()
         )
         if len(backups) > plan["limit"]:
+            retained_paths = {row.path for row in backups[:plan["limit"]] if row.path}
+            stale_paths = set()
             for stale in backups[plan["limit"] :]:
-                try:
-                    stale_path = Path(stale.path or "")
-                    if stale_path.exists():
-                        stale_path.unlink()
-                except Exception:
-                    current_app.logger.warning("No se pudo eliminar archivo de backup antiguo id=%s", stale.id)
+                if stale.path and stale.path not in retained_paths:
+                    stale_paths.add(Path(stale.path))
                 db.session.delete(stale)
+            BackupService._defer_retention_files(db.session(), stale_paths)
 
         return backup, plan
 
