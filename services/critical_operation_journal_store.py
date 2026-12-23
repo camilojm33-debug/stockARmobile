@@ -7,7 +7,7 @@ import os
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine, make_url
 
 
@@ -195,6 +195,37 @@ class CriticalOperationJournalStore:
                     )
                     """
                 ))
+
+    def verify_schema(self) -> None:
+        """Fail closed when an existing journal table is incomplete or lacks its unique key."""
+        self.require_available()
+        engine = self._fallback_db.engine if self._uses_fallback() else self._engine
+        if engine is None:
+            raise CriticalJournalUnavailable("No hay conexión para verificar el journal crítico.")
+        inspector = inspect(engine)
+        table_name = "critical_operation_journal"
+        if not inspector.has_table(table_name):
+            raise CriticalJournalUnavailable("No existe la tabla del journal crítico.")
+        columns = {column["name"] for column in inspector.get_columns(table_name)}
+        required_columns = {
+            "id", "operation_type", "request_key", "company_id", "user_id",
+            "branch_id", "payload_hash", "external_reference", "external_id",
+            "local_record_id", "state", "external_call_count", "external_created",
+            "payload_json", "audit_json", "created_at", "updated_at",
+        }
+        missing = sorted(required_columns - columns)
+        if missing:
+            raise CriticalJournalUnavailable(
+                "El esquema del journal crítico está incompleto: " + ", ".join(missing)
+            )
+        unique_keys = {
+            tuple(constraint.get("column_names") or [])
+            for constraint in inspector.get_unique_constraints(table_name)
+        }
+        if ("operation_type", "request_key") not in unique_keys:
+            raise CriticalJournalUnavailable(
+                "El journal crítico no tiene la restricción única requerida."
+            )
 
     def reserve(self, *, operation_type: str, request_key: str, company_id: int,
                 user_id: int, branch_id: int, payload_hash: str,
