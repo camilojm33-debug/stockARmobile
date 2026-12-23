@@ -186,6 +186,7 @@
           'X-Offline-Request-Id': uuid,
           'X-Offline-User-Id': String(document.body?.dataset?.userId || ''),
           'X-Offline-Company-Id': String(document.body?.dataset?.companyId || ''),
+          'X-Offline-Branch-Id': String(document.body?.dataset?.activeBranchId || ''),
           'X-Requested-With': 'XMLHttpRequest',
         },
       });
