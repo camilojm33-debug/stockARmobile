@@ -47,30 +47,6 @@ let mpQrDraftState = {
 };
 let mpPosCatalogLoaded = false;
 let mpPosCatalogLoading = false;
-let mpQrOperationKey = null;
-let mpQrStorageKey = null;
-
-async function getPersistentMpQrOperation() {
-  const tenant = getCartTenantKey();
-  const branch = document.querySelector('[data-pos-qr-branch-id]')?.dataset?.posQrBranchId || '';
-  if (!tenant || !branch || !navigator.locks || !window.crypto?.randomUUID) {
-    throw new Error('El cobro QR requiere una sucursal y almacenamiento seguro compatibles.');
-  }
-  const storageKey = `stockar:pos-qr:${tenant}:${branch}`;
-  return navigator.locks.request(storageKey, () => {
-    let operation = JSON.parse(localStorage.getItem(storageKey) || 'null');
-    if (!operation) {
-      operation = { key: window.crypto.randomUUID(), checkoutToken: ensureCheckoutToken() };
-      localStorage.setItem(storageKey, JSON.stringify(operation));
-    }
-    if (!operation.key || !operation.checkoutToken) {
-      throw new Error('El identificador QR guardado no es válido. Requiere revisión manual.');
-    }
-    mpQrOperationKey = operation.key;
-    mpQrStorageKey = storageKey;
-    return operation;
-  });
-}
 
 function normalizePosStatus(value) {
   return String(value || '').trim().toLowerCase();
@@ -1602,7 +1578,7 @@ async function processMercadoPagoQrCheckout() {
     mp_pos_id: mpQrPosSelect?.value || '',
     note: document.getElementById('checkout-note')?.value || '',
     document_type: document.getElementById('checkout-document-type')?.value || '',
-    checkout_token: '',
+    checkout_token: ensureCheckoutToken(),
   };
 
   if (mpQrPosSelect && mpQrPosSelect.options.length > 1 && !payload.mp_pos_id) {
@@ -1630,8 +1606,6 @@ async function processMercadoPagoQrCheckout() {
   }
 
   try {
-    const operation = await getPersistentMpQrOperation();
-    payload.checkout_token = operation.checkoutToken;
     const createUrl = '/ventas/api/mp-qr/create';
     const createMethod = 'POST';
     const createCsrf = csrf;
@@ -1642,7 +1616,6 @@ async function processMercadoPagoQrCheckout() {
         'Content-Type': 'application/json',
         'X-CSRFToken': createCsrf,
         'X-Cart-Tenant': getCartTenantKey(),
-        'X-Pos-Request-Id': operation.key,
       },
       body: JSON.stringify(payload),
     });
@@ -1652,27 +1625,12 @@ async function processMercadoPagoQrCheckout() {
       const fallbackText = parsed.text || `Error HTTP ${response.status} al generar el cobro.`;
       throw new Error(fallbackText);
     }
-    let result = parsed.data || {};
-    if (response.status === 409 && result.code === 'pos_qr_verification_required') {
-      const verification = await fetch('/ventas/api/mp-qr/verify', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRFToken': createCsrf,
-          'X-Cart-Tenant': getCartTenantKey(),
-        },
-        body: JSON.stringify({ request_key: operation.key }),
-      });
-      const verified = await parseApiResponse(verification);
-      if (!verification.ok || !verified.isJson) {
-        throw new Error(verified.data?.error || 'Cobro QR en verificación. No generes otro; solicitá una revisión.');
-      }
-      result = verified.data;
-    } else if (!response.ok) {
-      throw new Error(result.error || `Error HTTP ${response.status} al generar el cobro.`);
-    }
+    const result = parsed.data || {};
     if (result && result.mp_pos_audit) {
       console.info('MP POS audit', result.mp_pos_audit);
+    }
+    if (!response.ok) {
+      throw new Error(result.error || `Error HTTP ${response.status} al generar el cobro.`);
     }
     updateMpQrPanel(result);
     if (mpQrDraftState.pollTimer) clearInterval(mpQrDraftState.pollTimer);
@@ -1680,9 +1638,8 @@ async function processMercadoPagoQrCheckout() {
     await pollMpQrStatus();
     showNotification('QR generado. Esperando aprobación del pago.', 'info');
   } catch (error) {
-    const message = `${error.message || 'No se pudo confirmar el cobro.'} No generes otro sin verificar el resultado.`;
-    resetMpQrPanel(message, total.total);
-    showNotification(message, 'danger');
+    resetMpQrPanel(error.message || 'No se pudo generar el cobro.', total.total);
+    showNotification(error.message || 'No se pudo generar el cobro.', 'danger');
   } finally {
     if (checkoutProcessButton && !mpQrDraftState.approved) {
       checkoutProcessButton.disabled = false;
@@ -1720,14 +1677,6 @@ async function finalizeMercadoPagoQrSale() {
     const result = await response.json();
     if (!response.ok) {
       throw new Error(result.error || 'No se pudo finalizar la venta.');
-    }
-    if (mpQrStorageKey && mpQrOperationKey) {
-      await navigator.locks.request(mpQrStorageKey, () => {
-        const operation = JSON.parse(localStorage.getItem(mpQrStorageKey) || 'null');
-        if (operation?.key === mpQrOperationKey) localStorage.removeItem(mpQrStorageKey);
-      });
-      mpQrStorageKey = null;
-      mpQrOperationKey = null;
     }
     clearCart();
     resetCheckoutToken();
