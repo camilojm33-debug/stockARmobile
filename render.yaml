@@ -14,7 +14,7 @@ services:
   - type: web
     name: stockarmobile
     env: python
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     healthCheckPath: /readyz
     disk:
       name: disk
@@ -145,7 +145,7 @@ services:
     runtime: python
     plan: starter
     schedule: "*/15 * * * *"
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     startCommand: python run_saas_campaigns.py
     envVars:
       - key: DATABASE_URL
@@ -180,7 +180,7 @@ services:
     runtime: python
     plan: starter
     schedule: "*/15 * * * *"
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     startCommand: python run_ai_campaigns.py
     envVars:
       - key: DATABASE_URL
@@ -211,7 +211,7 @@ services:
     runtime: python
     plan: starter
     schedule: "15 3 * * *"
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     startCommand: python scripts/run_backup_maintenance.py
     envVars:
       - key: STOCKARMOBILE_BASE_URL
@@ -226,7 +226,7 @@ services:
     runtime: python
     plan: starter
     schedule: "*/15 * * * *"
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     startCommand: python scripts/run_billing_reconciliation.py
     envVars:
       - key: STOCKARMOBILE_BASE_URL
@@ -239,7 +239,7 @@ services:
     runtime: python
     plan: starter
     schedule: "0 4 * * *"
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     startCommand: python scripts/run_gmail_watch_maintenance.py
     envVars:
       - key: STOCKARMOBILE_BASE_URL
