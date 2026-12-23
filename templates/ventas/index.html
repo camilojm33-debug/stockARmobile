@@ -3,7 +3,7 @@
 {% block title %}Ventas - StockArmobile{% endblock %}
 
 {% block content %}
-<div class="app-shell pos-shell" data-pos-qr-branch-id="{{ pos_qr_branch_id or '' }}">
+<div class="app-shell pos-shell">
   <div class="pos-hero mb-3">
     <div>
       <span class="page-kicker"><i class="bi bi-lightning-charge"></i> POS Premium</span>
@@ -1058,7 +1058,7 @@
 {% endif %}
 <script src="{{ url_for('static', filename='assets/js/category-visuals.js') }}"></script>
 <script src="{{ url_for('static', filename='assets/js/barcode-scanner.js') }}"></script>
-<script src="{{ url_for('static', filename='assets/js/cart-manager.js', v='20261223-pos-qr-idempotency') }}"></script>
+<script src="{{ url_for('static', filename='assets/js/cart-manager.js', v='20261103-branch-aware-cart-scope') }}"></script>
 <script>
   const posSearch = document.getElementById('pos-search-input');
   const posFoundCount = document.getElementById('pos-found-count');
