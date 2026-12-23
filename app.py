@@ -84,7 +84,12 @@ critical_journal_store = CriticalOperationJournalStore(
 if is_production_env:
     # Never silently fall back to the commercial database in production:
     # replacing/restoring it must not erase the critical-operation journal.
+    # Initialize and verify the separate schema before serving any request. This
+    # remains safe even if a Render Blueprint update has not yet changed the
+    # service start command; the initializer never touches DATABASE_URL.
     critical_journal_store.require_available(require_independent=True)
+    critical_journal_store.ensure_schema()
+    critical_journal_store.verify_schema()
 
 MONEY = db.Numeric(18, 2)
 PERCENT = db.Numeric(10, 4)
