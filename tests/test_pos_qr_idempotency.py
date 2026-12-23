@@ -325,3 +325,57 @@ def test_concurrent_lost_response_has_one_external_call_postgresql(app, qr_case,
     assert len(calls) == 1
     assert PosQrCreationRequest.query.count() == 1
     assert Payment.query.count() == 1
+
+
+def test_production_journal_rejects_application_database_fallback(app, monkeypatch):
+    from services.critical_operation_journal_store import (
+        CriticalJournalUnavailable,
+        CriticalOperationJournalStore,
+    )
+
+    monkeypatch.delenv("CRITICAL_JOURNAL_DATABASE_URL", raising=False)
+    store = CriticalOperationJournalStore(
+        app_database_url="sqlite:///:memory:",
+        fallback_db=db,
+    )
+    with pytest.raises(CriticalJournalUnavailable, match="independiente"):
+        store.require_available(require_independent=True)
+
+
+def test_production_journal_rejects_same_postgresql_service(monkeypatch):
+    from services.critical_operation_journal_store import (
+        CriticalJournalUnavailable,
+        CriticalOperationJournalStore,
+    )
+
+    monkeypatch.setenv(
+        "CRITICAL_JOURNAL_DATABASE_URL",
+        "postgresql+psycopg://journal:test@postgres.internal:5432/journal",
+    )
+    store = CriticalOperationJournalStore(
+        app_database_url="postgresql+psycopg://app:test@postgres.internal:5432/commercial",
+    )
+    try:
+        assert not store.is_independent
+        with pytest.raises(CriticalJournalUnavailable, match="independiente"):
+            store.require_available(require_independent=True)
+    finally:
+        if store._engine is not None:
+            store._engine.dispose()
+
+
+def test_production_journal_accepts_distinct_postgresql_service(monkeypatch):
+    from services.critical_operation_journal_store import CriticalOperationJournalStore
+
+    monkeypatch.setenv(
+        "CRITICAL_JOURNAL_DATABASE_URL",
+        "postgresql+psycopg://journal:test@journal.internal:5432/journal",
+    )
+    store = CriticalOperationJournalStore(
+        app_database_url="postgresql+psycopg://app:test@commercial.internal:5432/commercial",
+    )
+    try:
+        assert store.is_independent
+    finally:
+        if store._engine is not None:
+            store._engine.dispose()
