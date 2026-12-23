@@ -434,3 +434,11 @@ Suite final de cierre: **1715 aprobadas, 16 omitidas y 835 advertencias**, sin f
 ## Journal crítico independiente — 2026-12-23 UTC
 
 `CRITICAL_JOURNAL_DATABASE_URL` selecciona una base externa del journal. Producción no inicia si la variable falta o la conexión no responde. Se reemplazó físicamente una base comercial PostgreSQL descartable y se comprobó que una fila persistida en otra instancia sobrevivió. Se agregó el comando de schema externo `scripts/migrate_critical_operation_journal.py`. Las pruebas dirigidas aprobaron restauración, bloqueo por journal ausente y Chromium con dos pestañas. Sandbox MP, Android físico y Render LIVE siguen pendientes externos.
+
+## CI y publicación — 2026-12-23 UTC
+
+PR borrador: https://github.com/camilojm33-debug/stockARmobile/pull/456.
+
+CI PostgreSQL/backup/restore: **APROBADO** en la última ejecución 51430971589. Las migraciones 20261220_01, 02 y 03 llegaron a la cabeza y las tres tablas fueron inspeccionadas. WhatsApp: **APROBADO**.
+
+El security audit general quedó rojo por Pillow 13.0.0 / CVE-2026-137940. `pip-audit` no informó una versión corregida disponible. Esto no se presenta como aprobado ni se mitigó ocultando el auditor.

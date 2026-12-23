@@ -700,4 +700,16 @@ Se implementó `CRITICAL_JOURNAL_DATABASE_URL`. Si falta o falla en producción,
 
 `render.yaml` declara ahora una base independiente `stockarmobile-journal` y conecta `CRITICAL_JOURNAL_DATABASE_URL` al servicio web. No se creó ni modificó la base real, y no se desplegó.
 
+## Publicación y CI — 2026-12-23 UTC
+
+- Rama publicada sin force push: `fix/phase2-security-isolation-20261220`.
+- PR borrador abierto: https://github.com/camilojm33-debug/stockARmobile/pull/456.
+- PostgreSQL backup/restore regression tests: **APROBADO** en CI 51430971589.
+- WhatsApp regression suites: **APROBADAS**.
+- El job general de tests quedó bloqueado por el security audit: Pillow 13.0.0 presenta CVE-2026-137940 y `pip-audit` no informa una versión corregida disponible.
+- Migraciones: las revisiones 20261220_01, 02 y 03 quedaron publicadas. El validador PostgreSQL las aplicó hasta la cabeza 03 y comprobó las tres tablas.
+- Android físico: PENDIENTE EXTERNO; no hay ADB/dispositivo disponible.
+- Mercado Pago sandbox real: PENDIENTE EXTERNO; no se usaron credenciales reales ni pagos.
+- Backup externo independiente, rollback de aplicación, staging y Render LIVE: PENDIENTES EXTERNOS; no se modificaron secretos ni se hizo despliegue.
+
 No se probaron sandbox de Mercado Pago, Android físico ni Render LIVE. No hubo migraciones fiscales ni reales, pagos reales, push, integración, staging ni producción.
