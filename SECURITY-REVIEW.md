@@ -442,3 +442,29 @@ PR borrador: https://github.com/camilojm33-debug/stockARmobile/pull/456.
 CI PostgreSQL/backup/restore: **APROBADO** en la última ejecución 51430971589. Las migraciones 20261220_01, 02 y 03 llegaron a la cabeza y las tres tablas fueron inspeccionadas. WhatsApp: **APROBADO**.
 
 El security audit general quedó rojo por Pillow 13.0.0 / CVE-2026-137940. `pip-audit` no informó una versión corregida disponible. Esto no se presenta como aprobado ni se mitigó ocultando el auditor.
+
+
+## Alcance final y resguardo de flujos — 23/12/2026
+
+La revisión final de esta rama excluye explícitamente los cambios funcionales de Mercado Pago y de backups/restauraciones.
+
+Se verificó por SHA de blob que los siguientes archivos son idénticos a `main`:
+
+- `sales.py`
+- `services/mercadopago_service.py`
+- `static/assets/js/cart-manager.js`
+- `templates/ventas/index.html`
+- `services/backup_service.py`
+- `tests/test_backup_recovery_stage.py`
+
+No se incorporan cambios de checkout, creación normal de preferencias QR, webhooks, activaciones, renovaciones, cancelaciones ni gestión de pagos.
+
+El Service Worker actualizado mantiene el envío online de los endpoints QR, pero no los encola para reenvío offline. Una operación QR requiere conexión y no se debe volver a enviar automáticamente tras un resultado incierto. Esto es una restricción deliberada de la capa offline; el flujo de cobro online y su endpoint de servidor se conservan.
+
+La lógica de backups/restauraciones y sus pruebas no se modifican. El journal es una base independiente y no forma parte del archivo de backup comercial; las restauraciones comerciales no deben sobrescribirlo.
+
+La pantalla global de búsqueda ahora obtiene del servidor la identidad vigente (usuario, empresa y sucursal) y valida una respuesta con nonce antes de mostrar resultados. El endpoint rechaza clientes antiguos que no envían ese contexto; la plantilla actualizada implementa el contrato requerido.
+
+La creación de compras conserva compatibilidad con formularios ya abiertos: acepta las nuevas claves de contexto cuando están presentes y valida el contexto en el servidor; para formularios anteriores usa el usuario/empresa/sucursal de la sesión y el UUID offline si existe. La rama de empresa sin registros de sucursal conserva `branch_id = NULL`.
+
+No se realizó deploy de esta rama ni se ejecutaron migraciones sobre la base comercial de producción. La integración productiva del journal queda condicionada a CI verde y despliegue controlado del código y del script de inicialización.
