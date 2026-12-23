@@ -68,6 +68,10 @@ def test_offline_client_creation_is_atomic_idempotent_and_verifiable(app):
     client = app.test_client()
     _login(client, user.id)
 
+    identity_response = client.get("/api/offline/identity")
+    assert identity_response.status_code == 200
+    assert identity_response.get_json()["branchId"] == str(branch.id)
+
     form = {
         "name": "Cliente offline único",
         "email": "offline-client-unique@example.test",
