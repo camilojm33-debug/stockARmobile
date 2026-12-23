@@ -379,3 +379,89 @@ def test_production_journal_accepts_distinct_postgresql_service(monkeypatch):
     finally:
         if store._engine is not None:
             store._engine.dispose()
+
+
+def test_missing_local_qr_record_but_live_journal_blocks_new_preference(app, qr_case, monkeypatch):
+    calls = []
+
+    def created(self, **kwargs):
+        calls.append(kwargs)
+        return {
+            "id": "pref-durable",
+            "init_point": "https://mercadopago.test/pref-durable",
+        }
+
+    monkeypatch.setattr(MercadoPagoService, "create_pos_checkout_preference", created)
+    client = _client(app, qr_case)
+    first = _post(client, qr_case)
+    assert first.status_code == 200
+    assert len(calls) == 1
+
+    operation = PosQrCreationRequest.query.one()
+    payment = Payment.query.one()
+    journal = critical_journal_store.get(
+        operation_type="pos_qr",
+        request_key="qr-test-key",
+        company_id=qr_case["company"],
+    )
+    assert journal is not None
+    assert journal["state"] == "confirmed"
+    assert journal["external_created"] is True
+
+    db.session.delete(operation)
+    db.session.delete(payment)
+    db.session.commit()
+
+    replay = _post(_client(app, qr_case), qr_case)
+    assert replay.status_code == 409
+    assert replay.json["code"] == "pos_qr_journal_recovery_required"
+    assert len(calls) == 1
+    assert PosQrCreationRequest.query.count() == 0
+    assert Payment.query.count() == 0
+    preserved = critical_journal_store.get(
+        operation_type="pos_qr",
+        request_key="qr-test-key",
+        company_id=qr_case["company"],
+    )
+    assert preserved["state"] == "confirmed"
+    assert preserved["external_created"] is True
+
+
+def test_confirmed_journal_is_never_downgraded_by_stale_local_state(app, qr_case, monkeypatch):
+    from sales import _pos_qr_request_result
+
+    monkeypatch.setattr(
+        MercadoPagoService,
+        "create_pos_checkout_preference",
+        lambda self, **kwargs: {
+            "id": "pref-confirmed",
+            "init_point": "https://mercadopago.test/pref-confirmed",
+        },
+    )
+    client = _client(app, qr_case)
+    assert _post(client, qr_case).status_code == 200
+    operation = PosQrCreationRequest.query.one()
+    payment = Payment.query.one()
+    operation.state = "uncertain"
+    operation.response_json = None
+    db.session.commit()
+
+    with app.test_request_context():
+        response = _pos_qr_request_result(
+            operation,
+            qr_case["company"],
+            qr_case["user"],
+            qr_case["branch"],
+            operation.payload_hash,
+        )
+        assert response.status_code == 409
+
+    db.session.expire_all()
+    journal = critical_journal_store.get(
+        operation_type="pos_qr",
+        request_key="qr-test-key",
+        company_id=qr_case["company"],
+    )
+    assert journal["state"] == "confirmed"
+    assert journal["external_created"] is True
+    assert journal["external_id"] == payment.preference_id
