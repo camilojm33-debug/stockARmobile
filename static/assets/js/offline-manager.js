@@ -171,7 +171,7 @@
   function loadOfflineCore() {
     if (document.querySelector('script[data-offline-core="true"]')) return;
     const script = document.createElement('script');
-    script.src = '/static/assets/js/offline-manager-core.js?v=20260911-ai-orders';
+    script.src = '/static/assets/js/offline-manager-core.js?v=20261223-offline-client-ledger';
     script.dataset.offlineCore = 'true';
     script.async = false;
     document.head.appendChild(script);
