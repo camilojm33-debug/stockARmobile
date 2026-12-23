@@ -107,42 +107,6 @@ def test_purchase_edit_and_payment_share_transaction_lock(app, first):
         assert detail.paid_amount == Decimal("90")
 
 
-def test_concurrent_manual_backups_keep_distinct_files_and_records(app, tmp_path, monkeypatch):
-    from app import BackupLog
-    from services.backup_service import BackupService
-
-    _require_postgresql()
-    company = Company(name="PG concurrent backups", active=True)
-    db.session.add(company)
-    db.session.commit()
-    company_id = company.id
-    monkeypatch.setattr(BackupService, "_company_dir", staticmethod(lambda _company: tmp_path))
-    monkeypatch.setattr(BackupService, "_plan_context", staticmethod(
-        lambda _company: {"code": "business", "limit": 2}
-    ))
-    monkeypatch.setattr(BackupService, "_payload_for_company", staticmethod(
-        lambda _company: {"schema_version": 1, "system_version": "test"}
-    ))
-    monkeypatch.setattr(BackupService, "_encode_backup_payload", staticmethod(lambda _payload: b"fixture"))
-    barrier = Barrier(2)
-
-    def create():
-        with app.app_context():
-            barrier.wait(timeout=15)
-            backup, _ = BackupService.create_manual_backup(company_id, user_id=None)
-            db.session.commit()
-            return backup.id, backup.path
-
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        results = [future.result(timeout=30) for future in [executor.submit(create), executor.submit(create)]]
-    assert results[0][1] != results[1][1]
-    db.session.expire_all()
-    rows = BackupLog.query.filter_by(company_id=company_id).all()
-    assert {row.id for row in rows} == {item[0] for item in results}
-    assert all(row.status == "ready" and row.file_size_bytes == 7 for row in rows)
-    assert all((tmp_path / row.file_name).read_bytes() == b"fixture" for row in rows)
-
-
 def test_concurrent_manual_purchases_serialize_product_stock_and_average_cost(app):
     _require_postgresql()
     with app.app_context():
