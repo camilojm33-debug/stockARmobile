@@ -3851,11 +3851,13 @@ def _user_has_permission(user, permission_key):
 
 
 def _search_identity_context():
-    from stockarmobile.branch_context import get_active_branch_id, multibranch_enabled
+    from stockarmobile.branch_context import get_active_branch_id
 
     company_id = get_current_company_id()
     company = db.session.get(Company, company_id) if company_id else None
-    branch_id = get_active_branch_id() if company and multibranch_enabled(company) else None
+    # The active/default branch is part of identity even for single-branch
+    # plans; the UI selector can remain hidden without erasing branch identity.
+    branch_id = get_active_branch_id() if company else None
     return {
         "userId": str(current_user.id),
         "companyId": str(company_id or ""),
