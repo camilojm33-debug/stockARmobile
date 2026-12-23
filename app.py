@@ -1151,7 +1151,7 @@ class PurchaseCreationRequest(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     company_id = db.Column(db.Integer, nullable=False)
     user_id = db.Column(db.Integer, nullable=False)
-    branch_id = db.Column(db.Integer, nullable=False)
+    branch_id = db.Column(db.Integer, nullable=True)
     request_key = db.Column(db.String(128), nullable=False)
     payload_hash = db.Column(db.String(64), nullable=False)
     purchase_id = db.Column(db.Integer, nullable=True)
