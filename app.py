@@ -82,7 +82,9 @@ critical_journal_store = CriticalOperationJournalStore(
 )
 
 if is_production_env:
-    critical_journal_store.require_available()
+    # Never silently fall back to the commercial database in production:
+    # replacing/restoring it must not erase the critical-operation journal.
+    critical_journal_store.require_available(require_independent=True)
 
 MONEY = db.Numeric(18, 2)
 PERCENT = db.Numeric(10, 4)
