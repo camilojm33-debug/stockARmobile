@@ -277,3 +277,56 @@ def test_test_database_safety_guard_runs_before_app_import():
     assert conftest.index("_configure_isolated_test_database()") < conftest.index("import app as stock_app")
     assert "tempfile.gettempdir()" in conftest
     assert "localhost" in conftest and "DATABASE_URL" in conftest
+
+
+
+def test_superadmin_product_stock_report_uses_selected_company_branch(app, monkeypatch):
+    from flask_login import login_user
+    from sqlalchemy import text
+    from app import Product
+    import reports
+
+    with app.app_context():
+        signed_in_company = _company("Reportes stock empresa primaria")
+        selected_company = _company("Reportes stock empresa seleccionada")
+        selected_branch = _branch(selected_company, "STOCK-REPORT", default=True)
+        superadmin = _user(signed_in_company, "superadmin-product-stock-report", role="superadmin")
+        product = Product(
+            company_id=selected_company.id,
+            barcode="STOCK-REPORT-001",
+            name="Producto sucursal seleccionada",
+            stock=20,
+            min_stock=2,
+            active=True,
+        )
+        db.session.add(product)
+        db.session.flush()
+        db.session.execute(
+            text(
+                "INSERT INTO branch_stock "
+                "(company_id, branch_id, product_id, stock, min_stock, reserved_stock, updated_at) "
+                "VALUES (:company_id, :branch_id, :product_id, :stock, :min_stock, 0, CURRENT_TIMESTAMP)"
+            ),
+            {
+                "company_id": selected_company.id,
+                "branch_id": selected_branch.id,
+                "product_id": product.id,
+                "stock": 7,
+                "min_stock": 2,
+            },
+        )
+        db.session.commit()
+
+        monkeypatch.setattr(reports, "_selected_report_company_id", lambda: selected_company.id)
+        monkeypatch.setattr(
+            "stockarmobile.branch_context.get_active_branch_id_for_company",
+            lambda company_id: selected_branch.id if int(company_id) == selected_company.id else None,
+        )
+
+        with app.test_request_context(f"/reportes/?company_id={selected_company.id}"):
+            login_user(superadmin)
+            rows, _filename = reports._rows_for("stock")
+
+        assert rows[1][1] == "Producto sucursal seleccionada"
+        assert rows[1][2] == 7
+        db.session.rollback()
