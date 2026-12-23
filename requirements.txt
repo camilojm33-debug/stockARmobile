@@ -18,7 +18,9 @@ tzdata>=2025.2
 # PDF, codigos QR y etiquetas
 qrcode>=7.3.0
 reportlab>=4.0.0
-Pillow>=10.0.0
+# Temporary immutable upstream pin: includes Pillow's official CVE-2026-137940 fix.
+# Replace with the first official fixed PyPI release after it becomes available.
+Pillow @ git+https://github.com/python-pillow/Pillow.git@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08
 python-barcode>=0.15.0
 openpyxl>=3.1.0
 python-escpos>=3.0.0
