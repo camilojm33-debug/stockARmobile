@@ -11,7 +11,7 @@ import socket
 import time
 import uuid
 from urllib import request as urlrequest
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 from urllib.error import HTTPError, URLError
 from typing import Any
 
@@ -194,13 +194,6 @@ class MercadoPagoService:
     def create_pos_checkout_preference(self, *, title: str, amount: float, currency: str, external_reference: str, company_id: int, user_id: int, metadata: dict[str, Any] | None = None, access_token: str | None = None) -> dict[str, Any]:
         payload = {"items": [{"id": external_reference, "title": title, "description": "Cobro QR Mercado Pago desde POS", "quantity": 1, "currency_id": currency, "unit_price": float(amount)}], "external_reference": external_reference, "metadata": {"flow": "pos_sale", "company_id": company_id, "user_id": user_id, **(metadata or {})}, "back_urls": {"success": self.config.success_url, "pending": self.config.pending_url, "failure": self.config.failure_url}, "notification_url": self.config.notification_url, "statement_descriptor": self.config.statement_descriptor, "auto_return": "approved"}
         return self._request("POST", "/checkout/preferences", payload=payload, access_token=access_token, idempotency_key=f"pos-checkout-preference:{external_reference}")
-
-    def search_pos_checkout_preferences(self, *, external_reference: str, access_token: str) -> dict[str, Any]:
-        params = urlencode({"external_reference": external_reference, "limit": 2, "offset": 0})
-        return self._request("GET", f"/checkout/preferences/search?{params}", access_token=access_token)
-
-    def get_pos_checkout_preference(self, *, preference_id: str, access_token: str) -> dict[str, Any]:
-        return self._request("GET", f"/checkout/preferences/{quote(preference_id, safe='')}", access_token=access_token)
 
     def create_ai_order_checkout_preference(self, *, title: str, items: list[dict[str, Any]], amount: float, currency: str, external_reference: str, company_id: int, user_id: int, quote_id: int, conversation_id: int, return_url: str, access_token: str | None = None) -> dict[str, Any]:
         if amount <= 0 or not items:
