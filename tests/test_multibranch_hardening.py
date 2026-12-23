@@ -181,6 +181,7 @@ def test_explicit_company_branch_resolution_rejects_branch_from_another_tenant(a
     from flask_login import login_user
     from stockarmobile.branch_context import (
         SESSION_KEY,
+        get_active_branch_id,
         get_active_branch_id_for_company,
     )
 
@@ -208,6 +209,10 @@ def test_explicit_company_branch_resolution_rejects_branch_from_another_tenant(a
             assert resolved_a in {central_a.id, north_a.id}
             assert resolved_a != north_b.id
             assert resolved_a == central_a.id
+
+            # Existing SuperAdmin callers keep the legacy active-company
+            # branch resolution; explicit cross-company flows use the helper.
+            assert get_active_branch_id() == central_a.id
 
         db.session.rollback()
 
