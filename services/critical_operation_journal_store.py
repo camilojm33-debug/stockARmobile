@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 
 
 class CriticalJournalUnavailable(RuntimeError):
@@ -16,9 +16,33 @@ class CriticalJournalUnavailable(RuntimeError):
 
 
 class CriticalOperationJournalStore:
+    @staticmethod
+    def _endpoint_identity(database_url: str | None) -> tuple[str, str, int | str] | None:
+        if not database_url:
+            return None
+        try:
+            parsed = make_url(database_url)
+            backend = parsed.get_backend_name()
+            if backend == "sqlite":
+                return (backend, "", parsed.database or "")
+            if not parsed.host:
+                return None
+            default_port = {"postgresql": 5432, "mysql": 3306, "mariadb": 3306}.get(backend)
+            return (backend, parsed.host.lower(), parsed.port or default_port or 0)
+        except Exception:
+            return None
+
+    @classmethod
+    def _is_independent_endpoint(cls, journal_url: str | None, app_url: str | None) -> bool:
+        journal_endpoint = cls._endpoint_identity(journal_url)
+        app_endpoint = cls._endpoint_identity(app_url)
+        # Production requires a distinct database service endpoint, not merely
+        # another database/schema on the same PostgreSQL server.
+        return journal_endpoint is not None and app_endpoint is not None and journal_endpoint != app_endpoint
+
     def __init__(self, app_database_url: str | None = None, fallback_db: Any | None = None) -> None:
         configured = (os.getenv("CRITICAL_JOURNAL_DATABASE_URL") or "").strip()
-        self._independent = bool(configured)
+        self._independent = self._is_independent_endpoint(configured, app_database_url)
         self._fallback_db = fallback_db if not configured else None
         url = configured or app_database_url
         self._engine: Engine | None = None if self._fallback_db is not None else (
@@ -45,7 +69,11 @@ class CriticalOperationJournalStore:
     def uses_fallback(self) -> bool:
         return self._uses_fallback()
 
-    def require_available(self) -> None:
+    def require_available(self, *, require_independent: bool = False) -> None:
+        if require_independent and not self._independent:
+            raise CriticalJournalUnavailable(
+                "El journal crítico debe usar un servicio de base de datos independiente del comercial."
+            )
         if self._uses_fallback():
             self._fallback_db.session.execute(text("SELECT 1"))
             return
