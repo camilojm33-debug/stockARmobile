@@ -465,3 +465,26 @@ def test_confirmed_journal_is_never_downgraded_by_stale_local_state(app, qr_case
     assert journal["state"] == "confirmed"
     assert journal["external_created"] is True
     assert journal["external_id"] == payment.preference_id
+
+
+def test_critical_journal_schema_verification_rejects_incomplete_table(monkeypatch):
+    from services.critical_operation_journal_store import (
+        CriticalJournalUnavailable,
+        CriticalOperationJournalStore,
+    )
+
+    monkeypatch.delenv("CRITICAL_JOURNAL_DATABASE_URL", raising=False)
+    store = CriticalOperationJournalStore(app_database_url="sqlite:///:memory:")
+    try:
+        store.ensure_schema()
+        store.verify_schema()
+        with store._engine.begin() as connection:
+            connection.execute(text("DROP TABLE critical_operation_journal"))
+            connection.execute(text(
+                "CREATE TABLE critical_operation_journal (id INTEGER PRIMARY KEY)"
+            ))
+        with pytest.raises(CriticalJournalUnavailable, match="incompleto"):
+            store.verify_schema()
+    finally:
+        if store._engine is not None:
+            store._engine.dispose()
