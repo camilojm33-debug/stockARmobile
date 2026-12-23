@@ -137,6 +137,8 @@ jobs:
       # fiscal revisions. Static single-head validation runs in the CI job above.
       # Full PostgreSQL migration validation waits for an approved sanitized
       # snapshot at 20261215_04_fiscal_preflight.
+      - name: Validate additive idempotency migrations on isolated PostgreSQL schema
+        run: python scripts/validate_idempotency_migrations.py
       - name: Create independent critical journal schema
         run: python scripts/migrate_critical_operation_journal.py
       - name: Run independent critical journal regressions
