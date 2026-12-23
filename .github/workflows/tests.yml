@@ -39,4 +39,11 @@ jobs:
           pytest -q
           tests/test_company_memberships.py::test_authenticated_user_can_switch_tenant_without_rewriting_primary_identity
           tests/test_company_memberships.py::test_user_without_active_membership_can_only_accept_new_company_invitation
-      - run: pytest -q
+      # These tests invoke protected fiscal migration.upgrade() functions directly.
+      # Keep them out of routine CI until an approved sanitized fiscal snapshot
+      # and explicit authorization are available.
+      - run: >-
+          pytest -q
+          --ignore=tests/fiscal/test_fiscal_attempt_history_migration.py
+          --ignore=tests/fiscal/test_fiscal_dual_connections_migration.py
+          --ignore=tests/fiscal/test_fiscal_history_guards_migration.py
