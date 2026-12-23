@@ -27,7 +27,12 @@ def main() -> int:
         )
         return 2
     try:
-        store = CriticalOperationJournalStore(app_database_url=None)
+        commercial_url = (os.getenv("DATABASE_URL") or "").strip()
+        if not commercial_url:
+            print("BLOCKED: configure DATABASE_URL to verify journal isolation.", file=sys.stderr)
+            return 2
+        store = CriticalOperationJournalStore(app_database_url=commercial_url)
+        store.require_available(require_independent=True)
         store.ensure_schema()
         store.verify_schema()
     except CriticalJournalUnavailable as exc:
