@@ -4,8 +4,9 @@ import csv
 import base64
 import hashlib
 import json
+import re
 import traceback
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import datetime
 from io import BytesIO, StringIO
 
@@ -391,6 +392,232 @@ def _set_pos_qr_draft(value):
     session.modified = True
 
 
+def _pos_qr_request_result(operation, company_id, user_id, branch_id, payload_hash):
+    from app import Payment
+
+    if (
+        operation.company_id != company_id
+        or operation.user_id != user_id
+        or operation.branch_id != branch_id
+        or operation.payload_hash != payload_hash
+    ):
+        return _api_error("La clave QR corresponde a otro contenido o identidad.", status=409)
+    payment = Payment.query.filter_by(
+        id=operation.payment_id, company_id=company_id, user_id=user_id,
+        external_reference=operation.external_reference, provider="mercadopago_pos",
+    ).first()
+    if payment is None:
+        return _api_error("El registro QR no coincide con el pago. Requiere revisión manual.", status=409)
+    if not _pos_qr_payment_matches(operation, payment):
+        return _api_error("El contenido del pago QR no coincide. Requiere revisión manual.", status=409)
+    if operation.state == "confirmed" and operation.response_json:
+        try:
+            result = json.loads(operation.response_json)
+        except (TypeError, ValueError):
+            return _api_error("El resultado QR no es válido. Requiere revisión manual.", status=409)
+        if (
+            not isinstance(result, dict)
+            or result.get("payment_id") != payment.id
+            or not payment.preference_id
+            or result.get("preference_id") != payment.preference_id
+        ):
+            return _api_error("El resultado QR no coincide con el pago. Requiere revisión manual.", status=409)
+        _sync_pos_qr_critical_journal(
+            operation,
+            state="confirmed",
+            external_id=payment.preference_id,
+            external_created=True,
+            audit_event="confirmed_result_replayed",
+        )
+        from app import db
+        db.session.commit()
+        return jsonify(result)
+    _sync_pos_qr_critical_journal(
+        operation,
+        state="uncertain",
+        external_created=False,
+        audit_event="uncertain_result_replayed",
+    )
+    from app import db
+    db.session.commit()
+    return _api_error(
+        "Cobro QR en verificación. No generes otro; consultá su resultado.",
+        status=409, code="pos_qr_verification_required",
+    )
+
+
+def _sync_pos_qr_critical_journal(operation, *, state, external_id=None, external_created=None, audit_event=None):
+    import app as stock_app
+    store = stock_app.critical_journal_store
+    if (
+        stock_app.app.config.get("IS_PRODUCTION_ENV")
+        and not store.is_independent
+        and not store.uses_fallback
+    ):
+        from services.critical_operation_journal_store import CriticalJournalUnavailable
+        raise CriticalJournalUnavailable(
+            "Journal independiente no disponible. Operación crítica bloqueada."
+        )
+    store.reserve(
+        operation_type="pos_qr",
+        request_key=operation.request_key,
+        company_id=int(operation.company_id),
+        user_id=int(operation.user_id),
+        branch_id=int(operation.branch_id),
+        payload_hash=operation.payload_hash,
+        external_reference=operation.external_reference,
+        external_id=external_id,
+        local_record_id=operation.payment_id,
+        state=state,
+        external_call_count=1,
+        external_created=bool(external_created),
+        payload_json=operation.expected_json,
+        audit_event=audit_event or state,
+    )
+    store.update(
+        operation_type="pos_qr",
+        request_key=operation.request_key,
+        company_id=int(operation.company_id),
+        state=state,
+        external_reference=operation.external_reference,
+        external_id=external_id,
+        local_record_id=operation.payment_id,
+        external_call_count=1,
+        external_created=bool(external_created),
+        payload_json=operation.expected_json,
+        audit_event=audit_event or state,
+    )
+
+
+def _pos_qr_payment_matches(operation, payment):
+    try:
+        expected = json.loads(operation.expected_json)
+        snapshot = json.loads(payment.payload_json)["snapshot"]
+        snapshot_hash = hashlib.sha256(
+            json.dumps(snapshot, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        return (
+            snapshot_hash == expected["snapshot_hash"]
+            and Decimal(str(payment.amount)) == Decimal(expected["amount"])
+            and payment.currency == expected["currency"]
+            and snapshot["branch_id"] == operation.branch_id
+        )
+    except (TypeError, ValueError, KeyError, InvalidOperation):
+        return False
+
+
+def _pos_qr_verified_preference(preference, operation, payment):
+    expected = json.loads(operation.expected_json)
+    items = preference.get("items")
+    metadata = preference.get("metadata")
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(metadata, dict):
+        return False
+    item = items[0]
+    if not isinstance(item, dict):
+        return False
+    try:
+        amount_matches = Decimal(str(item.get("unit_price"))) == Decimal(str(payment.amount))
+        quantity_matches = Decimal(str(item.get("quantity"))) == 1
+    except (InvalidOperation, TypeError, ValueError):
+        return False
+    return (
+        str(preference.get("id") or "") != ""
+        and str(preference.get("collector_id") or "") == operation.collector_id
+        and preference.get("external_reference") == operation.external_reference
+        and item.get("id") == operation.external_reference
+        and item.get("title") == expected["title"]
+        and item.get("description") == "Cobro QR Mercado Pago desde POS"
+        and item.get("currency_id") == payment.currency
+        and amount_matches and quantity_matches
+        and all(str(metadata.get(key) or "") == str(value or "") for key, value in expected["metadata"].items())
+    )
+
+
+@bp.post("/api/mp-qr/verify")
+@tenant_required
+def api_mp_qr_verify():
+    from app import Payment, PosQrCreationRequest, db
+    from stockarmobile.branch_context import get_active_branch_id
+
+    if (request.headers.get("X-Cart-Tenant") or "").strip() != _cart_tenant_key():
+        return _api_error("Carrito fuera de contexto de empresa o usuario.", status=409)
+    key = str((request.get_json(silent=True) or {}).get("request_key") or "")
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key):
+        return _api_error("Identificador QR inválido.", status=400)
+    branch_id = get_active_branch_id()
+    operation = PosQrCreationRequest.query.filter_by(
+        request_key=key, company_id=current_user.company_id, user_id=current_user.id,
+        branch_id=branch_id,
+    ).first()
+    if operation is None:
+        return _api_error("No se encontró el cobro. Su ausencia no confirma que no exista externamente; requiere revisión.", status=409)
+    payment = Payment.query.filter_by(
+        id=operation.payment_id, company_id=operation.company_id, user_id=operation.user_id,
+        external_reference=operation.external_reference, provider="mercadopago_pos",
+    ).first()
+    if payment is None:
+        return _api_error("El pago local no coincide. Requiere revisión manual.", status=409)
+    if not _pos_qr_payment_matches(operation, payment):
+        return _api_error("El contenido del pago QR no coincide. Requiere revisión manual.", status=409)
+    if operation.state == "confirmed" and operation.response_json:
+        return _pos_qr_request_result(operation, operation.company_id, operation.user_id, operation.branch_id, operation.payload_hash)
+    try:
+        oauth = MercadoPagoOAuthService()
+        connection = oauth.get_connection(company_id=operation.company_id)
+        if str(getattr(connection, "mp_user_id", "") or "") != operation.collector_id:
+            return _api_error("La cuenta de Mercado Pago cambió. Requiere revisión manual.", status=409)
+        token = oauth.ensure_access_token(company_id=operation.company_id)
+        service = MercadoPagoService()
+        search = service.search_pos_checkout_preferences(
+            external_reference=operation.external_reference, access_token=token,
+        )
+        elements = search.get("elements")
+        if search.get("total") != 1 or not isinstance(elements, list) or len(elements) != 1:
+            return _api_error("Resultado QR no concluyente. Requiere revisión manual.", status=409,
+                              code="pos_qr_verification_required")
+        found = elements[0]
+        if not isinstance(found, dict) or found.get("external_reference") != operation.external_reference or not found.get("id"):
+            return _api_error("La preferencia encontrada no coincide. Requiere revisión manual.", status=409)
+        preference = service.get_pos_checkout_preference(preference_id=str(found["id"]), access_token=token)
+        if str(preference.get("id") or "") != str(found["id"]) or not _pos_qr_verified_preference(preference, operation, payment):
+            return _api_error("La preferencia encontrada no coincide. Requiere revisión manual.", status=409)
+        checkout_url = preference.get("init_point") or preference.get("sandbox_init_point") or ""
+        if not checkout_url:
+            return _api_error("La preferencia no contiene una URL verificable.", status=409)
+        operation = PosQrCreationRequest.query.filter_by(id=operation.id).with_for_update().populate_existing().one()
+        db.session.refresh(payment)
+        if operation.state == "confirmed":
+            if payment.preference_id != str(preference["id"]):
+                return _api_error("Preferencias QR inconsistentes. Requiere revisión manual.", status=409)
+            return _pos_qr_request_result(operation, operation.company_id, operation.user_id, operation.branch_id, operation.payload_hash)
+        payment.preference_id = str(preference["id"])
+        payment.reference = f"pos_draft:{payment.id}"
+        result = {
+            "success": True, "status": "recovered", "payment_id": payment.id,
+            "preference_id": payment.preference_id,
+            "status_url": url_for("sales.api_mp_qr_status", draft_id=payment.id),
+            "finalize_url": url_for("sales.api_mp_qr_finalize", draft_id=payment.id),
+            "checkout_url": checkout_url, "qr_data_uri": _qr_data_uri(checkout_url),
+            "total": float(payment.amount), "currency": payment.currency,
+            "status_label": "Pendiente de aprobación",
+        }
+        operation.state = "confirmed"
+        operation.response_json = json.dumps(result, ensure_ascii=False)
+        _sync_pos_qr_critical_journal(
+            operation,
+            state="confirmed",
+            external_id=preference["id"],
+            external_created=True,
+            audit_event="external_preference_reconciled",
+        )
+        db.session.commit()
+        return jsonify(result)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("No se pudo verificar la preferencia QR existente.")
+        return _api_error("No se pudo verificar el cobro. No generes otro; requiere revisión.", status=503)
+
+
 def _extract_pos_ids_from_debug_response(debug_payload):
     if not isinstance(debug_payload, dict):
         return []
@@ -616,6 +843,7 @@ def index():
         mp_connection_summary=mp_connection_summary,
         cash_session_open=cash_session_open,
         current_cash_session=current_cash_session,
+        pos_qr_branch_id=getattr(current_cash_session, "branch_id", None) or branch_id,
         active_branch=active_branch,
         pos_user_name=getattr(current_user, "username", ""),
         quote_cart_prefill=quote_cart_prefill,
@@ -1175,7 +1403,7 @@ def api_mp_qr_points():
 @tenant_required
 def api_mp_qr_create():
     _mp_qr_trace_enter("sales.api_mp_qr_create")
-    from app import Client, Payment, db, scope_query_to_company
+    from app import Client, Payment, PosQrCreationRequest, db, scope_query_to_company
     from services.payment_flow import expire_stale_pos_drafts
 
     payload = request.get_json(silent=True) or {}
@@ -1246,6 +1474,15 @@ def api_mp_qr_create():
         or active_branch_id
         or get_default_branch_id(company_id)
     )
+    request_key = (request.headers.get("X-Pos-Request-Id") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", request_key) or not qr_branch_id:
+        return _api_error("Actualizá el formulario QR y verificá la sucursal antes de continuar.", status=409)
+    payload_hash = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    existing_operation = PosQrCreationRequest.query.filter_by(request_key=request_key).first()
+    if existing_operation:
+        return _pos_qr_request_result(existing_operation, company_id, user_id, int(qr_branch_id), payload_hash)
 
     try:
         selected_client = None
@@ -1299,26 +1536,6 @@ def api_mp_qr_create():
             cash_session_id=getattr(open_session, "id", None),
         )
 
-        existing_draft = _get_pos_qr_draft()
-        if (
-            existing_draft
-            and existing_draft.get("cart_hash") == snapshot["cart_hash"]
-            and int(existing_draft.get("branch_id") or 0) == int(qr_branch_id or 0)
-        ):
-            draft_payment = Payment.query.filter_by(id=int(existing_draft.get("payment_db_id") or 0), company_id=company_id).first()
-            if draft_payment and (draft_payment.status or "").lower() == "pending":
-                return jsonify({
-                    "status": "reused",
-                    "payment_id": draft_payment.id,
-                    "status_url": url_for("sales.api_mp_qr_status", draft_id=draft_payment.id),
-                    "finalize_url": url_for("sales.api_mp_qr_finalize", draft_id=draft_payment.id),
-                    "total": float(draft_payment.amount or final_total),
-                    "currency": draft_payment.currency or currency,
-                    "checkout_url": existing_draft.get("checkout_url") or "",
-                    "qr_data_uri": existing_draft.get("qr_data_uri") or "",
-                    "status_label": "Pendiente de aprobación",
-                })
-
         draft_payment = Payment(
             payment_id=None,
             preference_id="",
@@ -1346,6 +1563,9 @@ def api_mp_qr_create():
         oauth_service = MercadoPagoOAuthService()
         connection = oauth_service.get_connection(company_id=company_id)
         collector_id = str(getattr(connection, "mp_user_id", "") or "").strip() or None
+        if not collector_id:
+            db.session.rollback()
+            return _api_error("No se pudo verificar la cuenta de Mercado Pago vinculada.", status=409)
         try:
             access_token = oauth_service.ensure_access_token(company_id=company_id)
         except Exception as exc:
@@ -1412,6 +1632,47 @@ def api_mp_qr_create():
             db.session.rollback()
             return _api_error("El QR/POS seleccionado no pertenece a la cuenta conectada.", status=400)
 
+        metadata = {
+            "draft_payment_id": draft_payment.id,
+            "cart_hash": snapshot["cart_hash"],
+            "total_amount": float(final_total),
+            "branch_id": qr_branch_id,
+            "cash_session_id": getattr(open_session, "id", None),
+            "pos_id": selected_pos_id or None,
+            "qr_id": selected_qr_id or None,
+            "collector_id": collector_id,
+        }
+        draft_payment.external_reference = external_reference
+        operation = PosQrCreationRequest(
+            request_key=request_key, company_id=company_id, user_id=user_id,
+            branch_id=int(qr_branch_id), payload_hash=payload_hash,
+            payment_id=draft_payment.id, external_reference=external_reference,
+            collector_id=collector_id, state="processing",
+            expected_json=json.dumps({
+                "title": description,
+                "amount": str(final_total), "currency": currency,
+                "snapshot_hash": hashlib.sha256(
+                    json.dumps(snapshot, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                ).hexdigest(),
+                "metadata": {"flow": "pos_sale", "company_id": company_id,
+                             "user_id": user_id, **metadata},
+            }, ensure_ascii=False),
+        )
+        db.session.add(operation)
+        _sync_pos_qr_critical_journal(
+            operation,
+            state="processing",
+            audit_event="external_creation_started",
+        )
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            existing_operation = PosQrCreationRequest.query.filter_by(request_key=request_key).first()
+            if existing_operation is None:
+                raise
+            return _pos_qr_request_result(existing_operation, company_id, user_id, int(qr_branch_id), payload_hash)
+
         current_app.logger.info(
             "MP QR create request to MP: company_id=%s user_id=%s pos_id=%s qr_id=%s collector_id=%s external_reference=%s amount=%s description=%s",
             company_id,
@@ -1433,20 +1694,22 @@ def api_mp_qr_create():
                 company_id=company_id,
                 user_id=current_user.id,
                 access_token=access_token,
-                metadata={
-                    "draft_payment_id": draft_payment.id,
-                    "cart_hash": snapshot["cart_hash"],
-                    "total_amount": float(final_total),
-                    "branch_id": qr_branch_id,
-                    "cash_session_id": getattr(open_session, "id", None),
-                    "pos_id": selected_pos_id or None,
-                    "qr_id": selected_qr_id or None,
-                    "collector_id": collector_id,
-                },
+                metadata=metadata,
             )
+            if not preference.get("id") or not (preference.get("init_point") or preference.get("sandbox_init_point")):
+                raise ValueError("Mercado Pago no devolvió una preferencia completa.")
         except Exception as exc:
-            tb = traceback.format_exc()
             db.session.rollback()
+            operation = PosQrCreationRequest.query.filter_by(request_key=request_key).with_for_update().first()
+            if operation and operation.state == "processing":
+                operation.state = "uncertain"
+                _sync_pos_qr_critical_journal(
+                    operation,
+                    state="uncertain",
+                    external_created=False,
+                    audit_event="external_response_lost",
+                )
+                db.session.commit()
             current_app.logger.error(
                 "MP QR create failed at MP call: company_id=%s user_id=%s pos_id=%s qr_id=%s collector_id=%s external_reference=%s amount=%s",
                 company_id,
@@ -1465,30 +1728,22 @@ def api_mp_qr_create():
                 user_id,
                 collector_id,
                 external_reference,
-                float(amount),
+                float(final_total),
                 selected_pos_id,
             )
-            return _api_exception(
-                "No se pudo generar el QR de Mercado Pago",
-                exc,
-                400,
-                company_id=company_id,
-                user_id=user_id,
-                collector_id=collector_id,
-                external_reference=external_reference,
-                amount=float(amount),
-                pos_id=selected_pos_id,
-                qr_id=selected_qr_id,
+            return _api_error(
+                "Cobro QR en verificación. No generes otro; consultá su resultado.",
+                status=409, code="pos_qr_verification_required",
             )
+        operation = PosQrCreationRequest.query.filter_by(request_key=request_key).with_for_update().populate_existing().one()
+        db.session.refresh(draft_payment)
+        if operation.state == "confirmed":
+            if str(draft_payment.preference_id or "") != str(preference["id"]):
+                return _api_error("Preferencias QR inconsistentes. Requiere revisión manual.", status=409)
+            return _pos_qr_request_result(operation, company_id, user_id, int(qr_branch_id), payload_hash)
         draft_payment.preference_id = preference.get("id")
         draft_payment.external_reference = external_reference
         draft_payment.reference = f"pos_draft:{draft_payment.id}"
-        try:
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
-            raise
-
         checkout_url = preference.get("init_point") or preference.get("sandbox_init_point") or ""
         qr_preview = {
             "qr_data_uri": _qr_data_uri(checkout_url) if checkout_url else "",
@@ -1502,10 +1757,11 @@ def api_mp_qr_create():
             "branch_id": qr_branch_id,
             "cash_session_id": getattr(open_session, "id", None),
         })
-        return jsonify({
+        result = {
             "success": True,
             "status": "created",
             "payment_id": draft_payment.id,
+            "preference_id": draft_payment.preference_id,
             "status_url": url_for("sales.api_mp_qr_status", draft_id=draft_payment.id),
             "finalize_url": url_for("sales.api_mp_qr_finalize", draft_id=draft_payment.id),
             "checkout_url": checkout_url,
@@ -1519,7 +1775,18 @@ def api_mp_qr_create():
                 "pos_count": (pos_debug or {}).get("pos_count"),
                 "response": (pos_debug or {}).get("response"),
             },
-        })
+        }
+        operation.state = "confirmed"
+        operation.response_json = json.dumps(result, ensure_ascii=False)
+        _sync_pos_qr_critical_journal(
+            operation,
+            state="confirmed",
+            external_id=preference.get("id"),
+            external_created=True,
+            audit_event="external_preference_confirmed",
+        )
+        db.session.commit()
+        return jsonify(result)
     except Exception as exc:
         db.session.rollback()
         current_app.logger.error("Error creando QR Mercado Pago POS", exc_info=True)
