@@ -2,6 +2,8 @@
 
 import secrets
 import re
+import hashlib
+import json
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 from app import tenant_required
@@ -69,6 +71,72 @@ def _coerce_payload():
     if isinstance(payload, dict):
         return payload
     return request.form
+
+
+def _offline_client_request_context():
+    """Validate and hash a client-create request that may be replayed by the PWA."""
+    request_key = str(request.headers.get("X-Offline-Request-Id") or "").strip()
+    if not request_key:
+        return None, None
+    if request.path not in {"/clientes/add", "/clientes/post"}:
+        return None, (jsonify({"error": "El identificador offline no corresponde al alta de un cliente."}), 409)
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", request_key):
+        return None, (jsonify({"error": "Identificador offline de cliente inválido."}), 400)
+
+    from stockarmobile.branch_context import get_active_branch_id
+
+    company_id = int(getattr(current_user, "company_id", 0) or 0)
+    user_id = int(getattr(current_user, "id", 0) or 0)
+    branch_id = get_active_branch_id()
+    expected_identity = {
+        "X-Offline-User-Id": str(user_id),
+        "X-Offline-Company-Id": str(company_id),
+        "X-Offline-Branch-Id": str(branch_id or ""),
+    }
+    if company_id <= 0 or user_id <= 0 or any(
+        name not in request.headers or request.headers.get(name) != value
+        for name, value in expected_identity.items()
+    ):
+        return None, (
+            jsonify({
+                "error": "La identidad o sucursal de la solicitud offline cambió. Actualizá la página antes de reintentar.",
+                "code": "offline_client_identity_mismatch",
+            }),
+            409,
+        )
+
+    ignored_fields = {"csrf_token", "offline_uuid"}
+    fields = [
+        [name, request.form.getlist(name)]
+        for name in sorted(set(request.form.keys()) - ignored_fields)
+    ]
+    scope = [str(company_id), str(user_id), str(branch_id or ""), "POST", "/clientes/create"]
+    serialized = json.dumps([scope, fields], ensure_ascii=False, separators=(",", ":"))
+    return {
+        "request_key": request_key,
+        "company_id": company_id,
+        "user_id": user_id,
+        "branch_id": branch_id,
+        "payload_hash": hashlib.sha256(serialized.encode("utf-8")).hexdigest(),
+    }, None
+
+
+def _offline_client_record_response(record, context):
+    if (
+        int(record.company_id) != int(context["company_id"])
+        or int(record.user_id) != int(context["user_id"])
+        or (int(record.branch_id or 0) != int(context["branch_id"] or 0))
+        or str(record.payload_hash or "") != str(context["payload_hash"])
+    ):
+        return jsonify({
+            "error": "El identificador offline ya está asociado a otro contenido o contexto.",
+            "code": "offline_client_request_conflict",
+        }), 409
+    return jsonify({
+        "success": True,
+        "redirect_url": record.response_location,
+        "client_creation_confirmed": True,
+    }), 200
 
 
 def _price_lists_for_form(client=None):
