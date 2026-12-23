@@ -34,6 +34,17 @@ def test_journal_requires_configuration_and_independent_endpoint(monkeypatch):
             same_service._engine.dispose()
 
 
+def test_journal_normalizes_postgres_url_aliases_before_endpoint_comparison():
+    assert CriticalOperationJournalStore._is_independent_endpoint(
+        "postgresql+psycopg://journal:test@same-db.internal:5432/journal",
+        "postgres://app:test@same-db.internal:5432/commercial",
+    ) is False
+    assert CriticalOperationJournalStore._is_independent_endpoint(
+        "postgres://journal:test@journal-db.internal:5432/journal",
+        "postgresql://app:test@commercial-db.internal:5432/commercial",
+    ) is True
+
+
 def test_journal_accepts_distinct_database_services(monkeypatch):
     monkeypatch.setenv(
         "CRITICAL_JOURNAL_DATABASE_URL",
