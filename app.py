@@ -1159,28 +1159,6 @@ class PurchaseCreationRequest(db.Model):
     response_location = db.Column(db.String(512), nullable=False)
 
 
-class PosQrCreationRequest(db.Model):
-    __tablename__ = "pos_qr_creation_requests"
-    __table_args__ = (
-        UniqueConstraint("request_key", name="uq_pos_qr_creation_request_key"),
-    )
-
-    id = db.Column(db.Integer, primary_key=True)
-    request_key = db.Column(db.String(128), nullable=False)
-    company_id = db.Column(db.Integer, nullable=False)
-    user_id = db.Column(db.Integer, nullable=False)
-    branch_id = db.Column(db.Integer, nullable=False)
-    payload_hash = db.Column(db.String(64), nullable=False)
-    payment_id = db.Column(db.Integer, nullable=False)
-    external_reference = db.Column(db.String(255), nullable=False)
-    collector_id = db.Column(db.String(120), nullable=False)
-    state = db.Column(db.String(20), nullable=False)
-    expected_json = db.Column(db.Text, nullable=False)
-    response_json = db.Column(db.Text)
-
-
-
-
 class WhatsAppConsentEvent(db.Model):
     __tablename__ = "whatsapp_consent_events"
 
