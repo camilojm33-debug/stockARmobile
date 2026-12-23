@@ -23,7 +23,7 @@ from flask_migrate import stamp, upgrade
 
 BASE_REVISION = "20261024_01_release_readiness"
 LEGACY_MULTIBRANCH_REVISION = "20261101_01_multibranch"
-HEAD_REVISION = "20261220_03_pos_qr_creation"
+HEAD_REVISION = "20261220_02_purchase_creation"
 
 
 _VALIDATION_STARTED_AT = time.monotonic()
@@ -214,7 +214,7 @@ def main() -> None:
                 },
             )
 
-        _progress(f"Applying all pending migrations through idempotency and QR revision {HEAD_REVISION}")
+        _progress(f"Applying all pending migrations through offline and purchase idempotency revisions {HEAD_REVISION}")
         upgrade(directory="migrations", revision="head")
         _progress("Alembic upgrade returned successfully")
         db.session.remove()
@@ -307,7 +307,6 @@ def main() -> None:
         required_idempotency_tables = {
             "offline_client_creations",
             "purchase_creation_requests",
-            "pos_qr_creation_requests",
         }
         present_tables = set(inspector.get_table_names())
         missing = required_idempotency_tables - present_tables
