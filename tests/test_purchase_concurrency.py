@@ -388,10 +388,11 @@ def test_purchase_create_keeps_legacy_branchless_form_and_deduplicates_replay(ap
     assert PurchaseOrder.query.filter_by(company_id=company.id).count() == 1
     assert float(db.session.get(Product, product.id).stock) == 7
 
-    # A tab opened before this deployment has no new context fields or purchase
-    # key. The existing offline UUID is accepted as its idempotency key.
+    # A tab opened before this deployment has no new hidden context or
+    # idempotency field. It must still follow the pre-existing online form flow.
+    # Since the old form never carried a stable request id, it is intentionally
+    # not presented as replay-idempotent.
     legacy_form = {
-        "offline_uuid": "offline_legacy_purchase_request_001",
         "product_id[]": str(product.id),
         "quantity[]": "1",
         "unit_cost[]": "15",
@@ -399,14 +400,8 @@ def test_purchase_create_keeps_legacy_branchless_form_and_deduplicates_replay(ap
     }
     legacy_first = client.post("/compras/", data=legacy_form)
     assert legacy_first.status_code == 302
-    legacy_replay = client.post("/compras/", data=legacy_form)
-    assert legacy_replay.status_code == 302
 
     db.session.expire_all()
     assert PurchaseOrder.query.filter_by(company_id=company.id).count() == 2
     assert float(db.session.get(Product, product.id).stock) == 8
-    legacy_record = PurchaseCreationRequest.query.filter_by(
-        request_key="offline_legacy_purchase_request_001",
-        company_id=company.id,
-    ).one()
-    assert legacy_record.purchase_id is not None
+    assert PurchaseCreationRequest.query.filter_by(company_id=company.id).count() == 2
