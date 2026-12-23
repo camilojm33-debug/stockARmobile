@@ -371,12 +371,19 @@ def _rows_for(kind):
         return [["ID", "Nombre", "Email", "WhatsApp", "Saldo", "Credito"]] + [[c.id, c.name, c.email or "", c.whatsapp or "", c.balance or 0, c.credit_limit or 0] for c in _apply_report_tenant_scope(Client.query.order_by(Client.name), Client).all()], "clientes"
     if kind in {"productos", "stock"}:
         products = _apply_report_tenant_scope(Product.query.order_by(Product.name), Product).all()
-        from stockarmobile.branch_context import get_active_branch_id
+        from stockarmobile.branch_context import get_active_branch_id_for_company
         from app import BranchStock
-        branch_id = get_active_branch_id() if not _branch_scope_requested() else None
+        report_company_id = _selected_report_company_id()
+        branch_id = get_active_branch_id_for_company(report_company_id) if not _branch_scope_requested() else None
         stocks = {}
         if branch_id is not None:
-            stocks = {row.product_id: row for row in BranchStock.query.filter_by(company_id=getattr(current_user, "company_id", None), branch_id=branch_id).all()}
+            stocks = {
+                row.product_id: row
+                for row in BranchStock.query.filter_by(
+                    company_id=report_company_id,
+                    branch_id=branch_id,
+                ).all()
+            }
         def product_stock(product):
             return float(stocks[product.id].stock or 0) if branch_id is not None and product.id in stocks else (0.0 if branch_id is not None else float(product.stock or 0))
         if kind == "productos":
