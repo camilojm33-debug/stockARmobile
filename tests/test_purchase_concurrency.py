@@ -291,3 +291,75 @@ def test_ai_invoice_purchase_refreshes_locked_product_and_requires_sha256(app):
             )
         assert Product.query.filter_by(id=product_id).first().stock == 4
         db.session.rollback()
+
+
+
+def test_purchase_create_keeps_legacy_branchless_form_and_deduplicates_replay(app):
+    from app import (
+        Company,
+        Product,
+        PurchaseCreationRequest,
+        PurchaseOrder,
+        PurchaseItem,
+        User,
+        db,
+    )
+
+    company = Company(name="Purchase idempotency legacy", active=True)
+    db.session.add(company)
+    db.session.flush()
+    user = User(
+        username="purchase-idempotency-legacy",
+        email="purchase-idempotency-legacy@example.test",
+        password_hash="test-hash",
+        role="admin",
+        active=True,
+        company_id=company.id,
+    )
+    product = Product(
+        company_id=company.id,
+        barcode="PURCHASE-IDEMPOTENCY-001",
+        name="Producto compra",
+        stock=5,
+        cost_price=10,
+        price=20,
+        active=True,
+    )
+    db.session.add_all([user, product])
+    db.session.commit()
+
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = str(user.id)
+        session["_fresh"] = True
+
+    form_data = {
+        "purchase_user_id": str(user.id),
+        "purchase_company_id": str(company.id),
+        "purchase_branch_id": "",
+        "purchase_request_key": "legacy-purchase-request-001",
+        "product_id[]": str(product.id),
+        "quantity[]": "2",
+        "unit_cost[]": "12.50",
+        "note": "Compra de prueba",
+    }
+    first = client.post("/compras/", data=form_data)
+    assert first.status_code == 302
+
+    db.session.expire_all()
+    order = PurchaseOrder.query.filter_by(company_id=company.id).one()
+    assert order.branch_id is None
+    item = PurchaseItem.query.filter_by(purchase_order_id=order.id).one()
+    assert item.quantity == 2
+    assert float(item.unit_cost) == 12.5
+    assert float(db.session.get(Product, product.id).stock) == 7
+
+    replay = client.post("/compras/", data=form_data)
+    assert replay.status_code == 302
+    db.session.expire_all()
+    assert PurchaseOrder.query.filter_by(company_id=company.id).count() == 1
+    assert PurchaseItem.query.filter_by(purchase_order_id=order.id).count() == 1
+    assert PurchaseCreationRequest.query.filter_by(
+        request_key="legacy-purchase-request-001",
+        company_id=company.id,
+    ).one().purchase_id == order.id
