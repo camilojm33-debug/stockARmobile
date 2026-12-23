@@ -73,13 +73,23 @@ def _purchase_request_context(company_id):
     branch_id = get_active_branch_id_for_company(company_id)
     # A company with no branch records retains the legacy single-location flow.
     # When branches exist, get_active_branch_id_for_company enforces assignment.
-    if (
-        request.form.get("purchase_user_id") != str(current_user.id)
-        or request.form.get("purchase_company_id") != str(company_id)
-        or request.form.get("purchase_branch_id", "") != str(branch_id or "")
+    submitted_identity = (
+        request.form.get("purchase_user_id"),
+        request.form.get("purchase_company_id"),
+        request.form.get("purchase_branch_id"),
+    )
+    # Older already-open purchase forms did not carry these hidden fields.
+    # Validate them when present; otherwise derive the same context the legacy
+    # route used from the authenticated server-side session.
+    if any(value is not None for value in submitted_identity) and submitted_identity != (
+        str(current_user.id), str(company_id), str(branch_id or "")
     ):
         return None, (jsonify({"error": "La compra no corresponde al usuario, empresa o sucursal activos."}), 409)
-    key = request.form.get("purchase_request_key", "").strip()
+    key = (
+        request.form.get("purchase_request_key")
+        or request.form.get("offline_uuid")
+        or uuid.uuid4().hex
+    ).strip()
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key):
         return None, (jsonify({"error": "Identificador de compra inválido. Actualizá el formulario antes de enviar."}), 409)
     if request.files:
