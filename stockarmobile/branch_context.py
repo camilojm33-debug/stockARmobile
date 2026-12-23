@@ -74,8 +74,9 @@ def get_active_branch_id_for_company(company_id, *, require_feature=True):
 
 
 def get_active_branch_id(*, require_feature=True):
-    if getattr(current_user, "role", None) == "superadmin":
-        return None
+    # Preserve the legacy active-company branch behavior for existing callers.
+    # SuperAdmin flows that explicitly select a different company use
+    # get_active_branch_id_for_company(company_id) instead.
     return get_active_branch_id_for_company(
         getattr(current_user, "company_id", None),
         require_feature=require_feature,
