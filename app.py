@@ -3857,7 +3857,7 @@ def _search_identity_context():
 
 
 @app.route("/api/search")
-@login_required
+@tenant_required
 def api_search():
     context = _search_identity_context()
     valid_context = (
@@ -3892,7 +3892,7 @@ def api_search():
 
 
 @app.route("/api/offline/identity")
-@login_required
+@tenant_required
 def api_offline_identity():
     response = jsonify(_search_identity_context())
     response.headers["Cache-Control"] = "private, no-store"
