@@ -886,7 +886,25 @@ def test_exports_and_security_methods():
     assert client.get("/reportes/ventas.xlsx").status_code == 200
     assert client.get("/manifest.json").status_code == 200
     assert client.get("/service-worker.js").status_code == 200
-    assert client.get("/api/search?q=Yerba").status_code == 200
+    # Legacy clients without a tenant-bound nonce are rejected; the supported
+    # client first obtains the live identity and echoes the nonce.
+    assert client.get("/api/search?q=Yerba").status_code == 409
+    identity_response = client.get("/api/offline/identity")
+    assert identity_response.status_code == 200
+    identity = identity_response.get_json()
+    nonce = "a" * 32
+    search_response = client.get(
+        "/api/search?q=Yerba&_search_nonce=" + nonce,
+        headers={
+            "X-Search-Version": "20261221-sec001-2",
+            "X-Search-User": identity["userId"],
+            "X-Search-Company": identity["companyId"],
+            "X-Search-Branch": identity["branchId"],
+            "X-Search-Nonce": nonce,
+        },
+    )
+    assert search_response.status_code == 200
+    assert search_response.headers.get("X-Search-Nonce") == nonce
     assert client.get("/api/notifications").status_code == 200
     assert client.get("/ventas/api/recent").status_code == 200
     assert client.get("/productos/export.xlsx").status_code == 200
