@@ -25,6 +25,8 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+      - name: Install native image build dependencies
+        run: bash scripts/install_pillow_build_deps.sh
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
