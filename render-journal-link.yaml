@@ -6,8 +6,8 @@ services:
     branch: main
     region: oregon
     plan: starter
-    buildCommand: pip install -r requirements.txt
-    startCommand: python -m flask db upgrade && gunicorn wsgi:application
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
+    startCommand: python -m flask db upgrade && python scripts/migrate_critical_operation_journal.py && exec gunicorn --bind 0.0.0.0:${PORT:-10000} --timeout 120 wsgi:application
     healthCheckPath: /readyz
     disk:
       name: disk
