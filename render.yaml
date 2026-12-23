@@ -254,6 +254,10 @@ databases:
     user: stockarmobile
     ipAllowList: [] # Only internal Render network connections
   - name: stockarmobile-journal
-    databaseName: stockarmobile_critical_journal
-    user: stockarmobile_journal
+    plan: basic-256mb
+    region: oregon
+    postgresMajorVersion: "18"
+    diskSizeGB: 1
+    databaseName: stockarmobile_journal
+    user: stockarmobile_journal_user
     ipAllowList: [] # Only internal Render network connections
