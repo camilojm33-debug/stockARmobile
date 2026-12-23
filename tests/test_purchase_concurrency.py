@@ -333,6 +333,14 @@ def test_purchase_create_keeps_legacy_branchless_form_and_deduplicates_replay(ap
         session["_user_id"] = str(user.id)
         session["_fresh"] = True
 
+    page = client.get("/compras/")
+    assert page.status_code == 200
+    page_html = page.get_data(as_text=True)
+    assert 'name="purchase_user_id"' in page_html
+    assert 'name="purchase_company_id"' in page_html
+    assert 'name="purchase_branch_id"' in page_html
+    assert 'name="purchase_request_key"' in page_html
+
     form_data = {
         "purchase_user_id": str(user.id),
         "purchase_company_id": str(company.id),
