@@ -187,3 +187,15 @@ def test_online_client_form_keeps_the_legacy_redirect_flow(app):
             company_id=company.id, email="online-client@example.test"
         ).count() == 1
         assert OfflineClientCreation.query.filter_by(company_id=company.id).count() == 0
+
+
+def test_single_branch_tenant_exposes_resolved_default_branch_to_offline_client_forms(app):
+    company, branch, user = _setup_tenant(app)
+    client = app.test_client()
+    _login(client, user.id)
+
+    response = client.get("/clientes/")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert f'data-active-branch-id="{branch.id}"' in html
+    assert f'data-active-branch-id="{company.id}"' not in html
