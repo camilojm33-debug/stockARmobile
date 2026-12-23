@@ -386,6 +386,39 @@ def index():
         existing = PurchaseCreationRequest.query.filter_by(request_key=request_key).first()
         if existing:
             return _purchase_request_result(existing, company_id, branch_id, payload_hash)
+
+        # The independent journal survives a commercial database restore. If
+        # its durable reservation exists while the local row is absent, do not
+        # create another purchase or add stock a second time.
+        try:
+            from app import critical_journal_store
+            journal_record = critical_journal_store.get(
+                operation_type="purchase",
+                request_key=request_key,
+                company_id=int(company_id),
+            )
+        except Exception:
+            current_app.logger.exception("No se pudo verificar el journal antes de crear la compra.")
+            return jsonify({
+                "error": "No se pudo verificar el historial de compras. No repitas la operación; requiere revisión.",
+                "code": "purchase_journal_unavailable",
+            }), 503
+        if journal_record is not None:
+            identity_matches = (
+                int(journal_record.get("user_id") or 0) == int(current_user.id)
+                and int(journal_record.get("branch_id") or 0) == int(branch_id or 0)
+                and str(journal_record.get("payload_hash") or "") == payload_hash
+            )
+            if not identity_matches:
+                return jsonify({
+                    "error": "El identificador de compra ya está reservado para otro contexto o contenido.",
+                    "code": "purchase_request_conflict",
+                }), 409
+            return jsonify({
+                "error": "Hay un registro durable de esta compra, pero falta su registro comercial. No se creó otra compra ni se modificó stock; requiere conciliación/restauración controlada.",
+                "code": "purchase_journal_recovery_required",
+            }), 409
+
         try:
             operation = PurchaseCreationRequest(
                 company_id=company_id,
