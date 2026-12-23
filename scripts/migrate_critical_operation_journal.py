@@ -29,6 +29,7 @@ def main() -> int:
     try:
         store = CriticalOperationJournalStore(app_database_url=None)
         store.ensure_schema()
+        store.verify_schema()
     except CriticalJournalUnavailable as exc:
         print(f"BLOCKED: {exc}", file=sys.stderr)
         return 3
