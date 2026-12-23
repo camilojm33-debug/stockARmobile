@@ -282,8 +282,7 @@ def test_test_database_safety_guard_runs_before_app_import():
 
 def test_superadmin_product_stock_report_uses_selected_company_branch(app, monkeypatch):
     from flask_login import login_user
-    from sqlalchemy import text
-    from app import Product
+    from app import BranchStock, Product
     import reports
 
     with app.app_context():
@@ -301,20 +300,14 @@ def test_superadmin_product_stock_report_uses_selected_company_branch(app, monke
         )
         db.session.add(product)
         db.session.flush()
-        db.session.execute(
-            text(
-                "INSERT INTO branch_stock "
-                "(company_id, branch_id, product_id, stock, min_stock, reserved_stock, updated_at) "
-                "VALUES (:company_id, :branch_id, :product_id, :stock, :min_stock, 0, CURRENT_TIMESTAMP)"
-            ),
-            {
-                "company_id": selected_company.id,
-                "branch_id": selected_branch.id,
-                "product_id": product.id,
-                "stock": 7,
-                "min_stock": 2,
-            },
-        )
+        db.session.add(BranchStock(
+            company_id=selected_company.id,
+            branch_id=selected_branch.id,
+            product_id=product.id,
+            stock=7,
+            min_stock=2,
+            reserved_stock=0,
+        ))
         db.session.commit()
 
         monkeypatch.setattr(reports, "_selected_report_company_id", lambda: selected_company.id)
