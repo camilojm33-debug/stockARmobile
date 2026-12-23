@@ -447,14 +447,15 @@ def test_confirmed_journal_is_never_downgraded_by_stale_local_state(app, qr_case
     db.session.commit()
 
     with app.test_request_context():
-        response = _pos_qr_request_result(
+        response, status = _pos_qr_request_result(
             operation,
             qr_case["company"],
             qr_case["user"],
             qr_case["branch"],
             operation.payload_hash,
         )
-        assert response.status_code == 409
+        assert status == 409
+        assert response.get_json()["code"] == "pos_qr_journal_conflict"
 
     db.session.expire_all()
     journal = critical_journal_store.get(
