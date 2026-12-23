@@ -18,7 +18,7 @@ def upgrade():
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("company_id", sa.Integer(), nullable=False),
         sa.Column("user_id", sa.Integer(), nullable=False),
-        sa.Column("branch_id", sa.Integer(), nullable=False),
+        sa.Column("branch_id", sa.Integer(), nullable=True),
         sa.Column("request_key", sa.String(128), nullable=False),
         sa.Column("payload_hash", sa.String(64), nullable=False),
         sa.Column("purchase_id", sa.Integer(), nullable=True),
