@@ -3337,12 +3337,18 @@ def inject_branch_switcher_context():
         from stockarmobile.branch_context import accessible_branches, get_active_branch_id, multibranch_enabled
         enabled = multibranch_enabled()
         choices = accessible_branches() if enabled else []
+        # Keep the UI switcher hidden when the plan does not enable multiple
+        # locations, but still expose the server-resolved default branch to the
+        # offline identity protocol. Single-branch tenants also need an exact
+        # branch identity when an offline client creation is replayed.
+        offline_branch_id = get_active_branch_id()
         return {"branch_switcher_enabled": bool(enabled and len(choices) > 1),
                 "branch_switcher_options": choices,
-                "active_branch_id": get_active_branch_id() if enabled else None}
+                "active_branch_id": offline_branch_id if enabled else None,
+                "offline_branch_id": offline_branch_id}
     except Exception:
         app.logger.exception("Could not prepare branch switcher context")
-        return {"branch_switcher_enabled": False, "branch_switcher_options": [], "active_branch_id": None}
+        return {"branch_switcher_enabled": False, "branch_switcher_options": [], "active_branch_id": None, "offline_branch_id": None}
 
 
 def _plan_feature_flags(plan):
