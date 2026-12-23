@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from datetime import timedelta
 
 from app import (
     Branch,
@@ -15,6 +16,7 @@ from app import (
     User,
     UserBranchAccess,
     db,
+    utcnow,
 )
 
 
@@ -43,7 +45,10 @@ def _search(client, term):
 
 
 def test_global_search_enforces_module_permission_tenant_branch_and_seller_scope(app):
-    company = Company(name="Search scope tenant", active=True)
+    company = Company(
+        name="Search scope tenant", active=True,
+        trial_ends_at=utcnow() + timedelta(days=10),
+    )
     other_company = Company(name="Search other tenant", active=True)
     db.session.add_all([company, other_company])
     db.session.flush()
@@ -205,6 +210,7 @@ def test_global_search_superadmin_fails_closed_without_an_active_tenant(app):
 
     client = app.test_client()
     _login(client, superadmin.id)
-    response = _search(client, "Producto tenant superadmin")
-    assert response.status_code == 200
-    assert response.get_json()["results"] == []
+    identity_response = client.get("/api/offline/identity")
+    search_response = client.get("/api/search?q=Producto%20tenant%20superadmin")
+    assert identity_response.status_code == 403
+    assert search_response.status_code == 403
