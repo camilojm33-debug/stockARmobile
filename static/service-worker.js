@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stockarmobile-pwa-v26-20261223-pos-qr-idempotency';
+const CACHE_NAME = 'stockarmobile-pwa-v26-20261223-security-isolation';
 const OFFLINE_FALLBACK = '/offline.html?v=20261220-sec001-1';
 const STATIC_ASSETS = [
   OFFLINE_FALLBACK,
@@ -6,7 +6,7 @@ const STATIC_ASSETS = [
   '/static/assets/css/styles.css',
   '/static/assets/css/landing.css?v=20260923',
   '/static/assets/css/landing-v3.css?v=20260923',
-  '/static/assets/js/cart-manager.js?v=20261223-pos-qr-idempotency',
+  '/static/assets/js/cart-manager.js?v=20261103-branch-aware-cart-scope',
   '/static/assets/js/branch-transfer-manager.js?v=20261109-branch-transfer-workspace',
   '/static/assets/js/landing.js',
   '/static/assets/js/edit-sale.js',
@@ -27,13 +27,13 @@ const API_CACHE_PREFIXES = ['/productos/api/products', '/clientes/api/clients', 
 const CHECKOUT_ONLINE_ONLY_PREFIXES = [
   '/ventas/checkout',
   '/ventas/api/checkout',
+  '/ventas/api/mp-qr/create',
+  '/ventas/api/mp-qr/finalize',
 ];
 const SYNCABLE_POST_PREFIXES = [
   '/ventas/edit/',
   '/ventas/delete/',
   '/ventas/view/',
-  '/ventas/api/mp-qr/create',
-  '/ventas/api/mp-qr/finalize',
   '/productos/add',
   '/productos/edit/',
   '/productos/delete/',
