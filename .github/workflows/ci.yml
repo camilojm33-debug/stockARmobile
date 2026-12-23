@@ -139,8 +139,8 @@ jobs:
       # snapshot at 20261215_04_fiscal_preflight.
       - name: Create independent critical journal schema
         run: python scripts/migrate_critical_operation_journal.py
-      - name: Run critical journal and QR recovery regressions
-        run: python -m pytest -q --tb=short tests/test_pos_qr_idempotency.py
+      - name: Run independent critical journal regressions
+        run: python -m pytest -q --tb=short tests/test_critical_operation_journal.py
       - name: Run PostgreSQL recovery and AI outbox regression tests
         run: >-
           pytest -q --tb=short
