@@ -372,6 +372,22 @@ def test_purchase_create_keeps_legacy_branchless_form_and_deduplicates_replay(ap
         company_id=company.id,
     ).one().purchase_id == order.id
 
+    # Simulate restoring an older commercial snapshot that lost the local
+    # idempotency row. The independent journal must still prevent a second
+    # purchase and a second stock increase.
+    request_record = PurchaseCreationRequest.query.filter_by(
+        request_key="legacy-purchase-request-001",
+        company_id=company.id,
+    ).one()
+    db.session.delete(request_record)
+    db.session.commit()
+    restored_replay = client.post("/compras/", data=form_data)
+    assert restored_replay.status_code == 409
+    assert restored_replay.get_json()["code"] == "purchase_journal_recovery_required"
+    db.session.expire_all()
+    assert PurchaseOrder.query.filter_by(company_id=company.id).count() == 1
+    assert float(db.session.get(Product, product.id).stock) == 7
+
     # A tab opened before this deployment has no new context fields or purchase
     # key. The existing offline UUID is accepted as its idempotency key.
     legacy_form = {
