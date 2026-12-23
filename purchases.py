@@ -483,7 +483,7 @@ def index():
     if branch_id is not None:
         purchases_query = purchases_query.filter(PurchaseOrder.branch_id == branch_id)
     purchases = purchases_query.order_by(PurchaseOrder.date.desc()).limit(20).all()
-    return render_template("compras/index.html", suppliers=suppliers, products=products, purchases=purchases, selected_company_id=company_id, purchase_branch_id=branch_id, companies=_superadmin_companies() if getattr(current_user, "role", None) == "superadmin" else [], search="", status_filter="active", supplier_stats={}, company_required=False)
+    return render_template("compras/index.html", suppliers=suppliers, products=products, purchases=purchases, selected_company_id=company_id, purchase_branch_id=branch_id, purchase_request_key=uuid.uuid4().hex, companies=_superadmin_companies() if getattr(current_user, "role", None) == "superadmin" else [], search="", status_filter="active", supplier_stats={}, company_required=False)
 
 
 @bp.route("/proveedores", methods=["GET", "POST"])
