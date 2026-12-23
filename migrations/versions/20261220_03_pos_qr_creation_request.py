@@ -10,6 +10,9 @@ depends_on = None
 
 
 def upgrade():
+    bind = op.get_bind()
+    if sa.inspect(bind).has_table("pos_qr_creation_requests"):
+        return
     op.create_table(
         "pos_qr_creation_requests",
         sa.Column("id", sa.Integer(), primary_key=True),

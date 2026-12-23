@@ -10,6 +10,9 @@ depends_on = None
 
 
 def upgrade():
+    bind = op.get_bind()
+    if sa.inspect(bind).has_table("offline_client_creations"):
+        return
     op.create_table(
         "offline_client_creations",
         sa.Column("id", sa.Integer(), primary_key=True),
