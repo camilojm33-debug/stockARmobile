@@ -6,6 +6,7 @@ import hashlib
 from io import BytesIO
 import json
 import re
+import uuid
 
 from flask import Blueprint, abort, current_app, flash, make_response, jsonify, redirect, render_template, render_template_string, request, send_file, url_for
 from flask_login import current_user, login_required
@@ -70,12 +71,12 @@ def _purchase_request_context(company_id):
     from stockarmobile.branch_context import get_active_branch_id_for_company
 
     branch_id = get_active_branch_id_for_company(company_id)
-    if not branch_id:
-        return None, (jsonify({"error": "La compra requiere una sucursal activa verificable."}), 409)
+    # A company with no branch records retains the legacy single-location flow.
+    # When branches exist, get_active_branch_id_for_company enforces assignment.
     if (
         request.form.get("purchase_user_id") != str(current_user.id)
         or request.form.get("purchase_company_id") != str(company_id)
-        or request.form.get("purchase_branch_id") != str(branch_id)
+        or request.form.get("purchase_branch_id", "") != str(branch_id or "")
     ):
         return None, (jsonify({"error": "La compra no corresponde al usuario, empresa o sucursal activos."}), 409)
     key = request.form.get("purchase_request_key", "").strip()
@@ -143,7 +144,7 @@ def _sync_purchase_critical_journal(record, *, state, local_record_id=None, audi
         request_key=record.request_key,
         company_id=int(record.company_id),
         user_id=int(record.user_id),
-        branch_id=int(record.branch_id),
+        branch_id=int(record.branch_id or 0),
         payload_hash=record.payload_hash,
         local_record_id=local_record_id or record.purchase_id,
         state=state,
@@ -177,8 +178,6 @@ def creation_status():
     if company_id is None:
         return jsonify({"error": "Seleccioná una empresa."}), 400
     branch_id = get_active_branch_id_for_company(company_id)
-    if not branch_id:
-        return jsonify({"error": "La compra requiere una sucursal activa verificable."}), 409
     key = (request.args.get("request_key") or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key):
         return jsonify({"error": "Identificador de compra inválido."}), 400
