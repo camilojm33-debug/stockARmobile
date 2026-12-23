@@ -17,8 +17,8 @@ from flask import current_app
 
 
 class BackupService:
-    CURRENT_SCHEMA_VERSION = 4
-    SUPPORTED_SCHEMA_VERSIONS = {1, 2, 3, 4}
+    CURRENT_SCHEMA_VERSION = 5
+    SUPPORTED_SCHEMA_VERSIONS = {1, 2, 3, 4, 5}
     DEFAULT_MAX_COMPRESSED_BYTES = 5 * 1024 * 1024
     DEFAULT_MAX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
     PLAN_LIMITS = {
@@ -571,6 +571,7 @@ class BackupService:
             User,
             CompanyMembership,
         )
+        import app as stock_app
         from stockarmobile.supplier_purchase_payments import PurchasePaymentDetail
 
         company = Company.query.filter_by(id=company_id).first_or_404()
@@ -638,6 +639,7 @@ class BackupService:
         cash_movements = CashMovement.query.filter_by(company_id=company_id).order_by(CashMovement.id.asc()).all()
         expenses = Expense.query.filter_by(company_id=company_id).order_by(Expense.id.asc()).all()
         categories = sorted({(product.category or "").strip() for product in products if (product.category or "").strip()})
+        critical_operations = stock_app.critical_journal_store.rows_for_company(company_id)
         base_payload = {
             "company": BackupService._row_to_dict(company, allowed_fields=BackupService.COMPANY_FIELDS),
             "users": [BackupService._row_to_dict(row, allowed_fields=(
@@ -683,6 +685,13 @@ class BackupService:
             "financial_account_movements": [BackupService._row_to_dict(row) for row in financial_account_movements],
             "cash_movements": [BackupService._row_to_dict(row) for row in cash_movements],
             "expenses": [BackupService._row_to_dict(row) for row in expenses],
+            "critical_operation_journal": [
+                {
+                    key: BackupService._serialize_value(value)
+                    for key, value in row.items()
+                }
+                for row in critical_operations
+            ],
             "section_counts": BackupService._section_counts(base_payload | {"categories": categories}),
         }
 
@@ -1447,6 +1456,31 @@ class BackupService:
             db_session.execute(model.__table__.insert(), BackupService._deserialize_rows(model, rows))
 
     @staticmethod
+    def _preserve_critical_operation_journal(db_session, *, company_id, payload, restored_by_user_id):
+        """Preserve the independent journal and never reactivate restored rows."""
+        import app as stock_app
+        from services.critical_operation_journal_store import (
+            CriticalJournalUnavailable,
+        )
+
+        store = stock_app.critical_journal_store
+        if (
+            not store.is_independent
+            and stock_app.app.config.get("IS_PRODUCTION_ENV")
+            and not store.uses_fallback
+        ):
+            raise CriticalJournalUnavailable(
+                "Journal independiente no disponible. Restauración bloqueada."
+            )
+        store.require_available()
+        store.ensure_schema()
+        store.merge_restore_rows(
+            company_id=int(company_id),
+            rows=payload.get("critical_operation_journal") or [],
+            restored_by_user_id=restored_by_user_id,
+        )
+
+    @staticmethod
     def restore_backup(backup_log, *, expected_company_id: int, restored_by_user_id: int | None, sections=None, sync_sequences: bool = True):
         from app import (
             Branch,
@@ -1481,6 +1515,12 @@ class BackupService:
             raise ValueError("El backup no corresponde a la empresa seleccionada.")
 
         sections = BackupService._normalize_sections(sections)
+        BackupService._preserve_critical_operation_journal(
+            db.session,
+            company_id=expected_company_id,
+            payload=payload,
+            restored_by_user_id=restored_by_user_id,
+        )
         from stockarmobile.supplier_purchase_payments import PurchasePaymentDetail
 
         full_restore = set(sections) == set(BackupService.FULL_RESTORE_SECTIONS)

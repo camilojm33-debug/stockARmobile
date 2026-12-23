@@ -135,6 +135,10 @@ services:
         fromDatabase:
           name: stockarmobile-prod
           property: connectionString
+      - key: CRITICAL_JOURNAL_DATABASE_URL
+        fromDatabase:
+          name: stockarmobile-journal
+          property: connectionString
 
   - type: cron
     name: stockarmobile-commercial-campaigns
@@ -248,4 +252,8 @@ databases:
   - name: stockarmobile-prod
     databaseName: stockarmobile_prod
     user: stockarmobile
+    ipAllowList: [] # Only internal Render network connections
+  - name: stockarmobile-journal
+    databaseName: stockarmobile_critical_journal
+    user: stockarmobile_journal
     ipAllowList: [] # Only internal Render network connections

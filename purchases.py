@@ -2,11 +2,15 @@
 
 from collections import defaultdict
 from datetime import datetime
+import hashlib
 from io import BytesIO
+import json
+import re
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, flash, make_response, jsonify, redirect, render_template, render_template_string, request, send_file, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import false, or_
+from sqlalchemy.exc import IntegrityError
 from stockarmobile.helpers.numbers import safe_float
 
 bp = Blueprint("purchases", __name__)
@@ -60,6 +64,144 @@ def _purchase_access_guard():
     if not _can_manage_purchases():
         abort(403)
     return None
+
+
+def _purchase_request_context(company_id):
+    from stockarmobile.branch_context import get_active_branch_id_for_company
+
+    branch_id = get_active_branch_id_for_company(company_id)
+    if not branch_id:
+        return None, (jsonify({"error": "La compra requiere una sucursal activa verificable."}), 409)
+    if (
+        request.form.get("purchase_user_id") != str(current_user.id)
+        or request.form.get("purchase_company_id") != str(company_id)
+        or request.form.get("purchase_branch_id") != str(branch_id)
+    ):
+        return None, (jsonify({"error": "La compra no corresponde al usuario, empresa o sucursal activos."}), 409)
+    key = request.form.get("purchase_request_key", "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key):
+        return None, (jsonify({"error": "Identificador de compra inválido. Actualizá el formulario antes de enviar."}), 409)
+    if request.files:
+        return None, (jsonify({"error": "Esta operación de compra no admite archivos."}), 400)
+    fields = [
+        (name, request.form.getlist(name))
+        for name in sorted(request.form)
+        if name not in {"csrf_token", "purchase_request_key", "offline_uuid"}
+    ]
+    payload = json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return (branch_id, key, hashlib.sha256(payload).hexdigest()), None
+
+
+def _purchase_request_result(record, company_id, branch_id, payload_hash):
+    if (
+        record.company_id != company_id
+        or record.user_id != current_user.id
+        or record.branch_id != branch_id
+        or record.payload_hash != payload_hash
+        or record.purchase_id is None
+    ):
+        return jsonify({"error": "El identificador ya corresponde a otra compra o contexto."}), 409
+    if not _purchase_request_has_original_order(record):
+        return jsonify({"error": "La compra original no coincide con el registro. Requiere conciliación manual."}), 409
+    flash(f"Compra #{record.purchase_id} ya registrada; no se duplicó.", "success")
+    return redirect(record.response_location)
+
+
+def _purchase_request_has_original_order(record):
+    from app import PurchaseOrder
+
+    return bool(
+        record.purchase_id is not None
+        and record.purchase_date is not None
+        and PurchaseOrder.query.filter_by(
+            id=record.purchase_id,
+            company_id=record.company_id,
+            branch_id=record.branch_id,
+            date=record.purchase_date,
+        ).first()
+    )
+
+
+def _sync_purchase_critical_journal(record, *, state, local_record_id=None, audit_event=None):
+    import app as stock_app
+    store = stock_app.critical_journal_store
+    if (
+        stock_app.app.config.get("IS_PRODUCTION_ENV")
+        and not store.is_independent
+        and not store.uses_fallback
+    ):
+        from services.critical_operation_journal_store import CriticalJournalUnavailable
+        raise CriticalJournalUnavailable(
+            "Journal independiente no disponible. Compra crítica bloqueada."
+        )
+    payload_json = json.dumps(
+        {"response_location": record.response_location},
+        ensure_ascii=False,
+    )
+    store.reserve(
+        operation_type="purchase",
+        request_key=record.request_key,
+        company_id=int(record.company_id),
+        user_id=int(record.user_id),
+        branch_id=int(record.branch_id),
+        payload_hash=record.payload_hash,
+        local_record_id=local_record_id or record.purchase_id,
+        state=state,
+        external_call_count=0,
+        external_created=False,
+        payload_json=payload_json,
+        audit_event=audit_event or state,
+    )
+    store.update(
+        operation_type="purchase",
+        request_key=record.request_key,
+        company_id=int(record.company_id),
+        state=state,
+        local_record_id=local_record_id or record.purchase_id,
+        external_call_count=0,
+        external_created=False,
+        payload_json=payload_json,
+        audit_event=audit_event or state,
+    )
+
+
+@bp.get("/creation-status")
+@login_required
+def creation_status():
+    from app import PurchaseCreationRequest
+    from stockarmobile.branch_context import get_active_branch_id_for_company
+
+    _purchase_access_guard()
+    company_id = _resolve_company_id(required=True)
+    _require_company_context_or_forbid(company_id)
+    if company_id is None:
+        return jsonify({"error": "Seleccioná una empresa."}), 400
+    branch_id = get_active_branch_id_for_company(company_id)
+    if not branch_id:
+        return jsonify({"error": "La compra requiere una sucursal activa verificable."}), 409
+    key = (request.args.get("request_key") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key):
+        return jsonify({"error": "Identificador de compra inválido."}), 400
+    record = PurchaseCreationRequest.query.filter_by(request_key=key).first()
+    if record and (record.company_id != company_id or record.user_id != current_user.id or record.branch_id != branch_id):
+        return jsonify({"error": "El identificador no corresponde al contexto activo."}), 409
+    if record and not _purchase_request_has_original_order(record):
+        return jsonify({"error": "La compra original no coincide con el registro. Requiere conciliación manual."}), 409
+    # Older workers cache non-HTML GET responses even when marked no-store.
+    response = make_response(render_template_string(
+        """<!doctype html><html lang="es"><meta charset="utf-8"><title>Estado de compra</title>
+        <p id="purchase-status" data-user-id="{{ user_id }}" data-company-id="{{ company_id }}"
+           data-branch-id="{{ branch_id }}" data-confirmed="{{ 'true' if purchase_id else 'false' }}"
+           data-purchase-id="{{ purchase_id or '' }}">
+        {% if purchase_id %}Compra #{{ purchase_id }} confirmada por el servidor.
+        {% else %}La compra no está confirmada; podría estar en curso.{% endif %}</p></html>""",
+        user_id=current_user.id,
+        company_id=company_id,
+        branch_id=branch_id,
+        purchase_id=record.purchase_id if record else None,
+    ))
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 def _form_list(name):
@@ -218,7 +360,7 @@ def _apply_product_purchase_totals(product_totals, *, company_id, branch_id=None
 @bp.route("/", methods=["GET", "POST"])
 @login_required
 def index():
-    from app import Product, PurchaseItem, PurchaseOrder, Supplier, db, record_audit, utcnow
+    from app import Product, PurchaseCreationRequest, PurchaseItem, PurchaseOrder, Supplier, db, record_audit, utcnow
     _purchase_access_guard()
     company_id = _resolve_company_id(required=False)
     _require_company_context_or_forbid(company_id)
@@ -228,16 +370,42 @@ def index():
         if company_id is None:
             flash("Selecciona una empresa para continuar.", "warning")
             return redirect(url_for("purchases.index"))
-        supplier_id = request.form.get("supplier_id", type=int)
-        supplier = None
-        if supplier_id:
-            supplier = _company_scope(db.session.query(Supplier), Supplier, company_id).filter(Supplier.id == supplier_id, Supplier.active.is_(True)).first()
-            if supplier is None:
-                flash("Proveedor no encontrado para esta empresa.", "danger")
-                return redirect(url_for("purchases.index", company_id=company_id))
+        context, error = _purchase_request_context(company_id)
+        if error:
+            return error
+        branch_id, request_key, payload_hash = context
+        existing = PurchaseCreationRequest.query.filter_by(request_key=request_key).first()
+        if existing:
+            return _purchase_request_result(existing, company_id, branch_id, payload_hash)
         try:
-            from stockarmobile.branch_context import get_active_branch_id_for_company
-            branch_id = get_active_branch_id_for_company(company_id)
+            operation = PurchaseCreationRequest(
+                company_id=company_id,
+                user_id=current_user.id,
+                branch_id=branch_id,
+                request_key=request_key,
+                payload_hash=payload_hash,
+                response_location=url_for("purchases.index", company_id=company_id),
+            )
+            db.session.add(operation)
+            try:
+                db.session.flush()
+                _sync_purchase_critical_journal(
+                    operation,
+                    state="processing",
+                    audit_event="purchase_creation_started",
+                )
+            except IntegrityError:
+                db.session.rollback()
+                existing = PurchaseCreationRequest.query.filter_by(request_key=request_key).first()
+                if existing is None:
+                    raise
+                return _purchase_request_result(existing, company_id, branch_id, payload_hash)
+            supplier_id = request.form.get("supplier_id", type=int)
+            supplier = None
+            if supplier_id:
+                supplier = _company_scope(db.session.query(Supplier), Supplier, company_id).filter(Supplier.id == supplier_id, Supplier.active.is_(True)).first()
+                if supplier is None:
+                    raise ValueError("Proveedor no encontrado para esta empresa.")
             lines = _parse_purchase_lines(enforce_branch_precision=branch_id is not None)
             product_totals = {}
             resolved_lines = []
@@ -263,6 +431,8 @@ def index():
             )
             db.session.add(order)
             db.session.flush()
+            operation.purchase_id = order.id
+            operation.purchase_date = order.date
             for product, line in resolved_lines:
                 db.session.add(PurchaseItem(purchase_order_id=order.id, product_id=product.id, quantity=line["quantity"], unit_cost=line["unit_cost"]))
             _apply_product_purchase_totals(product_totals, company_id=company_id, branch_id=branch_id)
@@ -272,13 +442,34 @@ def index():
                 entity_id=order.id,
                 detail=f"Compra registrada productos={len(resolved_lines)} proveedores={supplier.id if supplier else 'sin proveedor'} total={subtotal:.2f}",
             )
+            _sync_purchase_critical_journal(
+                operation,
+                state="confirmed",
+                local_record_id=order.id,
+                audit_event="purchase_creation_confirmed",
+            )
             db.session.commit()
             flash(f"Compra #{order.id} registrada con {len(resolved_lines)} producto(s) y stock actualizado.", "success")
         except ValueError as exc:
             db.session.rollback()
+            if "operation" in locals():
+                _sync_purchase_critical_journal(
+                    locals()["operation"],
+                    state="blocked",
+                    audit_event="purchase_creation_validation_failed",
+                )
+                db.session.commit()
             flash(str(exc), "danger")
         except Exception:
             db.session.rollback()
+            if "operation" in locals():
+                _sync_purchase_critical_journal(
+                    locals()["operation"],
+                    state="blocked",
+                    audit_event="purchase_creation_failed",
+                )
+                db.session.commit()
+            current_app.logger.exception("No se pudo registrar la compra idempotente.")
             flash("No se pudo registrar la compra. Revisá los datos e intentá nuevamente.", "danger")
         return redirect(url_for("purchases.index", company_id=company_id))
     suppliers = _company_scope(Supplier.query.filter_by(active=True), Supplier, company_id).order_by(Supplier.name).all()
@@ -293,7 +484,7 @@ def index():
     if branch_id is not None:
         purchases_query = purchases_query.filter(PurchaseOrder.branch_id == branch_id)
     purchases = purchases_query.order_by(PurchaseOrder.date.desc()).limit(20).all()
-    return render_template("compras/index.html", suppliers=suppliers, products=products, purchases=purchases, selected_company_id=company_id, companies=_superadmin_companies() if getattr(current_user, "role", None) == "superadmin" else [], search="", status_filter="active", supplier_stats={}, company_required=False)
+    return render_template("compras/index.html", suppliers=suppliers, products=products, purchases=purchases, selected_company_id=company_id, purchase_branch_id=branch_id, companies=_superadmin_companies() if getattr(current_user, "role", None) == "superadmin" else [], search="", status_filter="active", supplier_stats={}, company_required=False)
 
 
 @bp.route("/proveedores", methods=["GET", "POST"])

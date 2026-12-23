@@ -1,4 +1,5 @@
 import os
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
@@ -756,3 +757,103 @@ def test_full_restore_refuses_legacy_backup_when_supplier_payment_details_exist(
         ).one()
         assert restored_detail.paid_amount == Decimal("25.00")
         assert restored_detail.payment_reference == "KEEP-THIS-REFERENCE"
+
+
+def test_restore_preserves_live_critical_journal_and_merges_missing_backup_rows(app, monkeypatch, tmp_path):
+    from pathlib import Path
+
+    monkeypatch.setenv("BACKUP_UPLOAD_DIR", str(tmp_path / "qa-critical-journal-backups"))
+    with app.app_context():
+        company = Company(name="Critical journal restore QA", active=True)
+        db.session.add(company)
+        db.session.flush()
+        user = User(
+            username="critical-journal-restorer",
+            email="critical-journal-restorer@example.test",
+            password_hash="unused",
+            role="admin",
+            active=True,
+            company_id=company.id,
+        )
+        db.session.add(user)
+        db.session.flush()
+
+        import app as stock_app
+        stock_app.critical_journal_store.reserve(
+            operation_type="pos_qr",
+            request_key="live-confirmed-key",
+            company_id=company.id,
+            user_id=user.id,
+            branch_id=1,
+            payload_hash="live-hash",
+            external_reference="flow:pos_sale|live",
+            external_id="pref-live",
+            local_record_id=99,
+            state="confirmed",
+            external_call_count=1,
+            external_created=True,
+            payload_json='{"amount":"100.00"}',
+            audit_event="test_confirmed",
+        )
+
+        backup, _plan = BackupService.create_manual_backup(company.id, user_id=None)
+        db.session.commit()
+        payload = BackupService._load_payload(backup)
+        payload.pop("critical_operation_journal", None)
+        payload["schema_version"] = 4
+        Path(backup.path).write_bytes(BackupService._encode_backup_payload(payload))
+
+        result = BackupService.restore_backup(
+            backup,
+            expected_company_id=company.id,
+            restored_by_user_id=user.id,
+            sections=["inventory"],
+        )
+        db.session.commit()
+        assert result.status == "restored"
+        row = stock_app.critical_journal_store.get(
+            company_id=company.id,
+            operation_type="pos_qr",
+            request_key="live-confirmed-key",
+        )
+        assert row is not None
+        assert row["state"] == "confirmed"
+        assert row["external_id"] == "pref-live"
+        audit = json.loads(row["audit_json"])
+        assert audit[-1]["event"] == "restore_preserved"
+
+        payload = BackupService._load_payload(backup)
+        payload["critical_operation_journal"] = [{
+            "operation_type": "pos_qr",
+            "request_key": "backup-only-key",
+            "company_id": company.id,
+            "user_id": user.id,
+            "branch_id": 1,
+            "payload_hash": "backup-hash",
+            "external_reference": "flow:pos_sale|backup",
+            "external_id": "pref-backup",
+            "local_record_id": 100,
+            "state": "uncertain",
+            "external_call_count": 1,
+            "external_created": False,
+            "payload_json": '{"amount":"200.00"}',
+            "audit_json": "[]",
+        }]
+        payload["schema_version"] = 5
+        Path(backup.path).write_bytes(BackupService._encode_backup_payload(payload))
+        BackupService.restore_backup(
+            backup,
+            expected_company_id=company.id,
+            restored_by_user_id=user.id,
+            sections=["inventory"],
+        )
+        db.session.commit()
+        preserved = stock_app.critical_journal_store.get(
+            company_id=company.id,
+            operation_type="pos_qr",
+            request_key="backup-only-key",
+        )
+        assert preserved is not None
+        assert preserved["state"] == "uncertain"
+        audit = json.loads(preserved["audit_json"])
+        assert audit[-1]["event"] == "restored_from_backup_but_not_reactivated"

@@ -88,6 +88,7 @@ jobs:
       # Bound lock waits and long SQL statements in this disposable CI database.
       PGOPTIONS: "-c lock_timeout=30000 -c statement_timeout=300000"
       PGCONNECT_TIMEOUT: "10"
+      CRITICAL_JOURNAL_DATABASE_URL: postgresql+psycopg://journal:journal@localhost:5433/stockarmobile_journal_test
     services:
       postgres:
         image: public.ecr.aws/docker/library/postgres:18
@@ -102,6 +103,19 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      critical-journal:
+        image: public.ecr.aws/docker/library/postgres:18
+        env:
+          POSTGRES_USER: journal
+          POSTGRES_PASSWORD: journal
+          POSTGRES_DB: stockarmobile_journal_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U journal -d stockarmobile_journal_test"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -111,6 +125,10 @@ jobs:
         run: pip install -r requirements.txt
       - name: Validate wholesale migration on PostgreSQL
         run: python scripts/validate_wholesale_migration.py
+      - name: Create independent critical journal schema
+        run: python scripts/migrate_critical_operation_journal.py
+      - name: Run critical journal and QR recovery regressions
+        run: python -m pytest -q --tb=short tests/test_pos_qr_idempotency.py
       - name: Run PostgreSQL recovery and AI outbox regression tests
         run: >-
           pytest -q --tb=short
