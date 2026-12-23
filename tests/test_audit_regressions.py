@@ -197,13 +197,17 @@ def test_campaign_all_failures_are_not_marked_as_sent(app, monkeypatch):
         assert refreshed.skipped_count == 0
 
 
-def test_offline_queue_is_bound_to_tenant_identity_and_stops_permanent_http_retries():
+def test_offline_queue_is_bound_to_tenant_and_branch_identity():
     worker = (REPO_ROOT / "static" / "service-worker.js").read_text(encoding="utf-8")
     offline = (REPO_ROOT / "static" / "assets" / "js" / "offline-manager-core.js").read_text(encoding="utf-8")
     assert "X-Offline-User-Id" in offline
     assert "X-Offline-Company-Id" in offline
     assert "ACTIVE_IDENTITY_KEY" in worker
-    assert "attentionReason: queuedIdentity ? 'identity_mismatch' : 'identity_unverified'" in worker
+    assert "function normalizeSnapshotIdentity(value)" in worker
+    assert "function sameSnapshotIdentity(left, right)" in worker
+    assert "function queueEntryIdentity(item)" in worker
+    assert "function canReviewEntry(item, identity)" in worker
+    assert "verifyOfflineIdentity" in worker
     assert "const PERMANENT_HTTP_STATUSES = new Set([400, 401, 403, 404, 405, 409, 410, 412, 413, 415, 422])" in worker
     assert "item.status === 'needs_attention'" in worker
     assert "await setActiveOfflineIdentity(null)" in worker
@@ -223,9 +227,9 @@ def test_service_worker_never_caches_private_html_and_namespaces_api_snapshots()
     assert "Never persist navigated HTML" in worker
     assert "response.ok && !contentType.includes('text/html')" in worker
     assert "identitySnapshotKey(request.url, identity)" in worker
-    assert "sameOfflineIdentity(snapshot.identity, identity)" in worker
-    assert "if (event.oldVersion > 0 && event.oldVersion < DB_VERSION)" in worker
-    assert "event.target.transaction.objectStore(SNAPSHOT_STORE).clear()" in worker
+    assert "sameSnapshotIdentity(snapshot.identity, identity)" in worker
+    assert "Legacy snapshots without a matching identity remain unreadable." in worker
+    assert "request.headers.has('X-Offline-Branch-Id')" in worker
 
 
 
@@ -280,18 +284,24 @@ def test_pos_success_page_never_equates_sale_success_with_arca_authorization():
 
 
 
-def test_legacy_queued_pos_checkouts_are_quarantined_not_replayed():
+def test_legacy_queued_pos_checkouts_are_never_replayed_automatically():
     worker = (REPO_ROOT / "static" / "service-worker.js").read_text(encoding="utf-8")
-    flush = worker.split("async function flushQueue", 1)[1].split(
+    online_only = worker.split("const CHECKOUT_ONLINE_ONLY_PREFIXES = [", 1)[1].split("];", 1)[0]
+    syncable = worker.split("const SYNCABLE_POST_PREFIXES = [", 1)[1].split("];", 1)[0]
+    sync = worker.split("async function runQueueSync", 1)[1].split(
         "async function clearPrivateCache", 1
     )[0]
 
-    quarantine = flush.index("attentionReason: 'checkout_requires_online'")
-    replay = flush.index("fetch(item.url")
+    assert "'/ventas/api/mp-qr/create'" in online_only
+    assert "'/ventas/api/mp-qr/finalize'" in online_only
+    assert "'/ventas/api/mp-qr/create'" not in syncable
+    assert "'/ventas/api/mp-qr/finalize'" not in syncable
+    quarantine = sync.index("if (!canReplayClientCreation(item) || !item.retryVerified)")
+    replay = sync.index("fetch(claimed.url")
     assert quarantine < replay
-    assert "status: 'needs_attention'" in flush
-    assert "No se enviará automáticamente para evitar una venta duplicada" in flush
-    assert "CHECKOUT_ONLINE_ONLY_PREFIXES.some(prefix => queuedPathname.startsWith(prefix))" in flush
+    assert "attentionReason: canReplayClientCreation(item) ? 'delivery_uncertain' : 'idempotency_unverified'" in worker
+    assert "(['/clientes/add', '/clientes/post']).includes(url.pathname)" not in worker
+    assert "['/clientes/add', '/clientes/post'].includes(url.pathname)" in worker
 
 
 
