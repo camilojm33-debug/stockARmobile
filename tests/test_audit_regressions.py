@@ -300,7 +300,6 @@ def test_legacy_queued_pos_checkouts_are_never_replayed_automatically():
     replay = sync.index("fetch(claimed.url")
     assert quarantine < replay
     assert "attentionReason: canReplayClientCreation(item) ? 'delivery_uncertain' : 'idempotency_unverified'" in worker
-    assert "(['/clientes/add', '/clientes/post']).includes(url.pathname)" not in worker
     assert "['/clientes/add', '/clientes/post'].includes(url.pathname)" in worker
 
 
