@@ -1701,17 +1701,102 @@
       }
     });
     spotlightModal?.addEventListener('shown.bs.modal', () => spotlightInput?.focus());
+
+    // The search API binds each response to the live user, company and branch.
+    // Resolve the identity from the server instead of trusting stale page data.
+    let spotlightSearchSequence = 0;
+    let spotlightSearchController = null;
+    const spotlightSearchVersion = '20261221-sec001-2';
+
+    function createSpotlightSearchNonce() {
+      const bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      return Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('');
+    }
+
+    async function getSpotlightSearchIdentity(signal) {
+      const response = await fetch('/api/offline/identity', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal,
+        headers: { 'Accept': 'application/json' },
+      });
+      if (!response.ok || response.redirected) {
+        throw new Error('No se pudo verificar la empresa y sucursal activas.');
+      }
+      const identity = await response.json();
+      const normalized = {
+        userId: String(identity.userId || ''),
+        companyId: String(identity.companyId || ''),
+        branchId: String(identity.branchId || ''),
+      };
+      if (!normalized.userId || !normalized.companyId) {
+        throw new Error('No se pudo verificar la identidad de búsqueda.');
+      }
+      return normalized;
+    }
+
     spotlightInput?.addEventListener('input', async function() {
       const q = this.value.trim();
-      if (q.length < 2) { spotlightResults.innerHTML = ''; return; }
-      const response = await fetch('/api/search?q=' + encodeURIComponent(q));
-      const data = await response.json();
-      spotlightResults.innerHTML = (data.results || []).map(item => `
-        <a class="list-group-item list-group-item-action d-flex justify-content-between align-items-center" href="${appEscapeHtml(appSafeUrl(item.url || '#'))}">
-          <span><strong>${appEscapeHtml(item.title)}</strong><br><small class="text-muted">${appEscapeHtml(item.subtitle || '')}</small></span>
-          <span class="badge text-bg-primary">${appEscapeHtml(item.type)}</span>
-        </a>
-      `).join('') || '<div class="p-3 text-muted">Sin resultados.</div>';
+      const sequence = ++spotlightSearchSequence;
+      spotlightSearchController?.abort();
+      spotlightSearchController = new AbortController();
+      const signal = spotlightSearchController.signal;
+      if (q.length < 2) {
+        spotlightResults.innerHTML = '';
+        return;
+      }
+
+      try {
+        const identity = await getSpotlightSearchIdentity(signal);
+        if (sequence !== spotlightSearchSequence) return;
+
+        const nonce = createSpotlightSearchNonce();
+        const params = new URLSearchParams({ q, _search_nonce: nonce });
+        const response = await fetch('/api/search?' + params.toString(), {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal,
+          headers: {
+            'X-Search-Version': spotlightSearchVersion,
+            'X-Search-User': identity.userId,
+            'X-Search-Company': identity.companyId,
+            'X-Search-Branch': identity.branchId,
+            'X-Search-Nonce': nonce,
+          },
+        });
+        if (sequence !== spotlightSearchSequence) return;
+        if (response.status === 409) {
+          spotlightResults.innerHTML = '<div class="p-3 text-warning">La búsqueda requiere actualizar StockArMobile. Guardá tu trabajo y actualizá la página.</div>';
+          return;
+        }
+        if (!response.ok) throw new Error('La búsqueda no está disponible en este momento.');
+
+        const responseMatchesIdentity = (
+          response.headers.get('X-Search-Nonce') === nonce &&
+          response.headers.get('X-Search-Version') === spotlightSearchVersion &&
+          response.headers.get('X-Search-User') === identity.userId &&
+          response.headers.get('X-Search-Company') === identity.companyId &&
+          response.headers.get('X-Search-Branch') === identity.branchId
+        );
+        if (!responseMatchesIdentity) {
+          spotlightResults.innerHTML = '<div class="p-3 text-warning">Cambió la empresa o sucursal activa. Volvé a buscar.</div>';
+          return;
+        }
+
+        const data = await response.json();
+        if (sequence !== spotlightSearchSequence) return;
+        spotlightResults.innerHTML = (data.results || []).map(item => `
+          <a class="list-group-item list-group-item-action d-flex justify-content-between align-items-center" href="${appEscapeHtml(appSafeUrl(item.url || '#'))}">
+            <span><strong>${appEscapeHtml(item.title)}</strong><br><small class="text-muted">${appEscapeHtml(item.subtitle || '')}</small></span>
+            <span class="badge text-bg-primary">${appEscapeHtml(item.type)}</span>
+          </a>
+        `).join('') || '<div class="p-3 text-muted">Sin resultados.</div>';
+      } catch (error) {
+        if (error.name === 'AbortError' || sequence !== spotlightSearchSequence) return;
+        spotlightResults.innerHTML = '<div class="p-3 text-muted">La búsqueda necesita conexión y una sesión válida.</div>';
+        console.warn('No se pudo completar la búsqueda global.', error);
+      }
     });
   </script>
   <script src="{{ url_for('static', filename='assets/js/multi-device-stock-sync.js') }}" defer></script>
