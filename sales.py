@@ -392,6 +392,59 @@ def _set_pos_qr_draft(value):
     session.modified = True
 
 
+def _pos_qr_journal_conflict(operation, payment):
+    """Return a safe conflict message when local QR state disagrees with the durable journal."""
+    import app as stock_app
+
+    try:
+        journal = stock_app.critical_journal_store.get(
+            operation_type="pos_qr",
+            request_key=operation.request_key,
+            company_id=int(operation.company_id),
+        )
+    except Exception:
+        current_app.logger.exception("No se pudo consultar el journal QR para reproducir un resultado.")
+        return "No se pudo verificar el journal QR. No se generará otra operación."
+
+    if journal is None:
+        return None
+    if (
+        int(journal.get("user_id") or 0) != int(operation.user_id)
+        or int(journal.get("branch_id") or 0) != int(operation.branch_id)
+        or str(journal.get("payload_hash") or "") != str(operation.payload_hash)
+        or str(journal.get("external_reference") or "") != str(operation.external_reference)
+        or int(journal.get("local_record_id") or 0) != int(operation.payment_id)
+    ):
+        return "El journal QR no coincide con el registro local. Requiere conciliación manual."
+
+    journal_state = str(journal.get("state") or "")
+    external_created = bool(journal.get("external_created"))
+    journal_external_id = str(journal.get("external_id") or "")
+    local_external_id = str(payment.preference_id or "")
+
+    if journal_state in {"blocked", "restored"}:
+        return "La operación QR está bloqueada en el journal y requiere conciliación manual."
+    if external_created and (
+        journal_state != "confirmed"
+        or not journal_external_id
+        or local_external_id != journal_external_id
+        or operation.state != "confirmed"
+        or not operation.response_json
+    ):
+        return "El journal registra una creación externa que no coincide con el estado local. No se repetirá."
+    if journal_state == "confirmed" and (
+        not external_created
+        or not journal_external_id
+        or local_external_id != journal_external_id
+        or operation.state != "confirmed"
+        or not operation.response_json
+    ):
+        return "El journal confirma una operación que no coincide con el estado local. Requiere conciliación manual."
+    if operation.state == "confirmed" and journal_state != "confirmed":
+        return "El registro local confirma un QR que el journal no confirma. Requiere conciliación manual."
+    return None
+
+
 def _pos_qr_request_result(operation, company_id, user_id, branch_id, payload_hash):
     from app import Payment
 
@@ -410,6 +463,9 @@ def _pos_qr_request_result(operation, company_id, user_id, branch_id, payload_ha
         return _api_error("El registro QR no coincide con el pago. Requiere revisión manual.", status=409)
     if not _pos_qr_payment_matches(operation, payment):
         return _api_error("El contenido del pago QR no coincide. Requiere revisión manual.", status=409)
+    journal_conflict = _pos_qr_journal_conflict(operation, payment)
+    if journal_conflict:
+        return _api_error(journal_conflict, status=409, code="pos_qr_journal_conflict")
     if operation.state == "confirmed" and operation.response_json:
         try:
             result = json.loads(operation.response_json)
@@ -449,15 +505,49 @@ def _pos_qr_request_result(operation, company_id, user_id, branch_id, payload_ha
 def _sync_pos_qr_critical_journal(operation, *, state, external_id=None, external_created=None, audit_event=None):
     import app as stock_app
     store = stock_app.critical_journal_store
-    if (
-        stock_app.app.config.get("IS_PRODUCTION_ENV")
-        and not store.is_independent
-        and not store.uses_fallback
-    ):
+    if stock_app.app.config.get("IS_PRODUCTION_ENV") and not store.is_independent:
         from services.critical_operation_journal_store import CriticalJournalUnavailable
         raise CriticalJournalUnavailable(
             "Journal independiente no disponible. Operación crítica bloqueada."
         )
+
+    existing = store.get(
+        operation_type="pos_qr",
+        request_key=operation.request_key,
+        company_id=int(operation.company_id),
+    )
+    if existing is not None:
+        if (
+            int(existing.get("user_id") or 0) != int(operation.user_id)
+            or int(existing.get("branch_id") or 0) != int(operation.branch_id)
+            or str(existing.get("payload_hash") or "") != str(operation.payload_hash)
+            or str(existing.get("external_reference") or "") != str(operation.external_reference)
+            or int(existing.get("local_record_id") or 0) != int(operation.payment_id)
+        ):
+            from services.critical_operation_journal_store import CriticalJournalUnavailable
+            raise CriticalJournalUnavailable(
+                "La clave QR ya está asociada a otro contenido o registro durable."
+            )
+        existing_state = str(existing.get("state") or "")
+        existing_external_id = str(existing.get("external_id") or "")
+        if existing_state in {"blocked", "restored"}:
+            from services.critical_operation_journal_store import CriticalJournalUnavailable
+            raise CriticalJournalUnavailable("La operación QR requiere conciliación manual.")
+        if existing_state == "confirmed" and (
+            state != "confirmed"
+            or not external_created
+            or not external_id
+            or str(external_id) != existing_external_id
+        ):
+            from services.critical_operation_journal_store import CriticalJournalUnavailable
+            raise CriticalJournalUnavailable("No se permite degradar ni reemplazar una confirmación QR.")
+        if bool(existing.get("external_created")) and not external_created:
+            from services.critical_operation_journal_store import CriticalJournalUnavailable
+            raise CriticalJournalUnavailable("El journal registra una creación externa; no se permite reabrirla.")
+        if state == "processing" and existing_state != "processing":
+            from services.critical_operation_journal_store import CriticalJournalUnavailable
+            raise CriticalJournalUnavailable("No se permite reiniciar una operación QR existente.")
+
     store.reserve(
         operation_type="pos_qr",
         request_key=operation.request_key,
@@ -1403,7 +1493,7 @@ def api_mp_qr_points():
 @tenant_required
 def api_mp_qr_create():
     _mp_qr_trace_enter("sales.api_mp_qr_create")
-    from app import Client, Payment, PosQrCreationRequest, db, scope_query_to_company
+    from app import Client, Payment, PosQrCreationRequest, critical_journal_store, db, scope_query_to_company
     from services.payment_flow import expire_stale_pos_drafts
 
     payload = request.get_json(silent=True) or {}
@@ -1483,6 +1573,37 @@ def api_mp_qr_create():
     existing_operation = PosQrCreationRequest.query.filter_by(request_key=request_key).first()
     if existing_operation:
         return _pos_qr_request_result(existing_operation, company_id, user_id, int(qr_branch_id), payload_hash)
+
+    # A restore can replace the commercial database with a snapshot that predates
+    # this local row. The independent journal remains authoritative: never create
+    # a fresh provider preference when that request key already exists there.
+    try:
+        journal_record = critical_journal_store.get(
+            operation_type="pos_qr",
+            request_key=request_key,
+            company_id=int(company_id),
+        )
+    except Exception:
+        current_app.logger.exception("No se pudo consultar el journal crítico antes de crear QR.")
+        return _api_error("No se pudo verificar el historial QR. No generes otro intento.", status=503)
+    if journal_record is not None:
+        identity_matches = (
+            int(journal_record.get("user_id") or 0) == int(user_id)
+            and int(journal_record.get("branch_id") or 0) == int(qr_branch_id)
+            and str(journal_record.get("payload_hash") or "") == payload_hash
+        )
+        if not identity_matches:
+            return _api_error(
+                "La clave QR ya está reservada para otra identidad o contenido.",
+                status=409,
+                code="pos_qr_request_conflict",
+            )
+        return _api_error(
+            "Existe un registro QR previo en el journal, pero falta su registro comercial. "
+            "No se creará otra preferencia; requiere conciliación/restauración controlada.",
+            status=409,
+            code="pos_qr_journal_recovery_required",
+        )
 
     try:
         selected_client = None
