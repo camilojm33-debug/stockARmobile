@@ -36,7 +36,8 @@ def global_search(term):
         Supplier,
         scope_query_to_company,
     )
-    from stockarmobile.branch_context import get_active_branch_id, get_current_company_id
+    from stockarmobile.branch_context import get_active_branch_id
+    from stockarmobile.tenant import get_current_company_id
 
     company_id = get_current_company_id(current_user)
     if company_id is None:
