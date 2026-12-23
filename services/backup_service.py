@@ -6,8 +6,6 @@ import gzip
 import io
 import json
 import os
-import tempfile
-import uuid
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -17,8 +15,8 @@ from flask import current_app
 
 
 class BackupService:
-    CURRENT_SCHEMA_VERSION = 5
-    SUPPORTED_SCHEMA_VERSIONS = {1, 2, 3, 4, 5}
+    CURRENT_SCHEMA_VERSION = 4
+    SUPPORTED_SCHEMA_VERSIONS = {1, 2, 3, 4}
     DEFAULT_MAX_COMPRESSED_BYTES = 5 * 1024 * 1024
     DEFAULT_MAX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
     PLAN_LIMITS = {
@@ -399,78 +397,6 @@ class BackupService:
         return f"backup_company_{int(company_id)}_{timestamp}.json.gz"
 
     @staticmethod
-    def _write_manual_backup(backup_dir: Path, company_id: int, payload: bytes) -> Path:
-        base_name = BackupService._backup_file_name(company_id).removesuffix(".json.gz")
-        temp_path = None
-        published_path = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb", prefix=".backup-", suffix=".tmp", dir=backup_dir, delete=False,
-            ) as temp:
-                temp_path = Path(temp.name)
-                temp.write(payload)
-                temp.flush()
-                os.fsync(temp.fileno())
-            if temp_path.read_bytes() != payload:
-                raise OSError("El archivo temporal de backup está incompleto.")
-            for _ in range(10):
-                candidate = backup_dir / f"{base_name}_{uuid.uuid4().hex}.json.gz"
-                try:
-                    os.link(temp_path, candidate)
-                except FileExistsError:
-                    continue
-                published_path = candidate
-                break
-            if published_path is None:
-                raise FileExistsError("No se pudo reservar un nombre único para el backup.")
-            directory_fd = os.open(backup_dir, os.O_RDONLY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-            return published_path
-        except Exception:
-            if published_path is not None:
-                published_path.unlink(missing_ok=True)
-            raise
-        finally:
-            if temp_path is not None:
-                temp_path.unlink(missing_ok=True)
-
-    @staticmethod
-    def _defer_retention_files(session, paths):
-        if not paths:
-            return
-        key = "_backup_retention_files"
-        if key not in session.info:
-            session.info[key] = {}
-
-            def after_commit(current_session):
-                transaction = current_session.get_nested_transaction() or current_session.get_transaction()
-                pending = current_session.info[key]
-                committed = pending.pop(transaction, set())
-                if transaction.parent is not None:
-                    pending.setdefault(transaction.parent, set()).update(committed)
-                    return
-                for path in committed:
-                    try:
-                        path.unlink(missing_ok=True)
-                    except OSError:
-                        current_app.logger.exception("No se pudo eliminar un backup fuera de retención.")
-
-            def after_rollback(current_session):
-                transaction = current_session.get_nested_transaction() or current_session.get_transaction()
-                current_session.info[key].pop(transaction, None)
-
-            sa.event.listen(session, "after_commit", after_commit)
-            sa.event.listen(session, "after_rollback", after_rollback)
-
-        transaction = session.get_nested_transaction() or session.get_transaction()
-        if transaction is None:
-            raise RuntimeError("No hay transacción activa para la retención de backups.")
-        session.info[key].setdefault(transaction, set()).update(paths)
-
-    @staticmethod
     def _sequence_reset_values(max_value):
         """Return valid PostgreSQL setval arguments, including for empty tables."""
         try:
@@ -571,7 +497,6 @@ class BackupService:
             User,
             CompanyMembership,
         )
-        import app as stock_app
         from stockarmobile.supplier_purchase_payments import PurchasePaymentDetail
 
         company = Company.query.filter_by(id=company_id).first_or_404()
@@ -639,7 +564,6 @@ class BackupService:
         cash_movements = CashMovement.query.filter_by(company_id=company_id).order_by(CashMovement.id.asc()).all()
         expenses = Expense.query.filter_by(company_id=company_id).order_by(Expense.id.asc()).all()
         categories = sorted({(product.category or "").strip() for product in products if (product.category or "").strip()})
-        critical_operations = stock_app.critical_journal_store.rows_for_company(company_id)
         base_payload = {
             "company": BackupService._row_to_dict(company, allowed_fields=BackupService.COMPANY_FIELDS),
             "users": [BackupService._row_to_dict(row, allowed_fields=(
@@ -685,13 +609,6 @@ class BackupService:
             "financial_account_movements": [BackupService._row_to_dict(row) for row in financial_account_movements],
             "cash_movements": [BackupService._row_to_dict(row) for row in cash_movements],
             "expenses": [BackupService._row_to_dict(row) for row in expenses],
-            "critical_operation_journal": [
-                {
-                    key: BackupService._serialize_value(value)
-                    for key, value in row.items()
-                }
-                for row in critical_operations
-            ],
             "section_counts": BackupService._section_counts(base_payload | {"categories": categories}),
         }
 
@@ -853,19 +770,16 @@ class BackupService:
 
     @staticmethod
     def create_manual_backup(company_id: int, *, user_id: int | None, trigger_type: str = "manual"):
-        from app import BackupLog, Company, db
-
-        company = db.session.query(Company).filter_by(id=company_id).with_for_update().first()
-        if company is None:
-            raise ValueError("No se encontró la empresa del backup.")
+        from app import BackupLog, db
 
         plan = BackupService._plan_context(company_id)
+        file_name = BackupService._backup_file_name(company_id)
         backup_dir = BackupService._company_dir(company_id)
+        backup_path = backup_dir / file_name
 
         payload = BackupService._payload_for_company(company_id)
         compressed_payload = BackupService._encode_backup_payload(payload)
-        backup_path = BackupService._write_manual_backup(backup_dir, company_id, compressed_payload)
-        file_name = backup_path.name
+        backup_path.write_bytes(compressed_payload)
 
         size_bytes = len(compressed_payload)
         backup = BackupLog(
@@ -881,15 +795,8 @@ class BackupService:
             metadata_json=json.dumps({"company_id": company_id, "plan": plan["code"], "schema_version": payload["schema_version"], "system_version": payload["system_version"]}),
             detail="Backup creado correctamente.",
         )
-        try:
-            db.session.add(backup)
-            db.session.flush()
-        except Exception:
-            try:
-                backup_path.unlink(missing_ok=True)
-            except OSError:
-                current_app.logger.exception("No se pudo eliminar el archivo de backup tras fallar su registro.")
-            raise
+        db.session.add(backup)
+        db.session.flush()
 
         # Limite por plan: elimina automaticamente el mas antiguo.
         backups = (
@@ -898,13 +805,14 @@ class BackupService:
             .all()
         )
         if len(backups) > plan["limit"]:
-            retained_paths = {row.path for row in backups[:plan["limit"]] if row.path}
-            stale_paths = set()
             for stale in backups[plan["limit"] :]:
-                if stale.path and stale.path not in retained_paths:
-                    stale_paths.add(Path(stale.path))
+                try:
+                    stale_path = Path(stale.path or "")
+                    if stale_path.exists():
+                        stale_path.unlink()
+                except Exception:
+                    current_app.logger.warning("No se pudo eliminar archivo de backup antiguo id=%s", stale.id)
                 db.session.delete(stale)
-            BackupService._defer_retention_files(db.session(), stale_paths)
 
         return backup, plan
 
@@ -1456,31 +1364,6 @@ class BackupService:
             db_session.execute(model.__table__.insert(), BackupService._deserialize_rows(model, rows))
 
     @staticmethod
-    def _preserve_critical_operation_journal(db_session, *, company_id, payload, restored_by_user_id):
-        """Preserve the independent journal and never reactivate restored rows."""
-        import app as stock_app
-        from services.critical_operation_journal_store import (
-            CriticalJournalUnavailable,
-        )
-
-        store = stock_app.critical_journal_store
-        if (
-            not store.is_independent
-            and stock_app.app.config.get("IS_PRODUCTION_ENV")
-            and not store.uses_fallback
-        ):
-            raise CriticalJournalUnavailable(
-                "Journal independiente no disponible. Restauración bloqueada."
-            )
-        store.require_available()
-        store.ensure_schema()
-        store.merge_restore_rows(
-            company_id=int(company_id),
-            rows=payload.get("critical_operation_journal") or [],
-            restored_by_user_id=restored_by_user_id,
-        )
-
-    @staticmethod
     def restore_backup(backup_log, *, expected_company_id: int, restored_by_user_id: int | None, sections=None, sync_sequences: bool = True):
         from app import (
             Branch,
@@ -1515,12 +1398,6 @@ class BackupService:
             raise ValueError("El backup no corresponde a la empresa seleccionada.")
 
         sections = BackupService._normalize_sections(sections)
-        BackupService._preserve_critical_operation_journal(
-            db.session,
-            company_id=expected_company_id,
-            payload=payload,
-            restored_by_user_id=restored_by_user_id,
-        )
         from stockarmobile.supplier_purchase_payments import PurchasePaymentDetail
 
         full_restore = set(sections) == set(BackupService.FULL_RESTORE_SECTIONS)
