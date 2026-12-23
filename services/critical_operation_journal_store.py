@@ -23,6 +23,11 @@ class CriticalOperationJournalStore:
         try:
             parsed = make_url(database_url)
             backend = parsed.get_backend_name()
+            # SQLAlchemy/Render may expose PostgreSQL URLs as either postgres://
+            # or postgresql://. They refer to the same backend and must never be
+            # treated as different endpoints for the production independence check.
+            if backend == "postgres":
+                backend = "postgresql"
             if backend == "sqlite":
                 return (backend, "", parsed.database or "")
             if not parsed.host:
@@ -45,6 +50,8 @@ class CriticalOperationJournalStore:
         self._independent = self._is_independent_endpoint(configured, app_database_url)
         self._fallback_db = fallback_db if not configured else None
         url = configured or app_database_url
+        if url and url.startswith("postgres://"):
+            url = "postgresql://" + url[len("postgres://"):]
         self._engine: Engine | None = None if self._fallback_db is not None else (
             create_engine(url, pool_pre_ping=True, pool_recycle=300) if url else None
         )
