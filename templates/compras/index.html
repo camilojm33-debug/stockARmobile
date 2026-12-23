@@ -84,6 +84,10 @@
         <div class="card-body">
           <form method="post" id="purchaseForm">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="purchase_user_id" value="{{ current_user.id }}">
+            <input type="hidden" name="purchase_company_id" value="{{ selected_company_id }}">
+            <input type="hidden" name="purchase_branch_id" value="{{ purchase_branch_id or '' }}">
+            <input type="hidden" name="purchase_request_key" value="{{ purchase_request_key }}">
             {% if current_user.role == 'superadmin' and selected_company_id %}
             <input type="hidden" name="company_id" value="{{ selected_company_id }}">
             {% endif %}
