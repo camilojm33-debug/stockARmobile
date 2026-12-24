@@ -121,11 +121,11 @@
 
       const heroTitle = hero.querySelector("h1");
       const heroLead = hero.querySelector("p.lead");
-      if (heroTitle) heroTitle.textContent = "Controlá tu comercio desde cualquier lugar";
-      if (heroLead) heroLead.textContent = "Vendé, controlá stock, manejá caja, clientes y presupuestos desde una sola plataforma. Probalo gratis durante 10 días y seguí tu negocio desde la PC o el celular.";
+      if (heroTitle) heroTitle.textContent = "Gestioná tu comercio y preparalo para facturar con ARCA.";
+      if (heroLead) heroLead.textContent = "Stock, ventas, caja y clientes en una sola plataforma, con agentes IA para ayudarte a vender y decidir. Sumá facturación electrónica ARCA desde el plan Negocio.";
 
       /* Reemplazá el mockup abstracto por una captura real del producto disponible en el repositorio. */
-      const mockup = hero.querySelector(".hero-mockup");
+      const mockup = hero.querySelector(".hero-product-window");
       if (mockup && !mockup.querySelector(".landing-v2-hero-real")) {
         mockup.innerHTML = `<div class="landing-v2-hero-real" style="position:relative;overflow:hidden;border-radius:22px;border:1px solid var(--border);background:var(--surface-strong)"><img src="/static/assets/images/landing-demo-poster.jpg" alt="Captura real de StockARmobile" style="display:block;width:100%;height:auto;min-height:360px;object-fit:cover;object-position:center"><div style="position:absolute;left:14px;bottom:14px;right:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:14px;background:rgba(2,8,23,.78);color:#fff;backdrop-filter:blur(8px)"><span style="font-size:.75rem;font-weight:700">StockARmobile · vista real</span><span style="font-size:.7rem;opacity:.9">Ventas · Stock · Caja</span></div></div>`;
       }

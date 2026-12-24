@@ -8,7 +8,7 @@ from app import _plan_feature_flags
 
 def test_plan_feature_flags_include_wholesale_and_supplier_purchases():
     flags = _plan_feature_flags(SimpleNamespace(
-        features_json="compras,wholesale_pricing,promotions,pricing_controller",
+        features_json="compras,wholesale_pricing,promotions,pricing_controller,arca",
         max_users=8,
         max_products=12000,
         max_clients=12000,
@@ -18,6 +18,7 @@ def test_plan_feature_flags_include_wholesale_and_supplier_purchases():
     assert flags["mayoristas"] is True
     assert flags["promociones"] is True
     assert flags["controlador_precios"] is True
+    assert flags["arca"] is True
 
 
 @pytest.mark.parametrize(
@@ -77,6 +78,9 @@ def test_paid_saas_plan_bootstrap_prices_are_increased_twenty_percent():
     assert prices["entrepreneur"] == 15598.80
     assert prices["business"] == 35998.80
     assert prices["premium"] == 65998.80
+    features = {row["code"]: row["features_json"].split(",") for row in PlanService.PLAN_CATALOG}
+    assert "arca" in features["business"]
+    assert features["premium"] == ["all"]
 
 
 def test_landing_promotes_commercial_tools_and_plan_comparison(app):
@@ -89,6 +93,11 @@ def test_landing_promotes_commercial_tools_and_plan_comparison(app):
     assert "Controlador de promociones" in body
     assert "Control global de precios" in body
     assert "Compras a proveedores" in body
+    assert "Facturá con ARCA desde el plan Negocio" in body
+    assert "Facturación electrónica ARCA" in body
+    assert "Offline en funciones compatibles" in body
+    assert "¿Qué funciones puedo usar sin conexión?" in body
+    assert "checkout y los cobros QR requieren conexión" in body
     assert "/precios-mayoristas-para-comercios" in body
     assert 'href="#video-demo"' in body
     assert "Ver demo en video" in body

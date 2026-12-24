@@ -8,6 +8,7 @@ from flask_login import login_user, logout_user
 
 from app import Client, Company, Plan, Product, Subscription, User, db, utcnow
 from services.plan_service import PlanService
+from services.ai_agent.usage_service import can_use_commercial_feature
 from services.wholesale_pricing_service import (
     apply_price_snapshot,
     apply_wholesale_prices,
@@ -2050,3 +2051,79 @@ def test_wholesale_template_and_export_keep_product_text_literal(wholesale_datab
         assert row[2].data_type == "n"
         assert row[3].data_type == "n"
         workbook.close()
+
+
+def test_arca_entitlement_starts_at_business_and_includes_premium(wholesale_database):
+    data = wholesale_database
+    subscription = data["subscription"]
+    company = data["company"]
+
+    # Negocio grants ARCA without requiring an AI add-on.
+    assert can_use_commercial_feature(company, "arca").allowed is True
+
+    # Emprendedor does not grant ARCA.
+    subscription.plan_id = data["entrepreneur_plan"].id
+    db.session.commit()
+    access = can_use_commercial_feature(company, "arca")
+    assert access.allowed is False
+    assert "requiere Negocio" in access.reason
+
+    # Premium includes all commercial features.
+    premium = Plan.query.filter_by(code="premium").first()
+    subscription.plan_id = premium.id
+    db.session.commit()
+    assert can_use_commercial_feature(company, "arca").allowed is True
+
+
+def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wholesale_database, app):
+    data = wholesale_database
+    company = data["company"]
+    subscription = data["subscription"]
+    admin = data["admin"]
+
+    from sales import _can_issue_arca_pos
+
+    assert _can_issue_arca_pos(admin) is True
+
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = str(admin.id)
+        session["_fresh"] = True
+
+    # Negocio can inspect the fiscal connection state even before configuring it.
+    allowed = client.get("/admin/facturacion/arca/api/estado")
+    assert allowed.status_code == 200
+    assert allowed.get_json()["status"] == "not_configured"
+    fiscal_hub = client.get("/admin/facturacion?tab=electronica")
+    assert fiscal_hub.status_code == 200
+    assert "Tu empresa, lista para facturar con ARCA" in fiscal_hub.get_data(as_text=True)
+
+    subscription.plan_id = data["entrepreneur_plan"].id
+    db.session.commit()
+
+    assert _can_issue_arca_pos(admin) is False
+    denied = client.get("/admin/facturacion/arca/api/estado")
+    assert denied.status_code == 403
+    assert denied.get_json()["required_plan"] == "business"
+    assert "requiere Negocio" in denied.get_json()["error"]
+    locked_hub = client.get("/admin/facturacion?tab=electronica")
+    assert locked_hub.status_code == 200
+    locked_body = locked_hub.get_data(as_text=True)
+    assert 'id="arca-plan-required"' in locked_body
+    assert "Disponible desde el plan Negocio" in locked_body
+
+    # The dashboard remains available for read-only commercial history, while
+    # fiscal setup/emission tabs and report exports require the Negocio plan.
+    default_hub = client.get("/admin/facturacion")
+    assert default_hub.status_code == 200
+    assert "Centro de comprobantes" in default_hub.get_data(as_text=True)
+
+    # Historical billing data remains exportable as a read-only record.
+    report_export = client.get("/admin/facturacion/reportes/export?format=csv")
+    assert report_export.status_code == 200
+    assert report_export.mimetype == "text/csv"
+
+    # Legacy billing settings must not bypass the plan gate.
+    legacy_settings = client.post("/admin/company-settings/billing")
+    assert legacy_settings.status_code == 302
+    assert "/admin/facturacion?tab=electronica" in legacy_settings.headers["Location"]
