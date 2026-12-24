@@ -323,3 +323,23 @@ def test_superadmin_product_stock_report_uses_selected_company_branch(app, monke
         assert rows[1][1] == "Producto sucursal seleccionada"
         assert rows[1][2] == 7
         db.session.rollback()
+
+def test_regular_tenant_cannot_resolve_another_companies_branch(app):
+    from flask_login import login_user
+    from werkzeug.exceptions import Forbidden
+    from stockarmobile.branch_context import get_active_branch_id_for_company
+
+    with app.app_context():
+        company_a = _company("Sucursal autorizada empresa A")
+        company_b = _company("Sucursal no autorizada empresa B")
+        _branch(company_a, "CENTRAL-A", default=True)
+        _branch(company_b, "CENTRAL-B", default=True)
+        admin = _user(company_a, "admin-no-cross-company-branch", role="admin")
+        db.session.commit()
+
+        with app.test_request_context("/"):
+            login_user(admin)
+            with pytest.raises(Forbidden):
+                get_active_branch_id_for_company(company_b.id)
+
+        db.session.rollback()
