@@ -412,10 +412,10 @@ def test_sales_csv_and_xlsx_exports_keep_customer_text_literal(
         "-1+1",
         "@SUM(1,1)",
         " =1+1",
-        "\\t=1+1",
-        "\\r=1+1",
-        "\\n=1+1",
-        "\\ttexto",
+        "\t=1+1",
+        "\r=1+1",
+        "\n=1+1",
+        "\ttexto",
     ]
     with app.app_context():
         company = Company.query.filter_by(name="Empresa seguridad QA").one()
@@ -450,7 +450,7 @@ def test_sales_csv_and_xlsx_exports_keep_customer_text_literal(
         if row[1].value is not None
     }
     for value in unsafe_values:
-        expected = value.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+        expected = value.replace("\r\n", "\n").replace("\r", "\n")
         row = rows_by_customer[expected]
         assert row[1].value == expected
         assert row[1].data_type == "s"
@@ -469,7 +469,7 @@ def test_supplier_purchase_xlsx_export_keeps_user_text_literal(
     unsafe_supplier = "=1+1"
     unsafe_product = "@SUM(1,1)"
     unsafe_status = "-1+1"
-    unsafe_note = "\\t=1+1"
+    unsafe_note = "\t=1+1"
 
     with app.app_context():
         company = Company.query.filter_by(name="Empresa seguridad QA").one()
@@ -523,7 +523,7 @@ def test_supplier_purchase_xlsx_export_keeps_user_text_literal(
         (10, unsafe_note),
     ):
         cell = row[column - 1]
-        normalized = expected.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+        normalized = expected.replace("\r\n", "\n").replace("\r", "\n")
         assert cell.value == normalized
         assert cell.data_type == "s"
 
