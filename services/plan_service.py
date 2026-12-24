@@ -45,7 +45,7 @@ class PlanService:
             "max_products": 12000,
             "max_clients": 12000,
             "max_branches": 1,
-            "features_json": "inventario,ventas,clientes,compras,caja,reportes,excel,kardex,pricing_controller,promotions,wholesale_pricing",
+            "features_json": "inventario,ventas,clientes,compras,caja,reportes,excel,kardex,pricing_controller,promotions,wholesale_pricing,arca",
             "state": "active",
         },
         {
