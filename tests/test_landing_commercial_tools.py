@@ -95,6 +95,9 @@ def test_landing_promotes_commercial_tools_and_plan_comparison(app):
     assert "Compras a proveedores" in body
     assert "Facturá con ARCA desde el plan Negocio" in body
     assert "Facturación electrónica ARCA" in body
+    assert "Offline en funciones compatibles" in body
+    assert "¿Qué funciones puedo usar sin conexión?" in body
+    assert "checkout y los cobros QR requieren conexión" in body
     assert "/precios-mayoristas-para-comercios" in body
     assert 'href="#video-demo"' in body
     assert "Ver demo en video" in body
