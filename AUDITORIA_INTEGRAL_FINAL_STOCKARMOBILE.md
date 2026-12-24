@@ -713,3 +713,21 @@ Se implementó `CRITICAL_JOURNAL_DATABASE_URL`. Si falta o falla en producción,
 - Backup externo independiente, rollback de aplicación, staging y Render LIVE: PENDIENTES EXTERNOS; no se modificaron secretos ni se hizo despliegue.
 
 No se probaron sandbox de Mercado Pago, Android físico ni Render LIVE. No hubo migraciones fiscales ni reales, pagos reales, push, integración, staging ni producción.
+
+
+## Actualización posterior — endurecimiento de exportaciones y cierre de regresiones
+
+El trabajo de esta fase continuó sobre la misma rama, sin crear una rama alternativa ni modificar los flujos de cobro.
+
+Se incorporó protección de serialización literal para:
+- Ventas: exportaciones CSV y XLSX.
+- Compras: exportación XLSX por proveedor.
+- Caja: exportaciones CSV y XLSX.
+- Precios mayoristas: plantilla y exportación XLSX.
+- Reportes: controles tab/CR/LF al comienzo de campos CSV, incluso cuando luego aparece texto común.
+
+Las pruebas agregadas verifican que el texto controlado por usuarios se conserva como texto literal y que importes, cantidades y demás celdas numéricas mantienen tipos numéricos. Los hallazgos SEC-003 y SEC-004 quedan corregidos en código; POT-001, POT-002 y POT-004 también cuentan con mitigaciones y pruebas incorporadas.
+
+La actualización no altera lógica de ventas, checkout, Mercado Pago, activaciones, renovaciones, cancelaciones, webhooks, ARCA ni backups/restauraciones. El archivo SECURITY-REVIEW.md mantiene el detalle de hallazgos, evidencia y limitaciones pendientes.
+
+La aprobación se condiciona al resultado final de GitHub Actions para el SHA actual y a la verificación operativa de la base comercial productiva, la base journal y la transición PWA en dispositivos reales. Esta auditoría sigue siendo parcial y no certifica exhaustivamente todo el repositorio.
