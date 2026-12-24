@@ -27,7 +27,7 @@ Fuente: `services/plan_service.py`. `ensure_defaults()` sólo crea planes ausent
 |---|---:|---:|---:|---:|---:|---:|---|
 | Trial | ARS 0 | 10 días | 2 | 150 | 250 | 1 | Inventario, ventas, clientes, reportes básicos |
 | Emprendedor | ARS 15.598,80 | 30 días | 3 | 1.200 | 2.000 | 1 | Inventario, ventas, clientes, reportes, Excel |
-| Negocio | ARS 35.998,80 | 30 días | 8 | 12.000 | 12.000 | 1 | Emprendedor + compras, caja, kardex, controlador de precios, promociones y mayoristas |
+| Negocio | ARS 35.998,80 | 30 días | 8 | 12.000 | 12.000 | 1 | Emprendedor + compras, caja, kardex, controlador de precios, promociones, mayoristas y facturación electrónica ARCA |
 | Premium | ARS 65.998,80 | 30 días | 50 | 100.000 | 100.000 | 5 | `all` según catálogo de bootstrap |
 
 Confirmar en la base efectiva precio, moneda, duración, límites, estado y `features_json` de cada plan antes de anunciarlo. El literal `all` debe contrastarse con el gating de cada endpoint para evitar prometer disponibilidad no verificada.
@@ -65,6 +65,8 @@ Pruebas actuales verifican herramientas, cuotas, aislamiento, permisos y borrado
 
 ## ARCA como oferta comercial
 
+- Entitlement: la función comercial `arca` está incluida desde Negocio; Premium la incluye por su atributo `all`. La migración `20261224_01_arca_business_plan` actualiza el plan Negocio ya existente sin sobrescribir otros atributos.
+- El acceso al Centro fiscal, la configuración fiscal y las operaciones ARCA se valida en servidor contra la suscripción comercial vigente. La autorización productiva de Super Admin y las condiciones fiscales por empresa siguen siendo obligatorias.
 - Código: Facturas A/B/C en POS y componentes para exportación E/WSFEX separados.
 - Verificado en CI: reglas, estados, aislamiento, concurrencia y tickets con CAE condicionado a autorización persistida.
 - No validado en vivo: certificados, delegaciones, CAE de homologación/productivo y PDF/ticket con hardware real.
