@@ -2091,7 +2091,7 @@ def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wh
         session["_fresh"] = True
 
     # Negocio can inspect the fiscal connection state even before configuring it.
-    allowed = client.get("/facturacion/arca/api/estado")
+    allowed = client.get("/admin/facturacion/arca/api/estado")
     assert allowed.status_code == 200
     assert allowed.get_json()["status"] == "not_configured"
     fiscal_hub = client.get("/facturacion?tab=electronica")
@@ -2102,7 +2102,7 @@ def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wh
     db.session.commit()
 
     assert _can_issue_arca_pos(admin) is False
-    denied = client.get("/facturacion/arca/api/estado")
+    denied = client.get("/admin/facturacion/arca/api/estado")
     assert denied.status_code == 403
     assert denied.get_json()["required_plan"] == "business"
     assert "requiere Negocio" in denied.get_json()["error"]
