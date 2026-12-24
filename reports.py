@@ -20,11 +20,13 @@ bp = Blueprint("reports", __name__)
 def _spreadsheet_text_is_formula_like(value):
     if not isinstance(value, str) or not value:
         return False
-    candidate = value.lstrip(" \t\r\n")
-    if not candidate:
-        return value[0] in {"\t", "\r", "\n"}
-    return candidate[0] in {"=", "+", "-", "@", "\t", "\r", "\n"}
-
+    leading = value[: len(value) - len(value.lstrip(" \t\r\n"))]
+    candidate = value[len(leading):]
+    # A leading tab/CR/LF can be ignored by spreadsheet importers; prefix it
+    # even when ordinary text follows, not only when a formula marker follows.
+    if any(character in {"\t", "\r", "\n"} for character in leading):
+        return True
+    return bool(candidate and candidate[0] in {"=", "+", "-", "@"})
 
 def _csv_spreadsheet_value(value):
     if _spreadsheet_text_is_formula_like(value):
