@@ -2112,6 +2112,16 @@ def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wh
     assert 'id="arca-plan-required"' in locked_body
     assert "Disponible desde el plan Negocio" in locked_body
 
+    # The default billing dashboard contains fiscal status/PDF details too.
+    default_locked_hub = client.get("/facturacion")
+    assert default_locked_hub.status_code == 200
+    assert 'id="arca-plan-required"' in default_locked_hub.get_data(as_text=True)
+
+    # Direct report exports must not bypass the tab-level entitlement.
+    report_export = client.get("/facturacion/reportes/export?format=csv")
+    assert report_export.status_code == 302
+    assert "/facturacion?tab=electronica" in report_export.headers["Location"]
+
     # Legacy billing settings must not bypass the plan gate.
     legacy_settings = client.post("/company-settings/billing")
     assert legacy_settings.status_code == 302
