@@ -17,32 +17,92 @@ from stockarmobile.helpers.dates import local_day_bounds_utc_naive, local_today,
 bp = Blueprint("reports", __name__)
 
 
+def _spreadsheet_text_is_formula_like(value):
+    if not isinstance(value, str) or not value:
+        return False
+    leading = value[: len(value) - len(value.lstrip(" \t\r\n"))]
+    candidate = value[len(leading):]
+    # A leading tab/CR/LF can be ignored by spreadsheet importers; prefix it
+    # even when ordinary text follows, not only when a formula marker follows.
+    if any(character in {"\t", "\r", "\n"} for character in leading):
+        return True
+    return bool(candidate and candidate[0] in {"=", "+", "-", "@"})
+
+def _csv_spreadsheet_value(value):
+    if _spreadsheet_text_is_formula_like(value):
+        return "'" + value
+    return value
+
+
+def _csv_spreadsheet_rows(rows):
+    return [
+        [_csv_spreadsheet_value(value) for value in row]
+        for row in rows
+    ]
+
+
+def _append_excel_row_as_text(sheet, row):
+    sheet.append(row)
+    for cell in sheet[sheet.max_row]:
+        if isinstance(cell.value, str):
+            cell.data_type = "s"
+
+
+def _selected_report_company_id():
+    from app import Company
+
+    role = getattr(current_user, "role", None)
+    if role == "superadmin":
+        company_id = request.values.get("company_id", type=int)
+        if company_id is None:
+            company_id = getattr(current_user, "company_id", None)
+    else:
+        company_id = getattr(current_user, "company_id", None)
+    company = Company.query.filter_by(id=company_id, active=True).first() if company_id else None
+    if company is None:
+        from flask import abort
+        abort(400)
+    return int(company.id)
+
+
+def _apply_report_tenant_scope(query, model):
+    if not hasattr(model, "company_id"):
+        return query
+    company_id = _selected_report_company_id()
+    return query.filter(model.company_id == company_id)
+
+
 def _company_timezone_name():
     from app import Company
-    company = Company.query.filter_by(id=getattr(current_user, "company_id", None)).first()
+    company_id = _selected_report_company_id()
+    company = Company.query.filter_by(id=company_id).first()
     return (getattr(company, "timezone", None) or "America/Argentina/Buenos_Aires").strip() or "America/Argentina/Buenos_Aires"
 
 
 def _branch_scope_requested():
     if request.args.get("branch_scope") != "all" or getattr(current_user, "role", None) not in {"admin", "superadmin"}:
         return False
+    from app import Company
     from stockarmobile.branch_context import multibranch_enabled
-    return bool(multibranch_enabled())
+    company = Company.query.filter_by(id=_selected_report_company_id(), active=True).first()
+    return bool(multibranch_enabled(company))
 
 
 def _apply_branch_scope(query, model):
     if not hasattr(model, "branch_id") or _branch_scope_requested():
         return query
-    from stockarmobile.branch_context import get_active_branch_id
-    branch_id = get_active_branch_id()
+    from stockarmobile.branch_context import get_active_branch_id_for_company
+    branch_id = get_active_branch_id_for_company(_selected_report_company_id())
     return query.filter(model.branch_id == branch_id) if branch_id is not None else query
 
 
 def _selected_report_scope():
     if _branch_scope_requested():
         return "all", "Todas las sucursales"
-    from stockarmobile.branch_context import get_active_branch
-    active = get_active_branch()
+    from stockarmobile.branch_context import get_active_branch_id_for_company, get_active_branch
+    company_id = _selected_report_company_id()
+    branch_id = get_active_branch_id_for_company(company_id)
+    active = get_active_branch(branch_id=branch_id, company_id=company_id)
     return (str(active.id), active.name) if active is not None else ("", "Consolidado")
 
 
@@ -78,13 +138,13 @@ def index():
     def _apply_date(q, col):
         return q.filter(col >= start_utc, col < end_utc)
 
-    sales_query = scope_query_to_company(
+    sales_query = _apply_report_tenant_scope(
         db.session.query(db.func.coalesce(db.func.sum(Sale.total_amount), 0)), Sale
     ).filter(db.func.lower(db.func.trim(Sale.status)).in_(CONFIRMED_SALE_STATUSES))
     sales_query = _apply_branch_scope(sales_query, Sale)
     sales_total = _apply_date(sales_query, Sale.date).scalar() or 0
-    purchases_total = _apply_date(_apply_branch_scope(scope_query_to_company(db.session.query(db.func.coalesce(db.func.sum(PurchaseOrder.total_amount), 0)), PurchaseOrder), PurchaseOrder), PurchaseOrder.date).scalar() or 0
-    expenses_total = _apply_date(_apply_branch_scope(scope_query_to_company(db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)), Expense), Expense), Expense.date).scalar() or 0
+    purchases_total = _apply_date(_apply_branch_scope(_apply_report_tenant_scope(db.session.query(db.func.coalesce(db.func.sum(PurchaseOrder.total_amount), 0)), PurchaseOrder), PurchaseOrder), PurchaseOrder.date).scalar() or 0
+    expenses_total = _apply_date(_apply_branch_scope(_apply_report_tenant_scope(db.session.query(db.func.coalesce(db.func.sum(Expense.amount), 0)), Expense), Expense), Expense.date).scalar() or 0
     return render_template(
         "reportes/index.html",
         sales_total=sales_total,
@@ -103,7 +163,7 @@ def _balance_rows(start_value=None, end_value=None):
     start_utc, end_utc, _, _, _ = _local_date_range(start_value, end_value)
 
     def total(model, amount_column, date_column, *, confirmed_sales_only=False):
-        query = scope_query_to_company(
+        query = _apply_report_tenant_scope(
             db.session.query(db.func.coalesce(db.func.sum(amount_column), 0)), model
         ).filter(date_column >= start_utc, date_column < end_utc)
         query = _apply_branch_scope(query, model)
@@ -129,7 +189,7 @@ def balance_csv():
     output = StringIO()
     writer = csv.writer(output)
     writer.writerow(["Concepto", "Importe"])
-    writer.writerows(rows)
+    writer.writerows(_csv_spreadsheet_rows(rows))
     writer.writerow([])
     writer.writerow(["Desde", start_day.isoformat()])
     writer.writerow(["Hasta", end_day.isoformat()])
@@ -145,7 +205,7 @@ def export_csv(kind):
     rows, filename = _rows_for(kind)
     output = StringIO()
     writer = csv.writer(output)
-    writer.writerows(rows)
+    writer.writerows(_csv_spreadsheet_rows(rows))
     _, _, start_day, end_day, _ = _local_date_range(request.args.get("desde"), request.args.get("hasta"))
     response = make_response(output.getvalue())
     response.headers["Content-Type"] = "text/csv; charset=utf-8"
@@ -164,7 +224,7 @@ def export_excel(kind):
     header_fill = PatternFill("solid", fgColor="2563EB")
     header_font = Font(color="FFFFFF", bold=True)
     for row_index, row in enumerate(rows, start=1):
-        sheet.append(row)
+        _append_excel_row_as_text(sheet, row)
         if row_index == 1:
             for cell in sheet[row_index]:
                 cell.fill = header_fill
@@ -271,7 +331,7 @@ def balance_excel():
     sheet = workbook.active
     sheet.title = "Balance"
     for row in rows:
-        sheet.append(row)
+        _append_excel_row_as_text(sheet, row)
     header_fill = PatternFill("solid", fgColor="2563EB")
     header_font = Font(color="FFFFFF", bold=True)
     for cell in sheet[1]:
@@ -291,7 +351,7 @@ def _rows_for(kind):
     start_utc, end_utc, _, _, tz_name = _local_date_range(request.args.get("desde"), request.args.get("hasta"))
     if kind == "ventas":
         query = _date_filter(
-            _apply_branch_scope(scope_query_to_company(
+            _apply_branch_scope(_apply_report_tenant_scope(
                 Sale.query.options(selectinload(Sale.items).selectinload(SaleItem.product)).order_by(Sale.date.desc()),
                 Sale,
             ).filter(db.func.lower(db.func.trim(Sale.status)).in_(CONFIRMED_SALE_STATUSES)), Sale),
@@ -301,24 +361,31 @@ def _rows_for(kind):
         )
         return [["ID", "Cliente", "Total", "Fecha", "Unidades"]] + [[s.id, s.customer or "", s.total_amount or 0, format_local_datetime(s.date, tz_name), "; ".join(f"{item.product.name if item.product else f'Producto {item.product_id}'} ({item.product.unit_measure if item.product else 'u'}) x {item.quantity:g}" for item in s.items)] for s in query.all()], "ventas"
     if kind == "compras":
-        query = _date_filter(_apply_branch_scope(scope_query_to_company(PurchaseOrder.query.order_by(PurchaseOrder.date.desc()), PurchaseOrder), PurchaseOrder), PurchaseOrder.date, start_utc, end_utc)
+        query = _date_filter(_apply_branch_scope(_apply_report_tenant_scope(PurchaseOrder.query.order_by(PurchaseOrder.date.desc()), PurchaseOrder), PurchaseOrder), PurchaseOrder.date, start_utc, end_utc)
         return [["ID", "Proveedor", "Total", "Fecha"]] + [[p.id, p.supplier.name if p.supplier else "", p.total_amount or 0, format_local_datetime(p.date, tz_name)] for p in query.all()], "compras"
     if kind == "gastos":
-        query = _date_filter(_apply_branch_scope(scope_query_to_company(Expense.query.order_by(Expense.date.desc()), Expense), Expense), Expense.date, start_utc, end_utc)
+        query = _date_filter(_apply_branch_scope(_apply_report_tenant_scope(Expense.query.order_by(Expense.date.desc()), Expense), Expense), Expense.date, start_utc, end_utc)
         return [["ID", "Categoria", "Descripcion", "Importe", "Fecha"]] + [[e.id, e.category, e.description, e.amount, format_local_datetime(e.date, tz_name)] for e in query.all()], "gastos"
     if kind == "caja":
-        query = _date_filter(_apply_branch_scope(scope_query_to_company(CashMovement.query.order_by(CashMovement.created_at.desc()), CashMovement), CashMovement), CashMovement.created_at, start_utc, end_utc)
+        query = _date_filter(_apply_branch_scope(_apply_report_tenant_scope(CashMovement.query.order_by(CashMovement.created_at.desc()), CashMovement), CashMovement), CashMovement.created_at, start_utc, end_utc)
         return [["ID", "Tipo", "Categoria", "Importe", "Fecha"]] + [[m.id, m.movement_type, m.category or "", m.amount, format_local_datetime(m.created_at, tz_name)] for m in query.all()], "caja"
     if kind == "clientes":
-        return [["ID", "Nombre", "Email", "WhatsApp", "Saldo", "Credito"]] + [[c.id, c.name, c.email or "", c.whatsapp or "", c.balance or 0, c.credit_limit or 0] for c in scope_query_to_company(Client.query.order_by(Client.name), Client).all()], "clientes"
+        return [["ID", "Nombre", "Email", "WhatsApp", "Saldo", "Credito"]] + [[c.id, c.name, c.email or "", c.whatsapp or "", c.balance or 0, c.credit_limit or 0] for c in _apply_report_tenant_scope(Client.query.order_by(Client.name), Client).all()], "clientes"
     if kind in {"productos", "stock"}:
-        products = scope_query_to_company(Product.query.order_by(Product.name), Product).all()
-        from stockarmobile.branch_context import get_active_branch_id
+        products = _apply_report_tenant_scope(Product.query.order_by(Product.name), Product).all()
+        from stockarmobile.branch_context import get_active_branch_id_for_company
         from app import BranchStock
-        branch_id = get_active_branch_id() if not _branch_scope_requested() else None
+        report_company_id = _selected_report_company_id()
+        branch_id = get_active_branch_id_for_company(report_company_id) if not _branch_scope_requested() else None
         stocks = {}
         if branch_id is not None:
-            stocks = {row.product_id: row for row in BranchStock.query.filter_by(company_id=getattr(current_user, "company_id", None), branch_id=branch_id).all()}
+            stocks = {
+                row.product_id: row
+                for row in BranchStock.query.filter_by(
+                    company_id=report_company_id,
+                    branch_id=branch_id,
+                ).all()
+            }
         def product_stock(product):
             return float(stocks[product.id].stock or 0) if branch_id is not None and product.id in stocks else (0.0 if branch_id is not None else float(product.stock or 0))
         if kind == "productos":

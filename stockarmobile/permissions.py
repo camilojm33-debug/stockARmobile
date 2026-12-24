@@ -85,6 +85,7 @@ def employee_endpoint_permission(endpoint: str | None, method: str = "GET"):
         "whatsapp_agent.ai_order_detail",
         "whatsapp_agent.ai_order_shipping",
         "whatsapp_agent.ai_order_mark_picked_up",
+        "whatsapp_agent.ai_order_mark_item_picked_up",
     }:
         return "ai_access"
 

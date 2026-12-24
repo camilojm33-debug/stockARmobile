@@ -72,6 +72,25 @@ app = create_app(__name__, template_folder="templates", static_folder="static")
 sys.modules.setdefault("app", sys.modules[__name__])
 is_production_env = bool(app.config.get("IS_PRODUCTION_ENV", False))
 
+from services.critical_operation_journal_store import (
+    CriticalOperationJournalStore,
+)
+
+critical_journal_store = CriticalOperationJournalStore(
+    app.config.get("SQLALCHEMY_DATABASE_URI"),
+    fallback_db=db,
+)
+
+if is_production_env:
+    # Never silently fall back to the commercial database in production:
+    # replacing/restoring it must not erase the critical-operation journal.
+    # Initialize and verify the separate schema before serving any request. This
+    # remains safe even if a Render Blueprint update has not yet changed the
+    # service start command; the initializer never touches DATABASE_URL.
+    critical_journal_store.require_available(require_independent=True)
+    critical_journal_store.ensure_schema()
+    critical_journal_store.verify_schema()
+
 MONEY = db.Numeric(18, 2)
 PERCENT = db.Numeric(10, 4)
 
@@ -1112,6 +1131,38 @@ class Client(db.Model):
     @property
     def telefono(self):
         return self.phone
+
+
+class OfflineClientCreation(db.Model):
+    __tablename__ = "offline_client_creations"
+    __table_args__ = (
+        UniqueConstraint("company_id", "request_key", name="uq_offline_client_creation_company_key"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, nullable=False)
+    user_id = db.Column(db.Integer, nullable=False)
+    branch_id = db.Column(db.Integer, nullable=True)
+    request_key = db.Column(db.String(128), nullable=False)
+    payload_hash = db.Column(db.String(64), nullable=False)
+    response_location = db.Column(db.String(512), nullable=False)
+
+
+class PurchaseCreationRequest(db.Model):
+    __tablename__ = "purchase_creation_requests"
+    __table_args__ = (
+        UniqueConstraint("request_key", name="uq_purchase_creation_request_key"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    company_id = db.Column(db.Integer, nullable=False)
+    user_id = db.Column(db.Integer, nullable=False)
+    branch_id = db.Column(db.Integer, nullable=True)
+    request_key = db.Column(db.String(128), nullable=False)
+    payload_hash = db.Column(db.String(64), nullable=False)
+    purchase_id = db.Column(db.Integer, nullable=True)
+    purchase_date = db.Column(db.DateTime, nullable=True)
+    response_location = db.Column(db.String(512), nullable=False)
 
 
 class WhatsAppConsentEvent(db.Model):
@@ -3286,12 +3337,18 @@ def inject_branch_switcher_context():
         from stockarmobile.branch_context import accessible_branches, get_active_branch_id, multibranch_enabled
         enabled = multibranch_enabled()
         choices = accessible_branches() if enabled else []
+        # Keep the UI switcher hidden when the plan does not enable multiple
+        # locations, but still expose the server-resolved default branch to the
+        # offline identity protocol. Single-branch tenants also need an exact
+        # branch identity when an offline client creation is replayed.
+        offline_branch_id = get_active_branch_id()
         return {"branch_switcher_enabled": bool(enabled and len(choices) > 1),
                 "branch_switcher_options": choices,
-                "active_branch_id": get_active_branch_id() if enabled else None}
+                "active_branch_id": offline_branch_id if enabled else None,
+                "offline_branch_id": offline_branch_id}
     except Exception:
         app.logger.exception("Could not prepare branch switcher context")
-        return {"branch_switcher_enabled": False, "branch_switcher_options": [], "active_branch_id": None}
+        return {"branch_switcher_enabled": False, "branch_switcher_options": [], "active_branch_id": None, "offline_branch_id": None}
 
 
 def _plan_feature_flags(plan):
@@ -3793,10 +3850,81 @@ def _user_has_permission(user, permission_key):
     return (permission_key or "").strip().lower() in normalized
 
 
+def _search_identity_context():
+    from stockarmobile.branch_context import get_active_branch_id
+
+    company_id = get_current_company_id()
+    company = db.session.get(Company, company_id) if company_id else None
+    # The active/default branch is part of identity even for single-branch
+    # plans; the UI selector can remain hidden without erasing branch identity.
+    branch_id = get_active_branch_id() if company else None
+    return {
+        "userId": str(current_user.id),
+        "companyId": str(company_id or ""),
+        "branchId": str(branch_id or ""),
+    }
+
+
 @app.route("/api/search")
-@login_required
+@tenant_required
 def api_search():
-    return jsonify({"results": global_search(request.args.get("q", ""))})
+    context = _search_identity_context()
+    valid_context = (
+        request.headers.get("X-Search-Version") == "20261221-sec001-2"
+        and request.headers.get("X-Search-User") == context["userId"]
+        and request.headers.get("X-Search-Company") == context["companyId"]
+        and request.headers.get("X-Search-Branch") == context["branchId"]
+    )
+    if valid_context:
+        response = jsonify({"results": global_search(request.args.get("q", ""))})
+    else:
+        response = jsonify({
+            "code": "CLIENT_UPDATE_REQUIRED",
+            "requiredVersion": "20261221-sec001-2",
+            "error": "Esta versión ya no puede buscar. Guardá tu trabajo; cuando termine, actualizá la página.",
+        })
+        response.status_code = 409
+        response.headers["X-Search-Update-Required"] = "20261221-sec001-2"
+    nonce = request.headers.get("X-Search-Nonce", "")
+    if (
+        valid_context and len(nonce) == 32
+        and all(character in "0123456789abcdef" for character in nonce)
+        and nonce == request.args.get("_search_nonce")
+    ):
+        response.headers["X-Search-Nonce"] = nonce
+        response.headers["X-Search-Version"] = "20261221-sec001-2"
+        response.headers["X-Search-User"] = context["userId"]
+        response.headers["X-Search-Company"] = context["companyId"]
+        response.headers["X-Search-Branch"] = context["branchId"]
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.route("/api/offline/identity")
+@tenant_required
+def api_offline_identity():
+    response = jsonify(_search_identity_context())
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.after_request
+def add_offline_snapshot_context(response):
+    if (
+        request.method == "GET"
+        and request.path in {
+            "/productos/api/products", "/clientes/api/clients", "/ventas/api/recent",
+        }
+        and current_user.is_authenticated
+        and response.status_code == 200
+        and response.is_json
+    ):
+        context = _search_identity_context()
+        response.headers["X-Offline-User-Id"] = context["userId"]
+        response.headers["X-Offline-Company-Id"] = context["companyId"]
+        response.headers["X-Offline-Branch-Id"] = context["branchId"]
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @app.route("/api/notifications")

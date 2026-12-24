@@ -839,6 +839,14 @@ def save_item(list_id):
     return redirect(url_for("wholesale_pricing.index", list_id=list_id))
 
 
+def _append_wholesale_excel_row_as_text(sheet, row):
+    """Keep product identifiers and names literal in wholesale XLSX files."""
+    sheet.append(row)
+    for cell in sheet[sheet.max_row]:
+        if isinstance(cell.value, str):
+            cell.data_type = "s"
+
+
 @bp.get("/listas/<int:list_id>/plantilla.xlsx")
 @tenant_required
 @login_required
@@ -870,13 +878,15 @@ def download_template(list_id):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Precios mayoristas"
-    sheet.append(["barcode", "product_name", "min_quantity", "unit_price", "discount_percent", "active"])
+    _append_wholesale_excel_row_as_text(
+        sheet, ["barcode", "product_name", "min_quantity", "unit_price", "discount_percent", "active"]
+    )
     for product in products:
         tiers = tiers_by_product.get(int(product.id), [])
         if tiers:
             for tier in tiers:
                 is_percentage = tier.discount_percent is not None
-                sheet.append([
+                _append_wholesale_excel_row_as_text(sheet, [
                     product.barcode or "",
                     product.name or "",
                     float(tier.min_quantity or 1),
@@ -886,7 +896,9 @@ def download_template(list_id):
                 ])
         else:
             # Blank fixed price and discount means "do not import until a value is entered".
-            sheet.append([product.barcode or "", product.name or "", 1, None, None, True])
+            _append_wholesale_excel_row_as_text(
+                sheet, [product.barcode or "", product.name or "", 1, None, None, True]
+            )
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = sheet.dimensions
     for column, width in (("A", 24), ("B", 36), ("C", 18), ("D", 18), ("E", 20), ("F", 12)):
@@ -923,13 +935,15 @@ def export_list(list_id):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Precios mayoristas"
-    sheet.append(["barcode", "product_name", "min_quantity", "unit_price", "discount_percent", "active"])
+    _append_wholesale_excel_row_as_text(
+        sheet, ["barcode", "product_name", "min_quantity", "unit_price", "discount_percent", "active"]
+    )
     for row in rows:
         product = row.product
         if product is None or int(product.company_id) != company_id:
             continue
         is_percentage = row.discount_percent is not None
-        sheet.append([
+        _append_wholesale_excel_row_as_text(sheet, [
             product.barcode or "",
             product.name or "",
             float(row.min_quantity or 1),
@@ -943,6 +957,7 @@ def export_list(list_id):
         sheet.column_dimensions[column].width = width
     buffer = BytesIO()
     workbook.save(buffer)
+    workbook.close()
     buffer.seek(0)
     return send_file(
         buffer,

@@ -144,7 +144,8 @@ def _refresh_delivery_status(company_id, quote, delivery, actor_user_id):
     return delivery.pickup_status
 
 
-def register_item_pickup(*, company_id, quote_id, quote_item_id, quantity, actor_user_id, note=""):
+def register_item_pickup(*, company_id, quote_id, quote_item_id, quantity, actor_user_id, note="", commit=True):
+    """Record a pickup; callers can defer commit to include their audit in the transaction."""
     from app import QuoteItem
 
     quote, delivery = _locked_quote_and_delivery(company_id, quote_id)
@@ -156,12 +157,13 @@ def register_item_pickup(*, company_id, quote_id, quote_item_id, quantity, actor
         quantity=quantity, actor_user_id=actor_user_id, note=note,
     )
     status = _refresh_delivery_status(company_id, quote, delivery, actor_user_id)
-    db.session.commit()
+    if commit:
+        db.session.commit()
     return event, status
 
 
-def register_all_remaining_pickup(*, company_id, quote_id, actor_user_id, note=""):
-    """Bulk quick action used by the AI order screen; commits all line events atomically."""
+def register_all_remaining_pickup(*, company_id, quote_id, actor_user_id, note="", commit=True):
+    """Record remaining pickups; callers can defer commit to include their audit."""
     from app import QuoteItem, QuoteItemPickupEvent
 
     quote, delivery = _locked_quote_and_delivery(company_id, quote_id)
@@ -179,5 +181,6 @@ def register_all_remaining_pickup(*, company_id, quote_id, actor_user_id, note="
             )
             changed += 1
     status = _refresh_delivery_status(company_id, quote, delivery, actor_user_id)
-    db.session.commit()
+    if commit:
+        db.session.commit()
     return changed, status

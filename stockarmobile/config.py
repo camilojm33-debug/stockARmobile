@@ -70,6 +70,12 @@ def configure_app(app):
     app.config["IS_PRODUCTION_ENV"] = is_production_env
     app.config["IS_PYTEST_CONTEXT"] = is_pytest_context
 
+    critical_journal_url = (os.environ.get("CRITICAL_JOURNAL_DATABASE_URL") or "").strip()
+    if is_production_env and not is_pytest_context and not critical_journal_url:
+        raise RuntimeError(
+            "CRITICAL_JOURNAL_DATABASE_URL es obligatorio en producción."
+        )
+
     app.config["SECRET_KEY"] = secret_key or "stockarmobile-dev-secret"
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"

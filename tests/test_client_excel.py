@@ -161,6 +161,47 @@ def test_client_excel_export_contains_importable_and_derived_columns():
     workbook.close()
 
 
+@pytest.mark.parametrize("value", [
+    "=1+1", "+1", "-1", "@test", "\t=1+1", "\r=1+1", "\n=1+1",
+    " \t\r\n=1+1", " \t+1", " \n-1", " \r@value",
+])
+def test_client_excel_export_keeps_user_text_literal(value):
+    from datetime import date
+    from openpyxl import load_workbook
+
+    client = SimpleNamespace(
+        id=7, name=value, email=value, phone=value, whatsapp=value,
+        address=value, city=value, province=value, postal_code=value,
+        fiscal_legal_name=value, fiscal_doc_type=80, fiscal_doc_number=value,
+        fiscal_iva_condition_id=1, birthday=date(2000, 1, 2),
+        balance=123.5, credit_limit=500, notes=value, observations=value,
+        email_marketing_consent=value, whatsapp_marketing_consent=value,
+        whatsapp_marketing_consent_evidence=value,
+        account_current_enabled=True, active=True,
+    )
+    workbook = load_workbook(create_workbook(clients=[client], client_stats={}),
+                             read_only=True, data_only=False)
+    sheet = workbook["Clientes"]
+    headers = [cell.value for cell in next(sheet.iter_rows(min_row=1, max_row=1))]
+    row = list(next(sheet.iter_rows(min_row=2, max_row=2)))
+    for field in (
+        "nombre", "email", "telefono", "whatsapp", "direccion", "ciudad",
+        "provincia", "codigo_postal", "razon_social_fiscal",
+        "numero_documento_fiscal", "notas", "observaciones",
+        "consentimiento_email", "consentimiento_whatsapp",
+        "evidencia_consentimiento_whatsapp",
+    ):
+        cell = row[headers.index(field)]
+        # XML parsers normalize literal CR and CRLF in the existing XLSX writer.
+        assert cell.value == value.replace("\r\n", "\n").replace("\r", "\n")
+        assert cell.data_type == "s"
+    assert row[headers.index("saldo")].value == 123.5
+    assert row[headers.index("saldo")].data_type == "n"
+    assert row[headers.index("tipo_documento_fiscal")].data_type == "n"
+    assert row[headers.index("fecha_nacimiento")].value == "2000-01-02"
+    workbook.close()
+
+
 def test_client_excel_template_is_exposed_in_client_screen():
     from pathlib import Path
 

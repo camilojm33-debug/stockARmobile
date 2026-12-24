@@ -41,10 +41,13 @@ def _guard():
     if getattr(current_user, "role", None) not in {"admin", "superadmin"}: abort(403)
 
 
-def _purchase_context(supplier_id, purchase_id, company_id):
+def _purchase_context(supplier_id, purchase_id, company_id, *, for_update=False):
     from app import PurchaseOrder, Supplier
     supplier = Supplier.query.filter_by(id=supplier_id, company_id=company_id).first_or_404()
-    purchase = PurchaseOrder.query.filter_by(id=purchase_id, supplier_id=supplier.id, company_id=company_id).first_or_404()
+    purchase_query = PurchaseOrder.query.filter_by(id=purchase_id, supplier_id=supplier.id, company_id=company_id)
+    if for_update:
+        purchase_query = purchase_query.with_for_update().populate_existing()
+    purchase = purchase_query.first_or_404()
     return supplier, purchase
 
 
@@ -65,7 +68,9 @@ def register_routes(bp):
     def supplier_purchase_payment(supplier_id, purchase_id):
         _guard(); company_id = _company_id()
         if not company_id: abort(403)
-        supplier, purchase = _purchase_context(supplier_id, purchase_id, company_id)
+        supplier, purchase = _purchase_context(
+            supplier_id, purchase_id, company_id, for_update=request.method == "POST",
+        )
         detail = PurchasePaymentDetail.query.filter_by(purchase_order_id=purchase.id, company_id=company_id).first()
         if detail is None:
             detail = PurchasePaymentDetail(purchase_order_id=purchase.id, company_id=company_id, payment_method="CUENTA_CORRIENTE", paid_amount=Decimal("0.00"), secondary_paid_amount=Decimal("0.00"), payment_term_days=0, payment_status="pendiente")

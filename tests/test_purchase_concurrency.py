@@ -1,8 +1,105 @@
 from types import SimpleNamespace
 
 import app as stock_app
+import pytest
 
 from purchases import _apply_product_purchase_totals
+
+
+@pytest.mark.parametrize(
+    ("paid", "secondary", "new_total", "accepted"),
+    [(None, None, 80, True), (40, 30, 80, True), (40, 30, 70, True),
+     (40, 30, 69, False), (1.01, 0, 1.005, True)],
+)
+def test_purchase_edit_respects_recorded_payments(app, paid, secondary, new_total, accepted):
+    from decimal import Decimal, ROUND_HALF_UP
+    from app import Company, Product, PurchaseItem, PurchaseOrder, Supplier, User, db
+    from stockarmobile.supplier_purchase_payments import PurchasePaymentDetail
+
+    company = Company(name="Purchase payment test", active=True)
+    db.session.add(company)
+    db.session.flush()
+    user = User(username="purchase-payment-test", email="purchase-payment@example.test",
+                password_hash="test-hash", role="admin", active=True, company_id=company.id)
+    supplier = Supplier(name="Proveedor", company_id=company.id, active=True)
+    product = Product(company_id=company.id, barcode="PURCH-PAY-1", name="Producto",
+                      stock=1, cost_price=100, price=150, active=True)
+    db.session.add_all([user, supplier, product])
+    db.session.flush()
+    purchase = PurchaseOrder(company_id=company.id, supplier_id=supplier.id,
+                             subtotal=100, total_amount=100, status="recibida")
+    db.session.add(purchase)
+    db.session.flush()
+    db.session.add(PurchaseItem(purchase_order_id=purchase.id, product_id=product.id,
+                                quantity=1, unit_cost=100))
+    if paid is not None:
+        db.session.add(PurchasePaymentDetail(
+            purchase_order_id=purchase.id, company_id=company.id,
+            paid_amount=Decimal(str(paid)), secondary_paid_amount=Decimal(str(secondary)),
+        ))
+    db.session.commit()
+    user_id, supplier_id, purchase_id, product_id = user.id, supplier.id, purchase.id, product.id
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = str(user_id)
+        session["_fresh"] = True
+    response = client.post(
+        f"/compras/proveedores/{supplier_id}/compras/{purchase_id}/editar",
+        data={"product_id": str(product_id), "quantity": "1", "unit_cost": str(new_total)},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    db.session.expire_all()
+    actual = db.session.get(PurchaseOrder, purchase_id)
+    expected = Decimal(str(new_total if accepted else 100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    assert actual.total_amount == expected
+    if isinstance(new_total, int):
+        assert db.session.get(Product, product_id).cost_price == (new_total if accepted else 100)
+    if not accepted:
+        assert "inferior a los pagos ya registrados" in response.get_data(as_text=True)
+        detail = PurchasePaymentDetail.query.filter_by(purchase_order_id=purchase_id).one()
+        assert detail.paid_amount + detail.secondary_paid_amount == Decimal(70)
+
+
+def test_purchase_edit_keeps_company_and_branch_scope(app, monkeypatch):
+    from app import Branch, Company, PurchaseOrder, Supplier, User, db
+
+    company = Company(name="Own company", active=True)
+    foreign_company = Company(name="Other company", active=True)
+    db.session.add_all([company, foreign_company])
+    db.session.flush()
+    user = User(username="scoped-purchase", email="scoped-purchase@example.test",
+                password_hash="test-hash", role="admin", active=True, company_id=company.id)
+    branch_a = Branch(company_id=company.id, name="A", code="A", active=True)
+    branch_b = Branch(company_id=company.id, name="B", code="B", active=True)
+    supplier = Supplier(name="Own supplier", company_id=company.id, active=True)
+    foreign_supplier = Supplier(name="Foreign supplier", company_id=foreign_company.id, active=True)
+    db.session.add_all([user, branch_a, branch_b, supplier, foreign_supplier])
+    db.session.flush()
+    other_branch_purchase = PurchaseOrder(
+        company_id=company.id, supplier_id=supplier.id, branch_id=branch_b.id,
+        subtotal=100, total_amount=100,
+    )
+    foreign_purchase = PurchaseOrder(
+        company_id=foreign_company.id, supplier_id=foreign_supplier.id,
+        subtotal=100, total_amount=100,
+    )
+    db.session.add_all([other_branch_purchase, foreign_purchase])
+    db.session.commit()
+    monkeypatch.setattr("stockarmobile.branch_context.get_active_branch_id_for_company",
+                        lambda _company_id, **_kwargs: branch_a.id)
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = str(user.id)
+        session["_fresh"] = True
+    for supplier_id, purchase_id in (
+        (supplier.id, other_branch_purchase.id), (foreign_supplier.id, foreign_purchase.id),
+    ):
+        response = client.post(f"/compras/proveedores/{supplier_id}/compras/{purchase_id}/editar")
+        assert response.status_code == 404
+    db.session.expire_all()
+    assert db.session.get(PurchaseOrder, other_branch_purchase.id).total_amount == 100
+    assert db.session.get(PurchaseOrder, foreign_purchase.id).total_amount == 100
 
 
 class _FakeQuery:
@@ -194,3 +291,117 @@ def test_ai_invoice_purchase_refreshes_locked_product_and_requires_sha256(app):
             )
         assert Product.query.filter_by(id=product_id).first().stock == 4
         db.session.rollback()
+
+
+
+def test_purchase_create_keeps_legacy_branchless_form_and_deduplicates_replay(app):
+    from app import (
+        Company,
+        Product,
+        PurchaseCreationRequest,
+        PurchaseOrder,
+        PurchaseItem,
+        User,
+        db,
+    )
+
+    company = Company(name="Purchase idempotency legacy", active=True)
+    db.session.add(company)
+    db.session.flush()
+    user = User(
+        username="purchase-idempotency-legacy",
+        email="purchase-idempotency-legacy@example.test",
+        password_hash="test-hash",
+        role="admin",
+        active=True,
+        company_id=company.id,
+    )
+    product = Product(
+        company_id=company.id,
+        barcode="PURCHASE-IDEMPOTENCY-001",
+        name="Producto compra",
+        stock=5,
+        cost_price=10,
+        price=20,
+        active=True,
+    )
+    db.session.add_all([user, product])
+    db.session.commit()
+
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = str(user.id)
+        session["_fresh"] = True
+
+    page = client.get("/compras/")
+    assert page.status_code == 200
+    page_html = page.get_data(as_text=True)
+    assert 'name="purchase_user_id"' in page_html
+    assert 'name="purchase_company_id"' in page_html
+    assert 'name="purchase_branch_id"' in page_html
+    assert 'name="purchase_request_key"' in page_html
+
+    form_data = {
+        "purchase_user_id": str(user.id),
+        "purchase_company_id": str(company.id),
+        "purchase_branch_id": "",
+        "purchase_request_key": "legacy-purchase-request-001",
+        "product_id[]": str(product.id),
+        "quantity[]": "2",
+        "unit_cost[]": "12.50",
+        "note": "Compra de prueba",
+    }
+    first = client.post("/compras/", data=form_data)
+    assert first.status_code == 302
+
+    db.session.expire_all()
+    order = PurchaseOrder.query.filter_by(company_id=company.id).one()
+    assert order.branch_id is None
+    item = PurchaseItem.query.filter_by(purchase_order_id=order.id).one()
+    assert item.quantity == 2
+    assert float(item.unit_cost) == 12.5
+    assert float(db.session.get(Product, product.id).stock) == 7
+
+    replay = client.post("/compras/", data=form_data)
+    assert replay.status_code == 302
+    db.session.expire_all()
+    assert PurchaseOrder.query.filter_by(company_id=company.id).count() == 1
+    assert PurchaseItem.query.filter_by(purchase_order_id=order.id).count() == 1
+    assert PurchaseCreationRequest.query.filter_by(
+        request_key="legacy-purchase-request-001",
+        company_id=company.id,
+    ).one().purchase_id == order.id
+
+    # Simulate restoring an older commercial snapshot that lost the local
+    # idempotency row. The independent journal must still prevent a second
+    # purchase and a second stock increase.
+    request_record = PurchaseCreationRequest.query.filter_by(
+        request_key="legacy-purchase-request-001",
+        company_id=company.id,
+    ).one()
+    db.session.delete(request_record)
+    db.session.commit()
+    restored_replay = client.post("/compras/", data=form_data)
+    assert restored_replay.status_code == 409
+    assert restored_replay.get_json()["code"] == "purchase_journal_recovery_required"
+    db.session.expire_all()
+    assert PurchaseOrder.query.filter_by(company_id=company.id).count() == 1
+    assert float(db.session.get(Product, product.id).stock) == 7
+
+    # A tab opened before this deployment has no new hidden context or
+    # idempotency field. It must still follow the pre-existing online form flow.
+    # Since the old form never carried a stable request id, it is intentionally
+    # not presented as replay-idempotent.
+    legacy_form = {
+        "product_id[]": str(product.id),
+        "quantity[]": "1",
+        "unit_cost[]": "15",
+        "note": "Formulario abierto antes de actualizar",
+    }
+    legacy_first = client.post("/compras/", data=legacy_form)
+    assert legacy_first.status_code == 302
+
+    db.session.expire_all()
+    assert PurchaseOrder.query.filter_by(company_id=company.id).count() == 2
+    assert float(db.session.get(Product, product.id).stock) == 8
+    assert PurchaseCreationRequest.query.filter_by(company_id=company.id).count() == 1

@@ -23,7 +23,7 @@ from flask_migrate import stamp, upgrade
 
 BASE_REVISION = "20261024_01_release_readiness"
 LEGACY_MULTIBRANCH_REVISION = "20261101_01_multibranch"
-HEAD_REVISION = "20261215_04_fiscal_preflight"
+HEAD_REVISION = "20261220_02_purchase_creation"
 
 
 _VALIDATION_STARTED_AT = time.monotonic()
@@ -214,7 +214,7 @@ def main() -> None:
                 },
             )
 
-        _progress(f"Applying all pending migrations through pricing and receipt configuration revision {HEAD_REVISION}")
+        _progress(f"Applying all pending migrations through offline and purchase idempotency revisions {HEAD_REVISION}")
         upgrade(directory="migrations", revision="head")
         _progress("Alembic upgrade returned successfully")
         db.session.remove()
@@ -303,6 +303,17 @@ def main() -> None:
         version = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
         if version != HEAD_REVISION:
             raise AssertionError(f"Unexpected Alembic revision after upgrade: {version}")
+
+        required_idempotency_tables = {
+            "offline_client_creations",
+            "purchase_creation_requests",
+        }
+        present_tables = set(inspector.get_table_names())
+        missing = required_idempotency_tables - present_tables
+        if missing:
+            raise AssertionError(
+                f"Idempotency tables missing after upgrade: {sorted(missing)}"
+            )
 
         license_indexes = {item.get("name") for item in inspector.get_indexes("branch_vendor_licenses")}
         required_license_indexes = {

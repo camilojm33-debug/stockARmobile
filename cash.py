@@ -597,10 +597,28 @@ def index():
     )
 
 
+def _cash_csv_text_value(value):
+    """Neutralize formula-like values and leading controls in cash CSV files."""
+    if not isinstance(value, str) or not value:
+        return value
+    leading = value[: len(value) - len(value.lstrip(" \t\r\n"))]
+    candidate = value[len(leading):]
+    formula_like = bool(candidate and candidate[0] in {"=", "+", "-", "@"})
+    leading_control = any(character in {"\t", "\r", "\n"} for character in leading)
+    return "'" + value if formula_like or leading_control else value
+
+def _append_cash_excel_row_as_text(sheet, row):
+    """Store all textual cash export fields literally, preserving numeric cells."""
+    sheet.append(row)
+    for cell in sheet[sheet.max_row]:
+        if isinstance(cell.value, str):
+            cell.data_type = "s"
+
+
 @bp.route("/exportar-csv")
 @tenant_required
 def export_cash_csv():
-    from app import Branch, CashRegister, CashSession, scope_query_to_company
+    from app import Branch, CashRegister, CashSession
 
     if not _is_admin():
         abort(403)
@@ -654,12 +672,12 @@ def export_cash_csv():
         totals["sales_other"] += summary["sales_other"]
         writer.writerow([
             session.id,
-            branch.name if branch else "",
-            branch.code if branch else "",
-            register.name if register else "",
-            register.code if register else "",
-            session.user.name if session.user else session.user_id,
-            session.status,
+            _cash_csv_text_value(branch.name if branch else ""),
+            _cash_csv_text_value(branch.code if branch else ""),
+            _cash_csv_text_value(register.name if register else ""),
+            _cash_csv_text_value(register.code if register else ""),
+            _cash_csv_text_value(session.user.name if session.user else session.user_id),
+            _cash_csv_text_value(session.status),
             f"{summary['opening']:.2f}",
             f"{summary['sales_cash']:.2f}",
             f"{summary['sales_transfer']:.2f}",
@@ -672,7 +690,7 @@ def export_cash_csv():
             f"{(summary['difference'] if summary['difference'] is not None else Decimal('0.00')):.2f}",
             session.opened_at.strftime("%Y-%m-%d %H:%M") if session.opened_at else "",
             session.closed_at.strftime("%Y-%m-%d %H:%M") if session.closed_at else "",
-            session.note or session.closing_note or "",
+            _cash_csv_text_value(session.note or session.closing_note or ""),
         ])
 
     writer.writerow([])
@@ -704,7 +722,7 @@ def export_cash_csv():
 @bp.route("/exportar-excel")
 @tenant_required
 def export_cash_excel():
-    from app import Branch, CashRegister, CashSession, scope_query_to_company
+    from app import Branch, CashRegister, CashSession
 
     if not _is_admin():
         abort(403)
@@ -720,7 +738,7 @@ def export_cash_excel():
         "sales_mp": Decimal("0.00"),
         "sales_other": Decimal("0.00"),
     }
-    sheet.append([
+    _append_cash_excel_row_as_text(sheet, [
         "ID",
         "Sucursal",
         "Código sucursal",
@@ -761,7 +779,7 @@ def export_cash_excel():
         totals["sales_credit"] += summary["sales_credit"]
         totals["sales_mp"] += summary["sales_mp"]
         totals["sales_other"] += summary["sales_other"]
-        sheet.append([
+        _append_cash_excel_row_as_text(sheet, [
             session.id,
             branch.name if branch else "",
             branch.code if branch else "",
@@ -788,7 +806,7 @@ def export_cash_excel():
         ])
 
     sheet.append([])
-    sheet.append([
+    _append_cash_excel_row_as_text(sheet, [
         "TOTAL CONSOLIDADO METODOS",
         "",
         "",
@@ -812,6 +830,7 @@ def export_cash_excel():
 
     binary = BytesIO()
     workbook.save(binary)
+    workbook.close()
     binary.seek(0)
     response = make_response(binary.getvalue())
     response.headers["Content-Type"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

@@ -1,7 +1,7 @@
 """True multi-session transaction regressions; executed against PostgreSQL in CI."""
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event, local
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +15,96 @@ from services.invoice_purchase_service import InvoicePurchaseError, InvoicePurch
 def _require_postgresql():
     if db.engine.dialect.name != "postgresql":
         pytest.skip("Este test requiere PostgreSQL real para verificar bloqueos entre transacciones.")
+
+
+@pytest.mark.parametrize("first", ["edit", "payment"])
+def test_purchase_edit_and_payment_share_transaction_lock(app, first):
+    from decimal import Decimal
+    from sqlalchemy import event
+    from app import PurchaseItem
+    from stockarmobile.supplier_purchase_payments import PurchasePaymentDetail
+
+    _require_postgresql()
+    company = Company(name="PG payment/edit", active=True)
+    db.session.add(company)
+    db.session.flush()
+    user = User(username="pg-payment-edit", email="pg-payment-edit@example.test",
+                password_hash="test-hash", role="admin", active=True, company_id=company.id)
+    supplier = Supplier(name="Proveedor", company_id=company.id, active=True)
+    product = Product(company_id=company.id, barcode="PG-PAYMENT-EDIT", name="Producto",
+                      stock=1, cost_price=100, price=150, active=True)
+    db.session.add_all([user, supplier, product])
+    db.session.flush()
+    purchase = PurchaseOrder(company_id=company.id, supplier_id=supplier.id,
+                             subtotal=100, total_amount=100, status="recibida")
+    db.session.add(purchase)
+    db.session.flush()
+    db.session.add_all([
+        PurchaseItem(purchase_order_id=purchase.id, product_id=product.id, quantity=1, unit_cost=100),
+        PurchasePaymentDetail(purchase_order_id=purchase.id, company_id=company.id,
+                              paid_amount=Decimal("60"), secondary_paid_amount=Decimal("0")),
+    ])
+    db.session.commit()
+    user_id, supplier_id, purchase_id, product_id = user.id, supplier.id, purchase.id, product.id
+    engine = db.engine
+    thread = local()
+    locked, competing, release = Event(), Event(), Event()
+
+    def is_purchase_lock(statement):
+        query = statement.lower()
+        return "from purchase_orders" in query and "for update" in query
+
+    def before_cursor(_conn, _cursor, statement, _params, _context, _many):
+        if getattr(thread, "operation", None) != first and is_purchase_lock(statement):
+            competing.set()
+
+    def after_cursor(_conn, _cursor, statement, _params, _context, _many):
+        if getattr(thread, "operation", None) == first and is_purchase_lock(statement):
+            locked.set()
+            if not release.wait(15):
+                raise TimeoutError("No se liberó el bloqueo de prueba")
+
+    def run(operation):
+        thread.operation = operation
+        client = app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = str(user_id)
+            session["_fresh"] = True
+        base = f"/compras/proveedores/{supplier_id}/compras/{purchase_id}"
+        if operation == "edit":
+            return client.post(f"{base}/editar", data={
+                "product_id": str(product_id), "quantity": "1", "unit_cost": "80",
+            }).status_code
+        return client.post(f"{base}/pago", data={
+            "payment_method": "EFECTIVO", "paid_amount": "90",
+        }).status_code
+
+    event.listen(engine, "before_cursor_execute", before_cursor)
+    event.listen(engine, "after_cursor_execute", after_cursor)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first_future = executor.submit(run, first)
+            assert locked.wait(15)
+            second_future = executor.submit(run, "payment" if first == "edit" else "edit")
+            assert competing.wait(15)
+            assert not second_future.done()
+            release.set()
+            assert first_future.result(timeout=30) in (200, 302)
+            assert second_future.result(timeout=30) in (200, 302)
+    finally:
+        release.set()
+        event.remove(engine, "before_cursor_execute", before_cursor)
+        event.remove(engine, "after_cursor_execute", after_cursor)
+
+    db.session.expire_all()
+    stored = db.session.get(PurchaseOrder, purchase_id)
+    detail = PurchasePaymentDetail.query.filter_by(purchase_order_id=purchase_id).one()
+    if first == "edit":
+        assert stored.total_amount == Decimal("80")
+        assert detail.paid_amount == Decimal("60")
+    else:
+        assert stored.total_amount == Decimal("100")
+        assert detail.paid_amount == Decimal("90")
 
 
 def test_concurrent_manual_purchases_serialize_product_stock_and_average_cost(app):

@@ -29,17 +29,34 @@ def accessible_branches(company_id=None):
     return query.order_by(Branch.is_default.desc(), Branch.name.asc(), Branch.id.asc()).all()
 
 
-def get_active_branch_id(*, require_feature=True):
+def get_active_branch_id_for_company(company_id, *, require_feature=True):
+    """Resolve the active branch for an explicit tenant, including SuperAdmin workflows."""
     if not getattr(current_user, "is_authenticated", False):
         return None
-    company_id = getattr(current_user, "company_id", None)
-    if not company_id:
+    try:
+        company_id = int(company_id)
+    except (TypeError, ValueError):
         return None
+    if company_id <= 0:
+        return None
+
+    from stockarmobile.permissions import is_superadmin
+    if not is_superadmin(current_user):
+        from stockarmobile.tenant import get_current_company_id
+        active_company_id = get_current_company_id(current_user)
+        if active_company_id is None or int(active_company_id) != company_id:
+            abort(403)
+
+    from app import Company
+    company = Company.query.filter_by(id=company_id, active=True).first()
+    if company is None:
+        abort(403)
+
     branches = accessible_branches(company_id)
     # Every tenant operates its existing single Casa central through the same
     # branch-aware stock ledger, even on non-Premium plans. Premium only unlocks
     # selection and creation of additional locations.
-    if not multibranch_enabled():
+    if not multibranch_enabled(company):
         from app import Branch
         default_branch = Branch.query.filter_by(company_id=int(company_id), is_default=True, active=True).first()
         branches = [item for item in branches if default_branch is not None and int(item.id) == int(default_branch.id)]
@@ -63,12 +80,28 @@ def get_active_branch_id(*, require_feature=True):
     return selected
 
 
-def get_active_branch():
+def get_active_branch_id(*, require_feature=True):
+    # Preserve the legacy active-company branch behavior for existing callers.
+    # SuperAdmin flows that explicitly select a different company use
+    # get_active_branch_id_for_company(company_id) instead.
+    return get_active_branch_id_for_company(
+        getattr(current_user, "company_id", None),
+        require_feature=require_feature,
+    )
+
+
+def get_active_branch(*, branch_id=None, company_id=None):
     from app import Branch
-    branch_id = get_active_branch_id()
+    if branch_id is None:
+        if company_id is not None:
+            branch_id = get_active_branch_id_for_company(company_id)
+        else:
+            branch_id = get_active_branch_id()
     if branch_id is None:
         return None
-    return Branch.query.filter_by(id=branch_id, company_id=getattr(current_user, "company_id", None), active=True).first()
+    if company_id is None:
+        company_id = getattr(current_user, "company_id", None)
+    return Branch.query.filter_by(id=branch_id, company_id=company_id, active=True).first()
 
 
 def get_default_branch_id(company_id):

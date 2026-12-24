@@ -2,6 +2,8 @@
 
 import secrets
 import re
+import hashlib
+import json
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 from app import tenant_required
@@ -69,6 +71,72 @@ def _coerce_payload():
     if isinstance(payload, dict):
         return payload
     return request.form
+
+
+def _offline_client_request_context():
+    """Validate and hash a client-create request that may be replayed by the PWA."""
+    request_key = str(request.headers.get("X-Offline-Request-Id") or "").strip()
+    if not request_key:
+        return None, None
+    if request.path not in {"/clientes/add", "/clientes/post"}:
+        return None, (jsonify({"error": "El identificador offline no corresponde al alta de un cliente."}), 409)
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", request_key):
+        return None, (jsonify({"error": "Identificador offline de cliente inválido."}), 400)
+
+    from stockarmobile.branch_context import get_active_branch_id
+
+    company_id = int(getattr(current_user, "company_id", 0) or 0)
+    user_id = int(getattr(current_user, "id", 0) or 0)
+    branch_id = get_active_branch_id()
+    expected_identity = {
+        "X-Offline-User-Id": str(user_id),
+        "X-Offline-Company-Id": str(company_id),
+        "X-Offline-Branch-Id": str(branch_id or ""),
+    }
+    if company_id <= 0 or user_id <= 0 or any(
+        name not in request.headers or request.headers.get(name) != value
+        for name, value in expected_identity.items()
+    ):
+        return None, (
+            jsonify({
+                "error": "La identidad o sucursal de la solicitud offline cambió. Actualizá la página antes de reintentar.",
+                "code": "offline_client_identity_mismatch",
+            }),
+            409,
+        )
+
+    ignored_fields = {"csrf_token", "offline_uuid"}
+    fields = [
+        [name, request.form.getlist(name)]
+        for name in sorted(set(request.form.keys()) - ignored_fields)
+    ]
+    scope = [str(company_id), str(user_id), str(branch_id or ""), "POST", "/clientes/create"]
+    serialized = json.dumps([scope, fields], ensure_ascii=False, separators=(",", ":"))
+    return {
+        "request_key": request_key,
+        "company_id": company_id,
+        "user_id": user_id,
+        "branch_id": branch_id,
+        "payload_hash": hashlib.sha256(serialized.encode("utf-8")).hexdigest(),
+    }, None
+
+
+def _offline_client_record_response(record, context):
+    if (
+        int(record.company_id) != int(context["company_id"])
+        or int(record.user_id) != int(context["user_id"])
+        or (int(record.branch_id or 0) != int(context["branch_id"] or 0))
+        or str(record.payload_hash or "") != str(context["payload_hash"])
+    ):
+        return jsonify({
+            "error": "El identificador offline ya está asociado a otro contenido o contexto.",
+            "code": "offline_client_request_conflict",
+        }), 409
+    return jsonify({
+        "success": True,
+        "redirect_url": record.response_location,
+        "client_creation_confirmed": True,
+    }), 200
 
 
 def _price_lists_for_form(client=None):
@@ -527,11 +595,26 @@ def new():
 @bp.route("/post", methods=["POST"])
 @tenant_required
 def post():
-    from app import Client, db, scope_query_to_company
+    from app import Client, OfflineClientCreation, db, scope_query_to_company
     from services.plan_usage_service import PlanUsageService
+    from sqlalchemy.exc import IntegrityError
+
+    offline_context, context_error = _offline_client_request_context()
+    if context_error:
+        return context_error
+
+    if offline_context:
+        existing = OfflineClientCreation.query.filter_by(
+            company_id=offline_context["company_id"],
+            request_key=offline_context["request_key"],
+        ).first()
+        if existing is not None:
+            return _offline_client_record_response(existing, offline_context)
 
     allowed, message = PlanUsageService.can_create(getattr(current_user, "company_id", None), PlanUsageService.RESOURCE_CLIENTS)
     if not allowed:
+        if offline_context:
+            return jsonify({"error": message, "code": "client_plan_limit"}), 403
         flash(message, "warning")
         return redirect(url_for("company_billing.subscription_portal"))
 
@@ -539,6 +622,8 @@ def post():
         email_consent = _marketing_consent_form_value("email_marketing_consent")
         whatsapp_consent = _marketing_consent_form_value("whatsapp_marketing_consent")
     except ValueError as exc:
+        if offline_context:
+            return jsonify({"error": str(exc)}), 400
         flash(str(exc), "danger")
         return redirect(url_for("clients.index"))
 
@@ -561,18 +646,71 @@ def post():
         account_current_enabled=bool(request.form.get("account_current_enabled")),
     )
     if not client.name:
+        if offline_context:
+            return jsonify({"error": "El nombre del cliente es obligatorio."}), 400
         flash("El nombre del cliente es obligatorio.", "danger")
         return redirect(url_for("clients.index"))
     try:
         _apply_client_fiscal_details(client)
     except ValueError as exc:
+        if offline_context:
+            return jsonify({"error": str(exc)}), 400
         flash(str(exc), "danger")
         return redirect(url_for("clients.index"))
     try:
         _apply_client_price_assignment(client)
     except ValueError as exc:
+        if offline_context:
+            return jsonify({"error": str(exc)}), 400
         flash(str(exc), "danger")
         return redirect(url_for("clients.index"))
+
+    if offline_context:
+        response_location = url_for("clients.index")
+        try:
+            db.session.add(client)
+            db.session.flush()
+            _record_client_whatsapp_consent(client, whatsapp_consent, source="client_form")
+            db.session.add(OfflineClientCreation(
+                company_id=offline_context["company_id"],
+                user_id=offline_context["user_id"],
+                branch_id=offline_context["branch_id"],
+                request_key=offline_context["request_key"],
+                payload_hash=offline_context["payload_hash"],
+                response_location=response_location,
+            ))
+            db.session.commit()
+        except ValueError as exc:
+            db.session.rollback()
+            return jsonify({"error": str(exc)}), 400
+        except IntegrityError:
+            db.session.rollback()
+            existing = OfflineClientCreation.query.filter_by(
+                company_id=offline_context["company_id"],
+                request_key=offline_context["request_key"],
+            ).first()
+            if existing is not None:
+                return _offline_client_record_response(existing, offline_context)
+            current_app.logger.exception("Offline client creation uniqueness conflict.")
+            return jsonify({"error": "No se pudo confirmar el alta idempotente del cliente."}), 409
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception(
+                "Offline client creation failed for company_id=%s request_key=%s",
+                offline_context["company_id"],
+                offline_context["request_key"],
+            )
+            return jsonify({
+                "error": "No se pudo confirmar el alta del cliente. Verificá su resultado antes de reintentar.",
+                "code": "client_creation_uncertain",
+            }), 503
+        return jsonify({
+            "success": True,
+            "client_id": client.id,
+            "redirect_url": response_location,
+            "client_creation_confirmed": True,
+        }), 201
+
     db.session.add(client)
     try:
         _record_client_whatsapp_consent(client, whatsapp_consent, source="client_form")
@@ -583,6 +721,55 @@ def post():
     db.session.commit()
     flash("Cliente creado exitosamente.", "success")
     return redirect(url_for("clients.index"))
+
+
+@bp.route("/offline-creation-status", methods=["GET"])
+@tenant_required
+def offline_creation_status():
+    from app import OfflineClientCreation
+
+    request_key = str(request.args.get("request_key") or "").strip()
+    payload_hash = str(request.args.get("payload_hash") or "").strip().lower()
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", request_key):
+        return jsonify({"error": "Identificador de alta offline inválido."}), 400
+    if not re.fullmatch(r"[0-9a-f]{64}", payload_hash):
+        return jsonify({"error": "Huella de alta offline inválida."}), 400
+
+    from stockarmobile.branch_context import get_active_branch_id
+
+    company_id = int(getattr(current_user, "company_id", 0) or 0)
+    user_id = int(getattr(current_user, "id", 0) or 0)
+    branch_id = get_active_branch_id()
+    record = OfflineClientCreation.query.filter_by(
+        company_id=company_id,
+        request_key=request_key,
+    ).first()
+
+    response_location = None
+    confirmed = False
+    if record is not None:
+        identity_matches = (
+            int(record.user_id) == user_id
+            and int(record.branch_id or 0) == int(branch_id or 0)
+            and str(record.payload_hash or "") == payload_hash
+        )
+        if not identity_matches:
+            return jsonify({
+                "error": "La solicitud existe, pero no coincide con el contenido o contexto actual.",
+                "code": "client_creation_verification_conflict",
+            }), 409
+        confirmed = True
+        response_location = record.response_location
+
+    response = jsonify({
+        "userId": str(user_id),
+        "companyId": str(company_id),
+        "branchId": str(branch_id or ""),
+        "confirmed": confirmed,
+        "responseLocation": response_location,
+    })
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @bp.route("/edit/<int:client_id>", methods=["GET", "POST"])

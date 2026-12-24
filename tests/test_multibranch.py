@@ -987,7 +987,7 @@ def test_pos_browser_cart_and_quote_storage_are_scoped_to_active_branch():
     cart_manager = (root / "static" / "assets" / "js" / "cart-manager.js").read_text(encoding="utf-8")
     sales_template = (root / "templates" / "ventas" / "index.html").read_text(encoding="utf-8")
 
-    assert 'data-active-branch-id="{{ active_branch_id or \'\' }}"' in base_template
+    assert 'data-active-branch-id="{{ offline_branch_id or \'\' }}"' in base_template
     assert "function getCartStorageScopeKey()" in cart_manager
     assert "document.body?.dataset?.activeBranchId" in cart_manager
     assert "CART_KEY_PREFIX}_${getCartStorageScopeKey()}" in cart_manager

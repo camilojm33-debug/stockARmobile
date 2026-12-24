@@ -14,13 +14,13 @@ services:
   - type: web
     name: stockarmobile
     env: python
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     healthCheckPath: /readyz
     disk:
       name: disk
       mountPath: /var/data
       sizeGB: 5
-    startCommand: python -m flask db upgrade && exec gunicorn --bind 0.0.0.0:${PORT:-10000} --timeout 120 wsgi:application
+    startCommand: python scripts/verify_production_migration_baseline.py && python -m flask db upgrade && python scripts/migrate_critical_operation_journal.py && exec gunicorn --bind 0.0.0.0:${PORT:-10000} --timeout 120 wsgi:application
     envVars:
       - fromGroup: stockarmobile-campaign-controls
       - fromGroup: stockarmobile-billing-reconciliation-controls
@@ -135,13 +135,17 @@ services:
         fromDatabase:
           name: stockarmobile-prod
           property: connectionString
+      - key: CRITICAL_JOURNAL_DATABASE_URL
+        fromDatabase:
+          name: stockarmobile-journal
+          property: connectionString
 
   - type: cron
     name: stockarmobile-commercial-campaigns
     runtime: python
     plan: starter
     schedule: "*/15 * * * *"
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     startCommand: python run_saas_campaigns.py
     envVars:
       - key: DATABASE_URL
@@ -176,7 +180,7 @@ services:
     runtime: python
     plan: starter
     schedule: "*/15 * * * *"
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     startCommand: python run_ai_campaigns.py
     envVars:
       - key: DATABASE_URL
@@ -207,7 +211,7 @@ services:
     runtime: python
     plan: starter
     schedule: "15 3 * * *"
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     startCommand: python scripts/run_backup_maintenance.py
     envVars:
       - key: STOCKARMOBILE_BASE_URL
@@ -222,7 +226,7 @@ services:
     runtime: python
     plan: starter
     schedule: "*/15 * * * *"
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     startCommand: python scripts/run_billing_reconciliation.py
     envVars:
       - key: STOCKARMOBILE_BASE_URL
@@ -235,7 +239,7 @@ services:
     runtime: python
     plan: starter
     schedule: "0 4 * * *"
-    buildCommand: pip install -r requirements.txt
+    buildCommand: bash scripts/install_pillow_build_deps.sh && pip install -r requirements.txt
     startCommand: python scripts/run_gmail_watch_maintenance.py
     envVars:
       - key: STOCKARMOBILE_BASE_URL
@@ -248,4 +252,12 @@ databases:
   - name: stockarmobile-prod
     databaseName: stockarmobile_prod
     user: stockarmobile
+    ipAllowList: [] # Only internal Render network connections
+  - name: stockarmobile-journal
+    plan: basic-256mb
+    region: oregon
+    postgresMajorVersion: "18"
+    diskSizeGB: 1
+    databaseName: stockarmobile_journal
+    user: stockarmobile_journal_user
     ipAllowList: [] # Only internal Render network connections

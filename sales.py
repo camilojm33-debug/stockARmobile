@@ -2008,16 +2008,43 @@ def print_thermal_ticket(sale_id):
     return redirect(url_for("sales.thermal_ticket", sale_id=sale.id))
 
 
+def _sales_csv_text_value(value):
+    """Neutralize spreadsheet formulas and leading CSV control characters."""
+    if not isinstance(value, str) or not value:
+        return value
+    leading = value[: len(value) - len(value.lstrip(" \t\r\n"))]
+    candidate = value[len(leading):]
+    formula_like = bool(candidate and candidate[0] in {"=", "+", "-", "@"})
+    leading_control = any(character in {"\t", "\r", "\n"} for character in leading)
+    return "'" + value if formula_like or leading_control else value
+
+
+def _append_sales_excel_row_as_text(sheet, row):
+    """Keep every textual export field literal without changing numeric cells."""
+    sheet.append(row)
+    for cell in sheet[sheet.max_row]:
+        if isinstance(cell.value, str):
+            cell.data_type = "s"
+
+
 @bp.route("/exportar-ventas/csv")
 @tenant_required
 def export_sales_csv():
-    from app import Sale, scope_query_to_company
+    from app import Sale
 
     output = StringIO()
     writer = csv.writer(output)
     writer.writerow(["ID", "Cliente", "Subtotal", "Descuento", "Total", "Iva", "Fecha"])
     for sale in _sale_accessible_query(Sale.query, Sale).order_by(Sale.date.desc()).all():
-        writer.writerow([sale.id, sale.customer or "", f"{sale.subtotal:.2f}", f"{sale.discount:.2f}", f"{sale.total_amount:.2f}", f"{sale.tax:.2f}", f"{sale.date:%Y-%m-%d}"])
+        writer.writerow([
+            sale.id,
+            _sales_csv_text_value(sale.customer or ""),
+            f"{sale.subtotal:.2f}",
+            f"{sale.discount:.2f}",
+            f"{sale.total_amount:.2f}",
+            f"{sale.tax:.2f}",
+            f"{sale.date:%Y-%m-%d}",
+        ])
     response = make_response(output.getvalue())
     response.headers["Content-Type"] = "text/csv; charset=utf-8"
     response.headers["Content-Disposition"] = f'attachment; filename="ventas_{utcnow():%Y%m%d}.csv"'
@@ -2033,9 +2060,11 @@ def export_sales_excel():
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Ventas"
-    sheet.append(["ID", "Cliente", "Subtotal", "Descuento", "Total", "IVA", "Fecha"])
+    _append_sales_excel_row_as_text(
+        sheet, ["ID", "Cliente", "Subtotal", "Descuento", "Total", "IVA", "Fecha"]
+    )
     for sale in _sale_accessible_query(Sale.query, Sale).order_by(Sale.date.desc(), Sale.id.desc()).all():
-        sheet.append([
+        _append_sales_excel_row_as_text(sheet, [
             sale.id, sale.customer or "", float(sale.subtotal or 0), float(sale.discount or 0),
             float(sale.total_amount or 0), float(sale.tax or 0),
             sale.date.strftime("%Y-%m-%d %H:%M:%S") if sale.date else "",
