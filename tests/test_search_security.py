@@ -197,7 +197,7 @@ def test_global_search_superadmin_fails_closed_without_an_active_tenant(app):
         password_hash="test-hash",
         role="superadmin",
         active=True,
-        company=company,
+        company_id=company.id,
     )
     db.session.add_all([company, superadmin])
     db.session.flush()
