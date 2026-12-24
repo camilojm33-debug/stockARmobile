@@ -8,6 +8,7 @@ from flask_login import login_user, logout_user
 
 from app import Client, Company, Plan, Product, Subscription, User, db, utcnow
 from services.plan_service import PlanService
+from services.ai_agent.usage_service import can_use_commercial_feature
 from services.wholesale_pricing_service import (
     apply_price_snapshot,
     apply_wholesale_prices,
@@ -2050,3 +2051,25 @@ def test_wholesale_template_and_export_keep_product_text_literal(wholesale_datab
         assert row[2].data_type == "n"
         assert row[3].data_type == "n"
         workbook.close()
+
+
+def test_arca_entitlement_starts_at_business_and_includes_premium(wholesale_database):
+    data = wholesale_database
+    subscription = data["subscription"]
+    company = data["company"]
+
+    # Negocio grants ARCA without requiring an AI add-on.
+    assert can_use_commercial_feature(company, "arca").allowed is True
+
+    # Emprendedor does not grant ARCA.
+    subscription.plan_id = data["entrepreneur_plan"].id
+    db.session.commit()
+    access = can_use_commercial_feature(company, "arca")
+    assert access.allowed is False
+    assert "requiere Negocio" in access.reason
+
+    # Premium includes all commercial features.
+    premium = Plan.query.filter_by(code="premium").first()
+    subscription.plan_id = premium.id
+    db.session.commit()
+    assert can_use_commercial_feature(company, "arca").allowed is True
