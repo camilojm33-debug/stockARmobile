@@ -124,6 +124,9 @@ def test_report_client_exports_keep_formula_like_user_values_literal(
         "\t=1+1",
         "\r=1+1",
         "\n=1+1",
+        "\ttexto",
+        "\rtexto",
+        "\ntexto",
     ]
     with app.app_context():
         company = Company.query.filter_by(name="Empresa seguridad QA").one()
