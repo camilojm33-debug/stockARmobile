@@ -493,3 +493,43 @@ Las regresiones nuevas están en tests/test_security_regressions.py y tests/test
 - No se certificó exhaustivamente el repositorio, todos los endpoints, importadores, adjuntos, integraciones externas ni todas las combinaciones de membresías y sucursales.
 
 La rama continúa sin despliegue productivo hasta verificar el baseline real de la base comercial y completar las pruebas de staging/dispositivos. Las integraciones de pagos, activación, renovación, cancelación, webhooks, ARCA y backups/restauraciones no forman parte de estas correcciones de serialización.
+
+
+## Reconciliación de estado sobre `main` — 2026-12-24
+
+Este apartado complementa la matriz histórica de la Fase 2. La matriz inicial describe el snapshot revisado en diciembre y **no debe leerse como estado actual de cada hallazgo**. La línea base de esta reconciliación es `main` en `8664423fcd01916fe8f74bba8000a09f3a2427c0`. Se conserva la evidencia histórica; no se reescribe como si el defecto nunca hubiera existido.
+
+### Búsqueda global — antecedente POT-003 / SEC-001
+
+**Estado actual: CORREGIDA EN EL CÓDIGO DE MAIN PARA CLIENTES ACTUALIZADOS; TRANSICIÓN PWA PARCIAL.**
+
+La implementación actual:
+- Comprueba el permiso del módulo antes de incluir cada tipo de resultado.
+- Restringe consultas por empresa; aplica sucursal activa y vendedor a ventas, y sucursal activa a compras y cajas.
+- Hace que SuperAdmin falle de forma cerrada cuando no existe un contexto de empresa activa.
+- Exige que la petición de búsqueda incluya versión de cliente, usuario, empresa y sucursal coincidentes, además de un nonce válido; responde con `409 CLIENT_UPDATE_REQUIRED` ante un contexto ausente o vencido.
+- Marca la respuesta como `private, no-store`; el Service Worker trata `/api/search` como recurso online-only y no lo sirve desde la caché.
+
+**Regresión existente:** `tests/test_search_security.py` cubre permiso de módulo, aislamiento de empresa, sucursal, vendedor y rechazo de SuperAdmin sin contexto. Esto es evidencia de los casos automatizados presentes, no una certificación de todas las rutas ni de todos los dispositivos.
+
+**Riesgo residual:** una versión antigua puede conservar en memoria una respuesta que ya recibió o seguir ejecutando código previo hasta que el usuario complete la actualización. No se puede revocar retroactivamente información ya entregada a una página antigua. La aceptación en móviles y sesiones antiguas sigue pendiente.
+
+### SEC-005 — retiro parcial de pedidos IA
+
+**Estado actual: CORREGIDO EN MAIN EN EL ALCANCE PROBADO.**
+
+Las rutas de retiro parcial y total de pedidos IA están clasificadas con `ai_access`. Los handlers difieren el commit del servicio de retiro hasta después de registrar la auditoría, de modo que un fallo de auditoría o de la respuesta provoca rollback en la transacción. La cobertura existente en `tests/test_quote_item_pickup.py` incluye empleados sin permiso, usuarios autorizados, administradores, límites de empresa/sucursal, CSRF y fallos de auditoría/respuesta. La reproducción histórica de HTTP 500 con retiro persistido debe conservarse como antecedente, no como descripción del comportamiento actual de `main`.
+
+### Decisiones de política todavía abiertas
+
+- **POT-005 — tickets de soporte:** `my_tickets` identifica los tickets por usuario. Falta decidir si la vista es personal y debe sobrevivir al cambio/revocación de una membresía, o si también debe limitarse a la empresa activa. La revisión no demuestra por sí sola una filtración entre identidades; no se cambia el alcance sin esa decisión.
+- **POT-006 — retiro de presupuestos:** el retiro de ítems usa actualmente la autorización `quotes_view` y controles de propiedad/empresa/sucursal. Falta decidir si una persona con permiso exclusivamente de lectura puede registrar una entrega física. No se cambia el permiso hasta definir la capacidad de escritura esperada.
+
+### Límites de esta reconciliación
+
+- `DIS-001` y `DIS-002` siguen siendo observaciones de diseño/inventario; no se presentan como vulnerabilidades confirmadas.
+- El inventario de rutas, relaciones anidadas, roles y sucursales sigue siendo parcial.
+- La transición de Service Worker/PWA, los navegadores/dispositivos antiguos y las operaciones históricas en cuarentena requieren aceptación específica.
+- Esta actualización es documental y no equivale a certificación E2E integral, auditoría exhaustiva ni autorización de producción.
+
+No se modifican pagos, checkout, QR, webhooks, activaciones, renovaciones, cancelaciones, ARCA, backups/restauraciones, secretos ni configuración de Render.
