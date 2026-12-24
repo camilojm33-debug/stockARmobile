@@ -27,6 +27,7 @@ COMMERCIAL_FEATURE_LABELS = {
     "pricing_controller": "Controlador global de precios",
     "promotions": "Promociones comerciales",
     "wholesale_pricing": "Precios mayoristas",
+    "arca": "Facturación electrónica ARCA",
     "multi_branch": "Gestión multisucursal",
     "multi_branch": "Gestión multisucursal",
 }
