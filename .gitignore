@@ -33,3 +33,26 @@ temp_*
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Coverage, linters and test tooling
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.tox/
+.nox/
+.pyre/
+
+# Python packaging/build output
+build/
+dist/
+*.egg-info/
+
+# Editor and OS temporary files
+*.swp
+*.swo
+*~
+.vscode/.ropeproject/
