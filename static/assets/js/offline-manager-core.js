@@ -196,7 +196,7 @@
         payload = await response.json();
       }
       if (payload?.queued) {
-        notify('Operación guardada en cola offline. Se sincronizará al volver Internet.', 'warning');
+        notify('Operación guardada para revisión. No se enviará automáticamente; conectate y verificá el resultado en el historial antes de decidir si corresponde reintentar.', 'warning');
       } else if (response.ok && payload?.redirect_url) {
         window.location.href = payload.redirect_url;
         return;

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stockarmobile-pwa-v27-20261223-offline-client-ledger';
+const CACHE_NAME = 'stockarmobile-pwa-v28-20261224-offline-review-message';
 const OFFLINE_FALLBACK = '/offline.html?v=20261220-sec001-1';
 const STATIC_ASSETS = [
   OFFLINE_FALLBACK,
@@ -11,8 +11,8 @@ const STATIC_ASSETS = [
   '/static/assets/js/landing.js',
   '/static/assets/js/edit-sale.js',
   '/static/assets/js/ventas-new.js',
-  '/static/assets/js/offline-manager.js?v=20261223-offline-client-ledger',
-  '/static/assets/js/offline-manager-core.js?v=20261223-offline-client-ledger',
+  '/static/assets/js/offline-manager.js?v=20261224-offline-review-message',
+  '/static/assets/js/offline-manager-core.js?v=20261224-offline-review-message',
   '/static/assets/js/offline-drafts.js?v=20261222-draft-privacy-1',
   '/static/images/branding/favicon.ico',
   '/static/images/branding/apple-touch-icon.png',

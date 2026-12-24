@@ -220,6 +220,14 @@ def test_offline_queue_does_not_treat_login_redirect_as_successful_mutation():
     assert "La sesión venció antes de sincronizar una operación offline" in worker
 
 
+def test_offline_queue_notice_does_not_promise_automatic_replay():
+    core = (REPO_ROOT / "static" / "assets" / "js" / "offline-manager-core.js").read_text(encoding="utf-8")
+    worker = (REPO_ROOT / "static" / "service-worker.js").read_text(encoding="utf-8")
+    assert "Operación guardada para revisión. No se enviará automáticamente" in core
+    assert "Se sincronizará al volver Internet" not in core
+    assert "status: 'needs_attention'" in worker
+
+
 def test_service_worker_never_caches_private_html_and_namespaces_api_snapshots():
     worker = (REPO_ROOT / "static" / "service-worker.js").read_text(encoding="utf-8")
     assert "const CACHE_NAME = 'stockarmobile-pwa-v" in worker
