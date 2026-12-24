@@ -1006,6 +1006,27 @@
   
   </div>
   {% elif panel == 'billing' %}
+  {% if not arca_plan_access.allowed %}
+  <section class="card app-card border-primary-subtle mb-4" id="legacy-arca-plan-required">
+    <div class="card-body p-4 p-lg-5 text-center">
+      <div class="display-5 text-primary mb-3"><i class="bi bi-receipt-cutoff" aria-hidden="true"></i></div>
+      <span class="badge rounded-pill text-bg-primary mb-3">Disponible desde el plan Negocio</span>
+      <h2 class="h3 fw-bold mb-2">La configuración fiscal ARCA forma parte de Negocio y Premium</h2>
+      <p class="text-muted mx-auto mb-3" style="max-width: 720px">
+        Desde el Centro fiscal podés gestionar los datos de tu empresa, las conexiones y la facturación electrónica.
+        Esta función requiere un plan comercial habilitado.
+      </p>
+      <div class="alert alert-info text-start mx-auto" style="max-width: 760px">
+        <strong>La contratación no activa por sí sola la emisión productiva.</strong>
+        Se mantienen la autorización de Super Admin, las credenciales válidas y las verificaciones fiscales de cada empresa.
+      </div>
+      <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
+        <a class="btn btn-primary btn-pill" href="{{ url_for('company_billing.subscription_portal') }}">Ver mi plan</a>
+        <a class="btn btn-outline-primary btn-pill" href="{{ url_for('company_billing.business_billing_hub', tab='electronica') }}">Ir al Centro fiscal ARCA</a>
+      </div>
+    </div>
+  </section>
+  {% else %}
   <div class="card app-card mb-4">
     <div class="card-header bg-white fw-bold d-flex justify-content-between align-items-center">
       <span>Facturación del negocio</span>
@@ -1206,6 +1227,7 @@
       </div>
     </div>
   </div>
+  {% endif %}
   {% elif panel == 'branches' %}
   <section class="branch-management-page">
     <header class="branch-page-hero">
