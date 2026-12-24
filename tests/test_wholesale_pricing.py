@@ -2094,6 +2094,9 @@ def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wh
     allowed = client.get("/facturacion/arca/api/estado")
     assert allowed.status_code == 200
     assert allowed.get_json()["status"] == "not_configured"
+    fiscal_hub = client.get("/facturacion?tab=electronica")
+    assert fiscal_hub.status_code == 200
+    assert "Tu empresa, lista para facturar con ARCA" in fiscal_hub.get_data(as_text=True)
 
     subscription.plan_id = data["entrepreneur_plan"].id
     db.session.commit()
@@ -2103,3 +2106,8 @@ def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wh
     assert denied.status_code == 403
     assert denied.get_json()["required_plan"] == "business"
     assert "requiere Negocio" in denied.get_json()["error"]
+    locked_hub = client.get("/facturacion?tab=electronica")
+    assert locked_hub.status_code == 200
+    locked_body = locked_hub.get_data(as_text=True)
+    assert 'id="arca-plan-required"' in locked_body
+    assert "Disponible desde el plan Negocio" in locked_body
