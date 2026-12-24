@@ -32,12 +32,32 @@
     ] %}
     {% for tab_key, tab_label in tabs %}
     <li class="nav-item">
-      <a class="nav-link {{ 'active' if selected_tab == tab_key else '' }}" aria-label="{{ tab_label }}{% if tab_key == 'fiscal' %} · Configuración fiscal{% elif tab_key == 'electronica' %} · Facturación electrónica{% endif %}" href="{{ url_for('company_billing.business_billing_hub', tab=tab_key) }}">{{ tab_label }}</a>
+      <a class="nav-link {{ 'active' if selected_tab == tab_key else '' }}" aria-label="{{ tab_label }}{% if tab_key == 'fiscal' %} · Configuración fiscal{% elif tab_key == 'electronica' %} · Facturación electrónica{% endif %}" href="{{ url_for('company_billing.business_billing_hub', tab=tab_key) }}">{{ tab_label }}{% if tab_key != 'dashboard' and not arca_plan_access.allowed %}<i class="bi bi-lock-fill ms-1" aria-hidden="true"></i><span class="visually-hidden"> requiere plan Negocio</span>{% endif %}</a>
     </li>
     {% endfor %}
   </ul>
 
-  {% if selected_tab == 'dashboard' %}
+  {% if selected_tab == 'arca_upgrade' %}
+  <section class="card app-card border-primary-subtle mb-4" id="arca-plan-required">
+    <div class="card-body p-4 p-lg-5 text-center">
+      <div class="display-5 text-primary mb-3"><i class="bi bi-receipt-cutoff" aria-hidden="true"></i></div>
+      <span class="badge rounded-pill text-bg-primary mb-3">Disponible desde el plan Negocio</span>
+      <h2 class="h3 fw-bold mb-2">Sumá facturación electrónica ARCA a tu comercio</h2>
+      <p class="text-muted mx-auto mb-3" style="max-width: 720px">
+        El plan Negocio incluye el acceso al Centro fiscal ARCA y el plan Premium también lo contempla.
+        La puesta en marcha requiere completar la configuración fiscal de la empresa y sus autorizaciones.
+      </p>
+      <div class="alert alert-info text-start mx-auto" style="max-width: 760px">
+        <strong>Importante:</strong> tener ARCA incluido en el plan no habilita automáticamente la emisión productiva.
+        Se mantienen los controles de Super Admin, la autorización fiscal, las credenciales y las validaciones de cada empresa.
+      </div>
+      <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
+        <a class="btn btn-primary btn-pill" href="{{ url_for('company_billing.subscription_portal') }}">Ver mi plan</a>
+        <a class="btn btn-outline-primary btn-pill" href="{{ url_for('index', _anchor='planes') }}">Comparar planes</a>
+      </div>
+    </div>
+  </section>
+  {% elif selected_tab == 'dashboard' %}
   <div class="row g-3 mb-4">
     <div class="col-sm-6 col-xl-3"><div class="card app-card h-100"><div class="card-body"><div class="small text-muted">Total facturado del mes</div><div class="h4 mb-0">${{ '%.2f'|format(dashboard.total_billed_month or 0) }}</div></div></div></div>
     <div class="col-sm-6 col-xl-3"><div class="card app-card h-100"><div class="card-body"><div class="small text-muted">Comprobantes emitidos</div><div class="h4 mb-0">{{ dashboard.issued_count or 0 }}</div></div></div></div>
