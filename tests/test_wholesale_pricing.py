@@ -2118,10 +2118,10 @@ def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wh
     assert default_hub.status_code == 200
     assert "Centro de comprobantes" in default_hub.get_data(as_text=True)
 
-    # Direct report exports must not bypass the tab-level entitlement.
+    # Historical billing data remains exportable as a read-only record.
     report_export = client.get("/facturacion/reportes/export?format=csv")
-    assert report_export.status_code == 302
-    assert "/facturacion?tab=electronica" in report_export.headers["Location"]
+    assert report_export.status_code == 200
+    assert report_export.mimetype == "text/csv"
 
     # Legacy billing settings must not bypass the plan gate.
     legacy_settings = client.post("/company-settings/billing")
