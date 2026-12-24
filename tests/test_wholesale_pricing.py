@@ -2020,3 +2020,33 @@ def test_pos_checkout_falls_back_to_retail_but_public_webchat_stays_strict(whole
     assert "validate_wholesale_prices(lines, client=client)" not in sale_service
     assert "validate_wholesale_prices(lines, client=selected_client)" not in sale_routes
     assert "validate_wholesale_prices(line_inputs, client=client)" in vendor_service
+
+
+def test_wholesale_template_and_export_keep_product_text_literal(wholesale_database, app):
+    data = wholesale_database
+    data["product"].barcode = "=1+1"
+    data["product"].name = "@SUM(1,1)"
+    db.session.commit()
+
+    browser = app.test_client()
+    with browser.session_transaction() as session:
+        session["_user_id"] = str(data["admin"].id)
+        session["_fresh"] = True
+
+    urls = [
+        f"/precios-mayoristas/listas/{data['price_list'].id}/plantilla.xlsx",
+        f"/precios-mayoristas/listas/{data['price_list'].id}/exportar.xlsx",
+    ]
+    for url in urls:
+        response = browser.get(url)
+        assert response.status_code == 200
+        workbook = load_workbook(BytesIO(response.data), data_only=False)
+        sheet = workbook.active
+        row = next(sheet.iter_rows(min_row=2, max_row=2))
+        assert row[0].value == "=1+1"
+        assert row[0].data_type == "s"
+        assert row[1].value == "@SUM(1,1)"
+        assert row[1].data_type == "s"
+        assert row[2].data_type == "n"
+        assert row[3].data_type == "n"
+        workbook.close()
