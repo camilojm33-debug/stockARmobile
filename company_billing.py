@@ -40,7 +40,6 @@ from stockarmobile.permissions import EMPLOYEE_ADMIN_ONLY
 bp = Blueprint("company_billing", __name__)
 
 _ARCA_PLAN_TABS = frozenset({
-    "dashboard",
     "electronica",
     "fiscal",
     "comprobantes",
@@ -99,8 +98,15 @@ def _enforce_arca_commercial_plan():
     if endpoint == "company_billing.business_billing_hub":
         return None  # The view renders an upgrade panel for locked fiscal tabs.
 
+    # Existing fiscal PDFs remain available as read-only legal records after a
+    # downgrade. Configuration, status APIs and every ARCA write/issue route
+    # still require the commercial entitlement.
+    fiscal_pdf_read_only = (
+        endpoint == "company_billing.arca_fiscal_document_pdf"
+        and request.method == "GET"
+    )
     gated = (
-        endpoint.startswith("company_billing.arca_fiscal_")
+        (endpoint.startswith("company_billing.arca_fiscal_") and not fiscal_pdf_read_only)
         or endpoint in _ARCA_PLAN_GATED_ENDPOINTS
     )
     if not gated and endpoint == "company_billing.business_billing_save_documents":
