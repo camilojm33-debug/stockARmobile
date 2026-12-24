@@ -50,6 +50,11 @@ _ARCA_PLAN_TABS = frozenset({
     "reportes",
 })
 _ARCA_PLAN_GATED_ENDPOINTS = frozenset({
+    # Legacy Mi Empresa billing editor also writes fiscal identity, A/B/C
+    # enablement and points-of-sale; keep it behind the same ARCA entitlement.
+    "company_billing.company_settings_billing_save",
+    "company_billing.company_settings_billing_pos_add",
+    "company_billing.company_settings_billing_numbering_reset",
     "company_billing.business_billing_save_fiscal",
     "company_billing.business_billing_save_numbering",
     "company_billing.business_billing_reset_numbering",
