@@ -39,6 +39,88 @@ from stockarmobile.permissions import EMPLOYEE_ADMIN_ONLY
 
 bp = Blueprint("company_billing", __name__)
 
+_ARCA_PLAN_TABS = frozenset({
+    "electronica",
+    "fiscal",
+    "comprobantes",
+    "numeracion",
+    "puntos-venta",
+    "plantillas",
+    "emision",
+    "reportes",
+})
+_ARCA_PLAN_GATED_ENDPOINTS = frozenset({
+    "company_billing.business_billing_save_fiscal",
+    "company_billing.business_billing_save_numbering",
+    "company_billing.business_billing_reset_numbering",
+    "company_billing.business_billing_pos_add",
+    "company_billing.business_billing_pos_update",
+    "company_billing.business_billing_pos_toggle",
+    "company_billing.business_billing_save_templates",
+    "company_billing.business_billing_save_emission",
+    "company_billing.business_billing_save_electronic",
+})
+
+
+def _arca_plan_access(company):
+    from services.ai_agent.usage_service import can_use_commercial_feature
+
+    return can_use_commercial_feature(company, "arca")
+
+
+def _arca_plan_denial(access):
+    message = getattr(access, "reason", None) or (
+        "La facturación electrónica ARCA está disponible desde el plan Negocio."
+    )
+    if _wants_json_response() or "/api/" in (request.path or ""):
+        return jsonify({
+            "success": False,
+            "error": message,
+            "required_plan": "business",
+        }), 403
+    flash(message, "warning")
+    return redirect(url_for("company_billing.business_billing_hub", tab="electronica"))
+
+
+@bp.before_request
+def _enforce_arca_commercial_plan():
+    """Gate fiscal configuration and ARCA operations without touching Mercado Pago."""
+    if not current_user.is_authenticated:
+        return None
+
+    endpoint = request.endpoint or ""
+    if endpoint == "company_billing.business_billing_hub":
+        return None  # The view renders an upgrade panel for locked fiscal tabs.
+
+    gated = (
+        endpoint.startswith("company_billing.arca_fiscal_")
+        or endpoint in _ARCA_PLAN_GATED_ENDPOINTS
+    )
+    if not gated and endpoint == "company_billing.business_billing_save_documents":
+        # Keep non-fiscal business document settings available; only A/B/C
+        # authorization types are part of the ARCA plan entitlement.
+        gated = any(
+            bool(request.form.get(f"doc_{document_type}"))
+            for document_type in ("factura_a", "factura_b", "factura_c")
+        )
+    if not gated:
+        return None
+
+    company_id = getattr(current_user, "company_id", None)
+    if not company_id:
+        return None  # Existing route decorators retain their normal tenant checks.
+
+    from app import Company
+    company = Company.query.filter_by(id=company_id, active=True).first()
+    if company is None:
+        return None
+
+    access = _arca_plan_access(company)
+    if access.allowed:
+        return None
+    return _arca_plan_denial(access)
+
+
 ALLOWED_LOGO_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 MAX_LOGO_SIZE_BYTES = 3 * 1024 * 1024
 MAX_LOGO_DIMENSION_PX = 600
@@ -5847,6 +5929,7 @@ def business_billing_hub():
 
     company_id = getattr(current_user, "company_id", None)
     company = Company.query.filter_by(id=company_id).first_or_404()
+    arca_plan_access = _arca_plan_access(company)
     # The fiscal POS wizard must offer exactly the same active branches
     # considered by get_point_of_sale_readiness(). Historical/inactive
     # branches can otherwise look selectable while readiness rejects them.
@@ -5881,6 +5964,8 @@ def business_billing_hub():
         "reportes",
     }:
         selected_tab = "dashboard"
+    if selected_tab in _ARCA_PLAN_TABS and not arca_plan_access.allowed:
+        selected_tab = "arca_upgrade"
 
     return render_template(
         "company_billing/business_billing.html",
@@ -5894,6 +5979,7 @@ def business_billing_hub():
         filters=filters,
         users=users,
         selected_tab=selected_tab,
+        arca_plan_access=arca_plan_access,
         document_types=BusinessBillingService.DOCUMENT_TYPES,
         is_admin=((getattr(current_user, "role", None) or "").strip().lower() == "admin"),
         has_view_access=_can_view_business_billing(current_user),
