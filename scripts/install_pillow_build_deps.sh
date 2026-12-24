@@ -21,7 +21,7 @@ else
   done
 
   if [ "${#missing_core[@]}" -gt 0 ]; then
-    printf 'Cannot build Pillow without privileged package installation; missing required headers: %s\\n' "${missing_core[*]}" >&2
+    printf 'Cannot build Pillow without privileged package installation; missing required headers: %s\n' "${missing_core[*]}" >&2
     exit 2
   fi
 
