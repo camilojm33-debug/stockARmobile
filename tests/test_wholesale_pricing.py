@@ -2073,3 +2073,33 @@ def test_arca_entitlement_starts_at_business_and_includes_premium(wholesale_data
     subscription.plan_id = premium.id
     db.session.commit()
     assert can_use_commercial_feature(company, "arca").allowed is True
+
+
+def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wholesale_database, app):
+    data = wholesale_database
+    company = data["company"]
+    subscription = data["subscription"]
+    admin = data["admin"]
+
+    from sales import _can_issue_arca_pos
+
+    assert _can_issue_arca_pos(admin) is True
+
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = str(admin.id)
+        session["_fresh"] = True
+
+    # Negocio can inspect the fiscal connection state even before configuring it.
+    allowed = client.get("/facturacion/arca/api/estado")
+    assert allowed.status_code == 200
+    assert allowed.get_json()["status"] == "not_configured"
+
+    subscription.plan_id = data["entrepreneur_plan"].id
+    db.session.commit()
+
+    assert _can_issue_arca_pos(admin) is False
+    denied = client.get("/facturacion/arca/api/estado")
+    assert denied.status_code == 403
+    assert denied.get_json()["required_plan"] == "business"
+    assert "requiere Negocio" in denied.get_json()["error"]
