@@ -202,4 +202,4 @@ def test_single_branch_tenant_exposes_resolved_default_branch_to_offline_client_
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert f'data-active-branch-id="{branch.id}"' in html
-    assert f'data-active-branch-id="{company.id}"' not in html
+    assert f'data-company-id="{company.id}"' in html
