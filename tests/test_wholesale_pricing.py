@@ -2094,7 +2094,7 @@ def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wh
     allowed = client.get("/admin/facturacion/arca/api/estado")
     assert allowed.status_code == 200
     assert allowed.get_json()["status"] == "not_configured"
-    fiscal_hub = client.get("/facturacion?tab=electronica")
+    fiscal_hub = client.get("/admin/facturacion?tab=electronica")
     assert fiscal_hub.status_code == 200
     assert "Tu empresa, lista para facturar con ARCA" in fiscal_hub.get_data(as_text=True)
 
@@ -2106,7 +2106,7 @@ def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wh
     assert denied.status_code == 403
     assert denied.get_json()["required_plan"] == "business"
     assert "requiere Negocio" in denied.get_json()["error"]
-    locked_hub = client.get("/facturacion?tab=electronica")
+    locked_hub = client.get("/admin/facturacion?tab=electronica")
     assert locked_hub.status_code == 200
     locked_body = locked_hub.get_data(as_text=True)
     assert 'id="arca-plan-required"' in locked_body
@@ -2114,16 +2114,16 @@ def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wh
 
     # The dashboard remains available for read-only commercial history, while
     # fiscal setup/emission tabs and report exports require the Negocio plan.
-    default_hub = client.get("/facturacion")
+    default_hub = client.get("/admin/facturacion")
     assert default_hub.status_code == 200
     assert "Centro de comprobantes" in default_hub.get_data(as_text=True)
 
     # Historical billing data remains exportable as a read-only record.
-    report_export = client.get("/facturacion/reportes/export?format=csv")
+    report_export = client.get("/admin/facturacion/reportes/export?format=csv")
     assert report_export.status_code == 200
     assert report_export.mimetype == "text/csv"
 
     # Legacy billing settings must not bypass the plan gate.
-    legacy_settings = client.post("/company-settings/billing")
+    legacy_settings = client.post("/admin/company-settings/billing")
     assert legacy_settings.status_code == 302
-    assert "/facturacion?tab=electronica" in legacy_settings.headers["Location"]
+    assert "/admin/facturacion?tab=electronica" in legacy_settings.headers["Location"]
