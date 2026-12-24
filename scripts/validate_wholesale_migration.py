@@ -23,7 +23,7 @@ from flask_migrate import stamp, upgrade
 
 BASE_REVISION = "20261024_01_release_readiness"
 LEGACY_MULTIBRANCH_REVISION = "20261101_01_multibranch"
-HEAD_REVISION = "20261220_02_purchase_creation"
+HEAD_REVISION = "20261224_01_arca_business_plan"
 
 
 _VALIDATION_STARTED_AT = time.monotonic()
@@ -420,6 +420,8 @@ def main() -> None:
         }
         if "wholesale_pricing" not in feature_tokens:
             raise AssertionError("Existing Negocio plan did not receive wholesale_pricing entitlement.")
+        if "arca" not in feature_tokens:
+            raise AssertionError("Existing Negocio plan did not receive the ARCA entitlement.")
         for expected in ("pricing_controller", "promotions", "inventario", "ventas"):
             if expected not in feature_tokens:
                 raise AssertionError(f"Existing Negocio plan lost expected feature: {expected}")
