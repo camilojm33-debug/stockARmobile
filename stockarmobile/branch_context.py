@@ -40,6 +40,13 @@ def get_active_branch_id_for_company(company_id, *, require_feature=True):
     if company_id <= 0:
         return None
 
+    from stockarmobile.permissions import is_superadmin
+    if not is_superadmin(current_user):
+        from stockarmobile.tenant import get_current_company_id
+        active_company_id = get_current_company_id(current_user)
+        if active_company_id is None or int(active_company_id) != company_id:
+            abort(403)
+
     from app import Company
     company = Company.query.filter_by(id=company_id, active=True).first()
     if company is None:
