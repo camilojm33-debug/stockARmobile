@@ -40,7 +40,9 @@ def _can_issue_arca_pos(user=None):
     from stockarmobile.permissions import parse_permissions_json
 
     user = user or current_user
-    company_id = getattr(user, "company_id", None)
+    # In multi-company sessions, the tenant context selected for this request
+    # takes precedence over the user's primary company_id.
+    company_id = getattr(g, "current_company_id", None) or getattr(user, "company_id", None)
     if not company_id:
         return False
 
