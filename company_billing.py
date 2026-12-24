@@ -5449,6 +5449,7 @@ def company_settings():
     settings_panel = (request.args.get("panel") or "").strip().lower()
     from services.ai_agent.usage_service import can_use_commercial_feature
     multi_branch_access = can_use_commercial_feature(company, "multi_branch").allowed
+    arca_plan_access = _arca_plan_access(company)
     company_branches = Branch.query.filter_by(company_id=company.id).order_by(Branch.is_default.desc(), Branch.name.asc()).all()
     branch_receipt_settings = {
         branch.id: _json_company_dict(branch.receipt_settings_json)
@@ -5734,6 +5735,7 @@ def company_settings():
         billing_last_receipt=billing_last_receipt,
         billing_history_rows=billing_history_rows,
         multi_branch_access=multi_branch_access,
+        arca_plan_access=arca_plan_access,
         company_branches=company_branches,
         branch_user_access=branch_user_access,
         branch_receipt_settings=branch_receipt_settings,
