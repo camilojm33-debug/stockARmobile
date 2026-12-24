@@ -535,3 +535,44 @@ def test_supplier_purchase_xlsx_export_keeps_user_text_literal(
     assert float(row[4].value) == 2.5
     assert float(row[5].value) == 3.25
     workbook.close()
+
+
+def test_cash_csv_and_xlsx_exports_keep_user_text_literal(
+    authenticated_tenant_client,
+    app,
+):
+    from app import CashSession
+
+    with app.app_context():
+        company = Company.query.filter_by(name="Empresa seguridad QA").one()
+        user = User.query.filter_by(username="security_qa_admin").one()
+        cash_session = CashSession(
+            company_id=company.id,
+            user_id=user.id,
+            status="=1+1",
+            note="\ttexto",
+            opening_amount=Decimal("30.00"),
+        )
+        db.session.add(cash_session)
+        db.session.commit()
+        cash_session_id = cash_session.id
+
+    csv_response = authenticated_tenant_client.get("/caja/exportar-csv")
+    assert csv_response.status_code == 200
+    csv_rows = list(csv.reader(StringIO(csv_response.get_data(as_text=True))))
+    csv_row = next(row for row in csv_rows[1:] if row and row[0] == str(cash_session_id))
+    assert csv_row[6] == "'=1+1"
+    assert csv_row[19] == "'\ttexto"
+
+    xlsx_response = authenticated_tenant_client.get("/caja/exportar-excel")
+    assert xlsx_response.status_code == 200
+    workbook = load_workbook(BytesIO(xlsx_response.data), data_only=False)
+    sheet = workbook.active
+    row = next(
+        row for row in sheet.iter_rows(min_row=2)
+        if row[0].value == cash_session_id
+    )
+    assert row[6].value == "=1+1"
+    assert row[6].data_type == "s"
+    assert row[7].data_type == "n"
+    workbook.close()
