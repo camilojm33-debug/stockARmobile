@@ -601,12 +601,11 @@ def _cash_csv_text_value(value):
     """Neutralize formula-like values and leading controls in cash CSV files."""
     if not isinstance(value, str) or not value:
         return value
-    leading = value[: len(value) - len(value.lstrip(" \\t\\r\\n"))]
+    leading = value[: len(value) - len(value.lstrip(" \t\r\n"))]
     candidate = value[len(leading):]
     formula_like = bool(candidate and candidate[0] in {"=", "+", "-", "@"})
-    leading_control = any(character in {"\\t", "\\r", "\\n"} for character in leading)
+    leading_control = any(character in {"\t", "\r", "\n"} for character in leading)
     return "'" + value if formula_like or leading_control else value
-
 
 def _append_cash_excel_row_as_text(sheet, row):
     """Store all textual cash export fields literally, preserving numeric cells."""
