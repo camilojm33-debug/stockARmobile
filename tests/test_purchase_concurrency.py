@@ -404,4 +404,4 @@ def test_purchase_create_keeps_legacy_branchless_form_and_deduplicates_replay(ap
     db.session.expire_all()
     assert PurchaseOrder.query.filter_by(company_id=company.id).count() == 2
     assert float(db.session.get(Product, product.id).stock) == 8
-    assert PurchaseCreationRequest.query.filter_by(company_id=company.id).count() == 2
+    assert PurchaseCreationRequest.query.filter_by(company_id=company.id).count() == 1
