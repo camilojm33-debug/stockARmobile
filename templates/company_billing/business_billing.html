@@ -32,7 +32,7 @@
     ] %}
     {% for tab_key, tab_label in tabs %}
     <li class="nav-item">
-      <a class="nav-link {{ 'active' if selected_tab == tab_key else '' }}" aria-label="{{ tab_label }}{% if tab_key == 'fiscal' %} · Configuración fiscal{% elif tab_key == 'electronica' %} · Facturación electrónica{% endif %}" href="{{ url_for('company_billing.business_billing_hub', tab=tab_key) }}">{{ tab_label }}{% if not arca_plan_access.allowed %}<i class="bi bi-lock-fill ms-1" aria-hidden="true"></i><span class="visually-hidden"> requiere plan Negocio</span>{% endif %}</a>
+      <a class="nav-link {{ 'active' if selected_tab == tab_key else '' }}" aria-label="{{ tab_label }}{% if tab_key == 'fiscal' %} · Configuración fiscal{% elif tab_key == 'electronica' %} · Facturación electrónica{% endif %}" href="{{ url_for('company_billing.business_billing_hub', tab=tab_key) }}">{{ tab_label }}{% if tab_key != 'dashboard' and not arca_plan_access.allowed %}<i class="bi bi-lock-fill ms-1" aria-hidden="true"></i><span class="visually-hidden"> requiere plan Negocio</span>{% endif %}</a>
     </li>
     {% endfor %}
   </ul>
