@@ -4577,7 +4577,7 @@ def test_landing_and_subscription_use_same_plan_catalog():
         "Controlador de promociones",
     ]:
         assert value in landing_html
-    assert "Tu negocio más ordenado. Tus ventas más inteligentes." in landing_html
+    assert "Gestioná tu comercio y preparalo para facturar con ARCA." in landing_html
     assert "Sumá inteligencia artificial a tu negocio" in landing_html
     assert "Vendedor IA" in landing_html
     # La integración WhatsApp del Vendedor IA está retenida hasta su habilitación de producción.
@@ -4602,10 +4602,10 @@ def test_landing_seo_phase2_copy_and_single_h1():
 
     assert "<title>StockArmobile | Sistema de gestión para comercios en Argentina</title>" in html
     assert (
-        'name="description" content="Gestión comercial para comercios: stock, ventas, caja, precios mayoristas, promociones y ajustes masivos de precios. Desde PC o celular, con prueba gratis."' in html
+        'name="description" content="Gestión comercial para comercios: stock, ventas, caja, precios mayoristas, promociones y agentes IA. Facturación electrónica ARCA disponible desde el plan Negocio, sujeta a habilitación fiscal. Desde PC o celular, con prueba gratis."' in html
     )
     assert html.count("<h1") == 1
-    assert "Tu negocio más ordenado. Tus ventas más inteligentes." in html
+    assert "Gestioná tu comercio y preparalo para facturar con ARCA." in html
     assert "Sumá inteligencia artificial a tu negocio" in html
     assert "Vendedor IA" in html
     assert "Ventas más ágiles" in html
