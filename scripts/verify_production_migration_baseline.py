@@ -1,9 +1,9 @@
-"""Fail closed unless production is at the exact pre-idempotency Alembic head.
+"""Fail closed unless production is at a verified revision on the approved Alembic lineage.
 
-The next two revisions are additive and descend from this revision. This guard
-prevents a normal startup from traversing an unexpected/older migration path,
-including protected fiscal migration revisions, without first verifying the
-commercial database's current Alembic version.
+Production starts from the fiscal preflight baseline and advances only through
+explicitly reviewed additive revisions. A normal restart must accept already
+deployed revisions as well as the initial baseline; otherwise the guard would
+block every deployment after the first migration.
 """
 
 from __future__ import annotations
@@ -14,6 +14,12 @@ import sys
 from sqlalchemy import create_engine, inspect, text
 
 EXPECTED_PRODUCTION_BASELINE = "20261215_04_fiscal_preflight"
+APPROVED_PRODUCTION_REVISIONS = frozenset({
+    EXPECTED_PRODUCTION_BASELINE,
+    "20261220_01_offline_client",
+    "20261220_02_purchase_creation",
+    "20261224_01_arca_business_plan",
+})
 
 
 def verify_baseline(connection) -> str:
@@ -30,11 +36,13 @@ def verify_baseline(connection) -> str:
         ).scalars()
         if str(value).strip()
     ]
-    if revisions != [EXPECTED_PRODUCTION_BASELINE]:
+    if len(revisions) != 1 or revisions[0] not in APPROVED_PRODUCTION_REVISIONS:
         current = ", ".join(revisions) if revisions else "(sin revisión)"
+        approved = ", ".join(sorted(APPROVED_PRODUCTION_REVISIONS))
         raise RuntimeError(
-            "La base comercial no está exactamente en la revisión esperada "
-            f"{EXPECTED_PRODUCTION_BASELINE}; revisión detectada: {current}. "
+            "La base comercial no está en una revisión aprobada de la cadena "
+            f"de producción; revisión detectada: {current}. "
+            f"Revisiones aprobadas: {approved}. "
             "No se ejecutaron migraciones. Requiere verificación manual."
         )
     return revisions[0]
