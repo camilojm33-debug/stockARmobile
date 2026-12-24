@@ -468,3 +468,28 @@ La pantalla global de búsqueda ahora obtiene del servidor la identidad vigente 
 La creación de compras conserva compatibilidad con formularios ya abiertos: acepta las nuevas claves de contexto cuando están presentes y valida el contexto en el servidor; para formularios anteriores usa el usuario/empresa/sucursal de la sesión y el UUID offline si existe. La rama de empresa sin registros de sucursal conserva `branch_id = NULL`.
 
 No se realizó deploy de esta rama ni se ejecutaron migraciones sobre la base comercial de producción. La integración productiva del journal queda condicionada a CI verde y despliegue controlado del código y del script de inicialización.
+
+
+## Actualización de correcciones de exportación y regresiones — 24/12/2026
+
+Sobre la misma rama fix/phase2-security-isolation-20261220 se incorporaron las siguientes correcciones de serialización. Los campos de texto se guardan como texto literal en XLSX y los campos CSV peligrosos reciben un prefijo de neutralización; los importes, cantidades y fechas numéricas conservan su tipo.
+
+| Hallazgo | Estado en código | Cobertura añadida |
+|---|---|---|
+| SEC-002 — exportación XLSX de clientes | Corregido previamente en services/client_excel_service.py | Regresiones existentes |
+| SEC-003 — exportaciones CSV/XLSX de ventas | Corregido en sales.py | Valores =, +, -, @, espacios y controles iniciales; conserva columnas numéricas |
+| SEC-004 — exportación XLSX de compras | Corregido en purchases.py | Proveedor, producto, estado y observaciones; conserva cantidades y costos numéricos |
+| POT-001 — plantilla y exportación XLSX mayorista | Mitigado en wholesale_pricing.py | Prueba para ambas rutas y tipos de celda |
+| POT-002 — controles iniciales en CSV de reportes | Corregido en reports.py | Incluye tabulación/CR/LF seguidos de texto ordinario |
+| POT-004 — exportaciones CSV/XLSX de caja | Mitigado en cash.py | Prueba de estado, nota y tipos de celda |
+
+Las regresiones nuevas están en tests/test_security_regressions.py y tests/test_wholesale_pricing.py. La aprobación final queda condicionada al resultado de CI sobre el SHA actualizado de la rama.
+
+### Límites que permanecen
+
+- SEC-001: el código nuevo evita cachear búsquedas y hace que clientes desactualizados reciban un requisito de actualización; la transición en navegador/dispositivos móviles y en varias pestañas sigue necesitando validación de aceptación real.
+- POT-005 y POT-006: requieren decisión de política y pruebas funcionales sobre tickets de soporte y permisos de retiro de presupuestos.
+- DIS-001 y DIS-002: observaciones de diseño/inventario; no se deben presentar como vulnerabilidades confirmadas, pero tampoco como auditoría integral cerrada.
+- No se certificó exhaustivamente el repositorio, todos los endpoints, importadores, adjuntos, integraciones externas ni todas las combinaciones de membresías y sucursales.
+
+La rama continúa sin despliegue productivo hasta verificar el baseline real de la base comercial y completar las pruebas de staging/dispositivos. Las integraciones de pagos, activación, renovación, cancelación, webhooks, ARCA y backups/restauraciones no forman parte de estas correcciones de serialización.
