@@ -17,7 +17,7 @@ StockArMobile es una aplicación SaaS de gestión para comercios con inventario,
 - Integraciones: Mercado Pago, ARCA (WSFEv1 y WSFEXv1 en código), WhatsApp/Meta, proveedores IA, email/SMTP y Redis.
 - Operación técnica: importación/exportación, respaldos, restauración y tareas programadas.
 
-La cobertura de cada flujo y su estado de producción debe consultarse en [AUDITORIA_INTEGRAL_STOCKARMOBILE.md](./AUDITORIA_INTEGRAL_STOCKARMOBILE.md). No presentar un módulo como comercialmente verificado sólo porque existe en el repositorio.
+La cobertura de cada flujo y su estado de producción debe consultarse en [auditoría histórica del 19/12/2026](./docs/archive/audits/2026-12-19-AUDITORIA_INTEGRAL_STOCKARMOBILE.md). No presentar un módulo como comercialmente verificado sólo porque existe en el repositorio.
 
 ## Planes SaaS: valores de bootstrap del repositorio
 
