@@ -40,6 +40,21 @@ def _pending_document(company, connection, *, source_id=1):
     return document
 
 
+def _grant_business_plan(company):
+    """Fiscal route tests must use the plan that now includes ARCA."""
+    from app import Plan, Subscription
+    from services.plan_service import PlanService
+
+    PlanService.ensure_defaults(db.session)
+    plan = Plan.query.filter_by(code="business").one()
+    db.session.add(Subscription(
+        company_id=company.id,
+        plan_id=plan.id,
+        status="active",
+    ))
+    db.session.flush()
+
+
 def _tenant_connection(name):
     company = Company(name=name, active=True, tax_id="20123456786")
     db.session.add(company)
@@ -151,6 +166,7 @@ def test_recovery_route_requires_and_audits_reason(app, monkeypatch):
     company = Company(name="Recovery audit", active=True)
     db.session.add(company)
     db.session.flush()
+    _grant_business_plan(company)
     user = User(username="recovery_admin", email="recovery-admin@example.test", password_hash="x", role="admin", active=True, company_id=company.id)
     db.session.add(user)
     db.session.commit()
@@ -508,6 +524,7 @@ def test_homologation_authorization_is_not_returned_for_production_connection(ap
     company = Company(name="Ambientes fiscales", tax_id="20123456786", active=True)
     db.session.add(company)
     db.session.flush()
+    _grant_business_plan(company)
     user = User(username="fiscal_environment_admin", email="fiscal-environment@example.test", password_hash="x", role="admin", active=True, company_id=company.id)
     sale = Sale(company_id=company.id, status="confirmada", total_amount=100)
     connection = FiscalConnection(company_id=company.id, mode="own", environment="produccion", issuer_cuit=company.tax_id, status="pending_credentials")
