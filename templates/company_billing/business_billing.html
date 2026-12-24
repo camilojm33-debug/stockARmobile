@@ -143,7 +143,7 @@
                   {% endfor %}
                 </div>
                 {% endif %}
-                {% if is_admin and row.fiscal_status_key == 'authorized' and row.fiscal_document_id
+                {% if is_admin and arca_plan_access.allowed and row.fiscal_status_key == 'authorized' and row.fiscal_document_id
                       and row.fiscal_document_environment == 'homologacion'
                       and row.fiscal_document_cbte_tipo in [1, 6]
                       and not row.fiscal_note_unresolved %}
