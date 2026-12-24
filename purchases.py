@@ -585,6 +585,14 @@ def supplier_purchases(supplier_id):
     return render_template("compras/supplier_purchases.html", supplier=supplier, purchases=purchases, selected_company_id=company_id, search=search, status=status, date_from=date_from, date_to=date_to)
 
 
+def _append_purchase_excel_row_as_text(sheet, row):
+    """Write user-controlled purchase text as literal strings, preserving numbers."""
+    sheet.append(row)
+    for cell in sheet[sheet.max_row]:
+        if isinstance(cell.value, str):
+            cell.data_type = "s"
+
+
 @bp.route("/proveedores/<int:supplier_id>/compras/export.xlsx")
 @login_required
 def supplier_purchases_excel(supplier_id):
@@ -599,9 +607,11 @@ def supplier_purchases_excel(supplier_id):
     query = _supplier_purchases_query(PurchaseOrder, supplier, company_id, db)
     purchases = query.options(selectinload(PurchaseOrder.items).selectinload(PurchaseItem.product)).all()
 
-    wb = Workbook(); ws = wb.active; ws.title = "Compras"
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Compras"
     headers = ["Compra", "Fecha", "Proveedor", "Producto", "Cantidad", "Costo unitario", "Subtotal línea", "Total compra", "Estado", "Observaciones"]
-    ws.append(headers)
+    _append_purchase_excel_row_as_text(ws, headers)
     header_fill = PatternFill("solid", fgColor="2563EB")
     header_font = Font(color="FFFFFF", bold=True)
     for cell in ws[1]:
@@ -610,12 +620,23 @@ def supplier_purchases_excel(supplier_id):
     for purchase in purchases:
         items = list(purchase.items or [])
         if not items:
-            ws.append([purchase.id, purchase.date.strftime("%Y-%m-%d %H:%M") if purchase.date else "", supplier.name, "", "", "", "", float(purchase.total_amount or 0), purchase.status or "", purchase.note or ""])
+            _append_purchase_excel_row_as_text(ws, [
+                purchase.id,
+                purchase.date.strftime("%Y-%m-%d %H:%M") if purchase.date else "",
+                supplier.name,
+                "",
+                "",
+                "",
+                "",
+                float(purchase.total_amount or 0),
+                purchase.status or "",
+                purchase.note or "",
+            ])
             continue
         for item in items:
             quantity = float(item.quantity or 0)
             unit_cost = float(item.unit_cost or 0)
-            ws.append([
+            _append_purchase_excel_row_as_text(ws, [
                 purchase.id,
                 purchase.date.strftime("%Y-%m-%d %H:%M") if purchase.date else "",
                 supplier.name,
@@ -637,10 +658,19 @@ def supplier_purchases_excel(supplier_id):
         width = max(len(str(cell.value or "")) for cell in col) + 2
         ws.column_dimensions[col[0].column_letter].width = min(width, 42)
     if ws.max_row == 1:
-        ws.append(["", "", "", "No hay compras que coincidan con los filtros.", "", "", "", "", "", ""])
+        _append_purchase_excel_row_as_text(ws, [
+            "", "", "", "No hay compras que coincidan con los filtros.", "", "", "", "", "", ""
+        ])
 
-    buf = BytesIO(); wb.save(buf); buf.seek(0)
-    return send_file(buf, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", as_attachment=True, download_name=f"compras_{supplier.id}.xlsx")
+    buf = BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return send_file(
+        buf,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=f"compras_{supplier.id}.xlsx",
+    )
 
 
 @bp.route("/proveedores/<int:supplier_id>/compras/export.pdf")
