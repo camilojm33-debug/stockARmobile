@@ -64,7 +64,6 @@ _ARCA_PLAN_GATED_ENDPOINTS = frozenset({
     "company_billing.business_billing_save_templates",
     "company_billing.business_billing_save_emission",
     "company_billing.business_billing_save_electronic",
-    "company_billing.business_billing_export_reports",
 })
 
 
