@@ -2111,3 +2111,8 @@ def test_arca_pos_and_api_are_blocked_when_subscription_does_not_include_arca(wh
     locked_body = locked_hub.get_data(as_text=True)
     assert 'id="arca-plan-required"' in locked_body
     assert "Disponible desde el plan Negocio" in locked_body
+
+    # Legacy billing settings must not bypass the plan gate.
+    legacy_settings = client.post("/company-settings/billing")
+    assert legacy_settings.status_code == 302
+    assert "/facturacion?tab=electronica" in legacy_settings.headers["Location"]
