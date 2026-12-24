@@ -36,10 +36,21 @@ def _api_error(message, status=400, **extra):
 
 
 def _can_issue_arca_pos(user=None):
-    """True for tenant admins or employees granted the dedicated ARCA POS permission."""
+    """Require the Negocio/Premium ARCA entitlement and the user's POS permission."""
     from stockarmobile.permissions import parse_permissions_json
 
     user = user or current_user
+    company_id = getattr(user, "company_id", None)
+    if not company_id:
+        return False
+
+    from app import Company
+    from services.ai_agent.usage_service import can_use_commercial_feature
+
+    company = Company.query.filter_by(id=company_id, active=True).first()
+    if company is None or not can_use_commercial_feature(company, "arca").allowed:
+        return False
+
     role = str(getattr(user, "role", "") or "").strip().lower()
     return role in {"admin", "superadmin"} or "arca_pos" in parse_permissions_json(
         getattr(user, "permissions_json", None)
