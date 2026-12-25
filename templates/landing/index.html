@@ -44,12 +44,12 @@
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="preload" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" as="style">
   <link rel="preload" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" as="style">
-  <link rel="preload" href="{{ url_for('static', filename='assets/css/landing.css') }}?v=20261224-arca1" as="style">
-  <link rel="preload" href="{{ url_for('static', filename='assets/css/landing-v3.css') }}?v=20261224-arca1" as="style">
+  <link rel="preload" href="{{ url_for('static', filename='assets/css/landing.css') }}?v=20261225-landing-desktop1" as="style">
+  <link rel="preload" href="{{ url_for('static', filename='assets/css/landing-v3.css') }}?v=20261225-landing-desktop1" as="style">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-  <link href="{{ url_for('static', filename='assets/css/landing.css') }}?v=20261224-arca1" rel="stylesheet">
-  <link href="{{ url_for('static', filename='assets/css/landing-v3.css') }}?v=20261224-arca1" rel="stylesheet">
+  <link href="{{ url_for('static', filename='assets/css/landing.css') }}?v=20261225-landing-desktop1" rel="stylesheet">
+  <link href="{{ url_for('static', filename='assets/css/landing-v3.css') }}?v=20261225-landing-desktop1" rel="stylesheet">
   <style id="landing-critical-css">
     html,body{margin:0;padding:0}
     body{font-family:"Poppins",Arial,sans-serif;overflow-x:hidden}
@@ -57,6 +57,17 @@
     .landing-hero{min-height:520px}
     .landing-hero .navbar{min-height:76px}
     .landing-hero .container{max-width:1140px;margin-inline:auto}
+    .landing-hero .navbar > .container{width:calc(100% - 48px);max-width:1140px;padding-inline:12px;flex-wrap:nowrap}
+    .landing-hero .navbar-brand{flex:0 0 auto;white-space:nowrap}
+    .landing-hero .navbar-actions{min-width:0;flex:1 1 auto;justify-content:flex-end;gap:.5rem}
+    .landing-hero .navbar-navlinks{flex:0 1 auto;min-width:0;gap:0}
+    .landing-hero .nav-text-link{font-size:.8rem;padding-inline:.28rem}
+    .landing-hero .navbar-actions .btn-cta-login,.landing-hero .navbar-actions .btn-cta-register,.landing-hero .navbar-actions .theme-toggle{flex:0 0 auto;white-space:nowrap}
+    .landing-hero .navbar-actions .btn-cta-register{min-width:max-content}
+    @media(min-width:1500px){.landing-hero > .container,.landing-hero .navbar > .container{max-width:1440px}}
+    @media(max-width:1499px) and (min-width:768px){.landing-hero .navbar-navlinks{display:none}}
+    @media(max-width:767px){.landing-hero .navbar > .container{width:calc(100% - 24px);max-width:100%;flex-wrap:wrap}.landing-hero .navbar-actions{width:100%;flex:0 0 100%;justify-content:stretch}.landing-hero .navbar-navlinks{display:none}}
+
     .brand-mark{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;overflow:hidden;flex:0 0 42px}
     .brand-logo{display:block;width:42px;height:42px;object-fit:contain}
     .hero-product-visual{position:relative;width:100%;max-width:680px;margin-inline:auto;min-height:420px}
@@ -226,6 +237,6 @@
   <footer class="footer"><div class="container"><div class="row g-4 align-items-start"><div class="col-md-4"><a class="navbar-brand d-flex align-items-center gap-2 fw-bold mb-3" href="{{ url_for('index') }}"><span class="brand-mark"><img class="brand-logo" src="{{ url_for('static', filename='images/branding/logo.png') }}" alt="StockArmobile logo"></span><span>StockArmobile</span></a><p class="text-muted">Plataforma para gestionar stock, ventas, clientes y operación comercial con agentes IA y facturación electrónica ARCA desde el plan Negocio.</p></div><div class="col-md-2"><h3>Producto</h3><ul><li><a href="#agentes">Agentes IA</a></li><li><a href="#beneficios">Beneficios</a></li><li><a href="#herramientas-comerciales">Herramientas comerciales</a></li><li><a href="#planes">Planes</a></li><li><a href="#comparador">Funciones</a></li><li><a href="{{ url_for('seo_pages.precios_mayoristas') }}">Precios mayoristas</a></li><li><a href="{{ url_for('seo_pages.promociones_comerciales') }}">Promociones</a></li><li><a href="{{ url_for('seo_pages.control_global_de_precios') }}">Control global de precios</a></li></ul></div><div class="col-md-3"><h3>Comercial</h3><ul><li><a href="#referidos">Programa de Referidos</a></li><li><a href="#contacto">Contacto</a></li><li><a href="#faq">Preguntas frecuentes</a></li></ul></div><div class="col-md-3"><h3>Acceso</h3><ul><li><a href="{{ url_for('auth.login') }}">Iniciar sesión</a></li><li><a href="{{ url_for('auth.register') }}">Crear cuenta</a></li><li><a href="{{ url_for('auth.register') }}?selected_plan=trial">Prueba Gratis 10 días</a></li></ul></div></div><div class="footer-bottom">© 2026 StockArmobile. Todos los derechos reservados.</div></div></footer>
   <a class="landing-whatsapp-float" href="{{ contact.whatsapp_link }}?text={{ 'Hola, quiero probar StockArmobile para mi negocio.'|urlencode }}" target="_blank" rel="noopener" aria-label="Abrir WhatsApp comercial" title="WhatsApp"><span class="landing-whatsapp-float__icon" aria-hidden="true"><i class="bi bi-whatsapp"></i></span></a>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script><script src="{{ url_for('static', filename='assets/js/landing.js') }}?v=20261224-arca1" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script><script src="{{ url_for('static', filename='assets/js/landing.js') }}?v=20261225-landing-desktop1" defer></script>
 </body>
 </html>
