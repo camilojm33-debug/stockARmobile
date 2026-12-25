@@ -20,3 +20,30 @@
 .arca-plan-highlight ul{display:grid;gap:.65rem}
 .arca-plan-highlight li{display:flex;align-items:flex-start;gap:.55rem;color:var(--muted);line-height:1.5}
 .arca-plan-highlight li i{color:var(--accent);flex:0 0 auto;margin-top:.1rem}
+
+
+/* Desktop landing alignment and navigation overflow correction. */
+.hero-media-col {
+  position: relative;
+  min-width: 0;
+}
+
+.hero-media-col > .hero-float-card {
+  max-width: min(250px, 100%);
+}
+
+.hero-media-col > .hero-float-card-a {
+  left: 0;
+  bottom: 9%;
+}
+
+.hero-media-col > .hero-float-card-b {
+  right: 0;
+  top: 10%;
+}
+
+@media (max-width: 1199px) {
+  .hero-media-col > .hero-float-card {
+    display: none;
+  }
+}
