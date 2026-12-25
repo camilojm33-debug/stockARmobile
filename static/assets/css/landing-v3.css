@@ -20,3 +20,47 @@
 .arca-plan-highlight ul{display:grid;gap:.65rem}
 .arca-plan-highlight li{display:flex;align-items:flex-start;gap:.55rem;color:var(--muted);line-height:1.5}
 .arca-plan-highlight li i{color:var(--accent);flex:0 0 auto;margin-top:.1rem}
+
+
+/* Desktop header: keep the trial CTA inside the visible navbar. */
+@media (min-width: 1500px) {
+  header.landing-hero > nav.navbar > .container {
+    width: calc(100% - 3rem);
+    max-width: 1480px;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1499.98px) {
+  header.landing-hero > nav.navbar > .container {
+    flex-wrap: wrap;
+    row-gap: 0.45rem;
+  }
+
+  header.landing-hero .navbar-actions {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    row-gap: 0.4rem;
+  }
+
+  header.landing-hero .navbar-actions > .navbar-navlinks {
+    order: 2;
+    flex: 1 0 100%;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.1rem;
+    margin-right: 0;
+  }
+
+  header.landing-hero .navbar-actions > .theme-toggle,
+  header.landing-hero .navbar-actions > .btn-cta-login,
+  header.landing-hero .navbar-actions > .btn-cta-register {
+    order: 1;
+  }
+
+  header.landing-hero .navbar-navlinks .nav-text-link {
+    font-size: 0.82rem;
+    padding: 0.3rem 0.45rem;
+  }
+}
