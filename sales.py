@@ -5,7 +5,7 @@ import base64
 import hashlib
 import json
 import traceback
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import datetime
 from io import BytesIO, StringIO
 
@@ -280,7 +280,17 @@ def _pos_qr_draft_session_key():
     return f"pos_qr_draft_{_cart_tenant_key()}_{_active_cart_branch_scope()}"
 
 
-def _pos_qr_snapshot(items, payload, *, total_amount, currency, branch_id=None, cash_session_id=None):
+def _pos_qr_snapshot(
+    items,
+    payload,
+    *,
+    total_amount,
+    currency,
+    branch_id=None,
+    cash_session_id=None,
+    pricing_result=None,
+    promotion_names=None,
+):
     normalized_items = []
     requiere_comprobante, tipo_comprobante, observacion_comprobante = _resolve_comprobante_payload(payload)
     for item in items:
@@ -298,35 +308,66 @@ def _pos_qr_snapshot(items, payload, *, total_amount, currency, branch_id=None, 
                 "barcode": item.get("barcode") or "",
             }
         )
-    cart_hash = hashlib.sha256(json.dumps(normalized_items, sort_keys=True).encode("utf-8")).hexdigest()
-    return {
+    pricing_result = pricing_result or {}
+    discount_adjustment = pricing_result.get("discount_adjustment") or {}
+    surcharge_adjustment = pricing_result.get("surcharge_adjustment") or {}
+    promotion_names = [str(name).strip() for name in (promotion_names or []) if str(name).strip()]
+    snapshot = {
         "items": normalized_items,
         "client_id": payload.get("client_id") or payload.get("cliente_id") or "",
-        "checkout_token": payload.get("checkout_token") or payload.get("checkoutToken") or "",
+        "checkout_token": "",
         "quote_id": payload.get("quote_id") or payload.get("quoteId") or "",
         "note": payload.get("note") or "",
         "document_type": payload.get("document_type") or payload.get("tipo_comprobante") or "venta",
         "requiere_comprobante": requiere_comprobante,
         "tipo_comprobante": tipo_comprobante,
         "observacion_comprobante": observacion_comprobante,
-        "descuento_general": float(payload.get("descuento_general") or payload.get("general_discount") or 0),
-        "recargo": float(payload.get("recargo") or payload.get("surcharge") or 0),
-        "discount_type": payload.get("discount_type"),
-        "discount_value": payload.get("discount_value"),
-        "discount_reason": payload.get("discount_reason"),
-        "discount_applied_amount": payload.get("discount_applied_amount"),
-        "surcharge_type": payload.get("surcharge_type"),
-        "surcharge_value": payload.get("surcharge_value"),
-        "surcharge_reason": payload.get("surcharge_reason"),
-        "surcharge_applied_amount": payload.get("surcharge_applied_amount"),
-        "tax_amount": float(payload.get("tax_amount") if payload.get("tax_amount") not in (None, "") else (payload.get("tax") or 0)),
-        "charges_json": payload.get("charges_json"),
+        "descuento_general": float(pricing_result.get("general_discount") or 0),
+        "recargo": float(pricing_result.get("surcharge") or 0),
+        "discount_type": discount_adjustment.get("type"),
+        "discount_value": (
+            float(discount_adjustment["value"])
+            if discount_adjustment.get("value") is not None else None
+        ),
+        "discount_reason": (
+            discount_adjustment.get("reason")
+            or ("Promoción: " + ", ".join(promotion_names) if promotion_names else None)
+        ),
+        "discount_applied_amount": float(pricing_result.get("general_discount") or 0),
+        "surcharge_type": surcharge_adjustment.get("type"),
+        "surcharge_value": (
+            float(surcharge_adjustment["value"])
+            if surcharge_adjustment.get("value") is not None else None
+        ),
+        "surcharge_reason": surcharge_adjustment.get("reason"),
+        "surcharge_applied_amount": float(pricing_result.get("surcharge") or 0),
+        "tax_amount": float(pricing_result.get("tax") or 0),
+        "charges_json": None,
+        "promotion_names": promotion_names,
         "total_amount": float(total_amount),
         "currency": currency,
         "branch_id": int(branch_id) if branch_id not in (None, "") else None,
         "cash_session_id": int(cash_session_id) if cash_session_id not in (None, "") else None,
-        "cart_hash": cart_hash,
     }
+    snapshot["cart_hash"] = hashlib.sha256(
+        json.dumps(snapshot, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    return snapshot
+
+
+def _pos_qr_reference_fields(external_reference):
+    parts = str(external_reference or "").split("|")
+    if not parts or parts[0] != "flow:pos_sale":
+        return None
+    fields = {}
+    for part in parts[1:]:
+        if ":" not in part:
+            return None
+        key, value = part.split(":", 1)
+        if not key or key in fields:
+            return None
+        fields[key] = value
+    return fields
 
 
 def _pos_qr_branch_context_error(snapshot, *, company_id, active_branch_id, cash_session_branch_id):
@@ -1188,7 +1229,7 @@ def api_mp_qr_points():
 @tenant_required
 def api_mp_qr_create():
     _mp_qr_trace_enter("sales.api_mp_qr_create")
-    from app import Client, Payment, db, scope_query_to_company
+    from app import Client, Payment, Quote, db, scope_query_to_company
     from services.payment_flow import expire_stale_pos_drafts
 
     payload = request.get_json(silent=True) or {}
@@ -1261,29 +1302,213 @@ def api_mp_qr_create():
     )
 
     try:
+        quote_snapshot = None
+        raw_quote_id = payload.get("quote_id") or payload.get("quoteId")
+        if raw_quote_id not in (None, ""):
+            try:
+                quote_id = int(raw_quote_id)
+            except (TypeError, ValueError):
+                return _api_error("Presupuesto de origen inválido.", status=400)
+            if quote_id <= 0:
+                return _api_error("Presupuesto de origen inválido.", status=400)
+            quote_snapshot = (
+                scope_query_to_company(
+                    Quote.query.options(selectinload(Quote.items)),
+                    Quote,
+                )
+                .filter(Quote.id == quote_id)
+                .with_for_update()
+                .first()
+            )
+            if quote_snapshot is None:
+                return _api_error("No se encontró el presupuesto de origen.", status=400)
+            if str(quote_snapshot.currency or "").strip().upper() != "ARS":
+                return _api_error(
+                    "El presupuesto no está expresado en pesos y no se puede cobrar por este QR.",
+                    status=400,
+                )
+            if (
+                getattr(current_user, "role", None) not in {"admin", "superadmin"}
+                and int(quote_snapshot.seller_id or 0) != int(current_user.id or 0)
+            ):
+                return _api_error("No tenés permiso para convertir este presupuesto.", status=403)
+            quote_status = str(quote_snapshot.status or "").strip().upper()
+            ai_origin = (
+                str(quote_snapshot.observations or "").strip()
+                == "Pedido generado por el Vendedor 24 hs de StockARmobile."
+            )
+            allowed_quote_statuses = {"APROBADO", "ENVIADO"} if ai_origin else {"APROBADO"}
+            if quote_status not in allowed_quote_statuses:
+                return _api_error("Solo se puede cobrar un presupuesto aprobado.", status=400)
+            if quote_snapshot.expires_at is not None and quote_snapshot.expires_at < utcnow():
+                return _api_error("El presupuesto está vencido. Revisá el presupuesto antes de cobrarlo.", status=400)
+            if quote_snapshot.converted_sale_id:
+                return _api_error("El presupuesto ya figura convertido; revisá la venta antes de cobrarlo.", status=409)
+            ai_payment = (
+                scope_query_to_company(Payment.query, Payment)
+                .filter(
+                    Payment.provider == "mercadopago_ai_order",
+                    Payment.external_reference.like(
+                        f"flow:ai_order|company_id:{int(company_id)}|quote_id:{int(quote_snapshot.id)}|%"
+                    ),
+                )
+                .order_by(Payment.id.desc())
+                .first()
+            )
+            if ai_payment is not None and str(ai_payment.status or "").lower() == "approved":
+                return _api_error(
+                    "El pago del pedido IA ya fue aprobado; la venta debe confirmarse desde el flujo de pago.",
+                    status=409,
+                )
+
         selected_client = None
-        raw_client_id = payload.get("client_id") or payload.get("cliente_id")
+        raw_client_id = (
+            quote_snapshot.client_id
+            if quote_snapshot is not None
+            else payload.get("client_id") or payload.get("cliente_id")
+        )
         if raw_client_id not in (None, ""):
             try:
                 selected_client_id = int(raw_client_id)
             except (TypeError, ValueError):
                 return _api_error("Cliente inválido para esta empresa.", status=400)
-            selected_client = scope_query_to_company(
-                Client.query.filter_by(id=selected_client_id, active=True), Client
-            ).first()
+            client_query = Client.query.filter_by(id=selected_client_id)
+            if quote_snapshot is None:
+                client_query = client_query.filter_by(active=True)
+            selected_client = scope_query_to_company(client_query, Client).first()
             if selected_client is None:
                 return _api_error("El cliente seleccionado no pertenece a tu empresa.", status=400)
 
+        if quote_snapshot is not None:
+            requested_quantities = {
+                int(product_id): to_decimal(quantity)
+                for product_id, quantity in items.items()
+            }
+            quoted_items = {
+                int(item.product_id): item
+                for item in quote_snapshot.items
+                if item.product_id
+            }
+            if set(requested_quantities) != set(quoted_items):
+                return _api_error(
+                    "El carrito ya no coincide con el presupuesto. Volvé a cargarlo para cobrarlo.",
+                    status=400,
+                )
+            if any(
+                requested_quantities[product_id] != to_decimal(item.quantity)
+                for product_id, item in quoted_items.items()
+            ):
+                return _api_error(
+                    "La cantidad del carrito fue modificada respecto del presupuesto.",
+                    status=400,
+                )
+            quote_branch_id = int(quote_snapshot.branch_id) if quote_snapshot.branch_id else None
+            if quote_branch_id is not None and (
+                (active_branch_id is not None and int(active_branch_id) != quote_branch_id)
+                or (
+                    cash_session_branch_id is not None
+                    and int(cash_session_branch_id) != quote_branch_id
+                )
+            ):
+                return _api_error(
+                    "El presupuesto pertenece a otra sucursal. Cambiá la sucursal activa para cobrarlo.",
+                    status=409,
+                )
+            if quote_branch_id is not None:
+                qr_branch_id = quote_branch_id
+
         lines = _calculate_lines(items, lock_for_update=True, discount_overrides=(payload.get("line_discounts") or payload.get("line_discount_overrides") or {}))
-        if selected_client is not None:
+        if quote_snapshot is not None:
+            quoted_items = {
+                int(item.product_id): item
+                for item in quote_snapshot.items
+                if item.product_id
+            }
+            for line in lines:
+                item = quoted_items[int(line["product"].id)]
+                line["price"] = to_decimal(item.unit_price)
+                line["discount"] = to_decimal(item.discount)
+                line["price_source"] = getattr(item, "price_source", None) or "minorista"
+                line["price_list_id"] = getattr(item, "price_list_id", None)
+                line["wholesale_discount_percent"] = getattr(item, "wholesale_discount_percent", None)
+                line["wholesale_reference_price"] = getattr(item, "wholesale_reference_price", None)
+        elif selected_client is not None:
             from services.wholesale_pricing_service import apply_wholesale_prices
             # QR is another POS payment method: if no wholesale tier applies,
             # collect the standard retail amount already resolved for each line.
             lines = apply_wholesale_prices(lines, company_id=company_id, client=selected_client)
+        from services.sales.discount_service import DiscountService
+        from services.promotion_service import PromotionEngine
+        retail_lines = (
+            [line for line in lines if line.get("price_source") != "mayorista"]
+            if quote_snapshot is None else []
+        )
+        promotion_names = []
+        if retail_lines:
+            enriched_retail_lines, _ = PromotionEngine.apply_to_lines(
+                company_id=company_id,
+                lines=retail_lines,
+            )
+            for original, enriched in zip(retail_lines, enriched_retail_lines):
+                selected_discount, promotion_wins = DiscountService.prefer_promotion_discount(
+                    original["discount"],
+                    enriched["discount"],
+                )
+                original["discount"] = selected_discount
+                if promotion_wins:
+                    promotion = enriched.get("promotion")
+                    if promotion is not None:
+                        original["promotion"] = promotion
+                        if promotion.promotion_name and promotion.promotion_name not in promotion_names:
+                            promotion_names.append(promotion.promotion_name)
+        pricing_payload = payload
+        if quote_snapshot is not None:
+            quote_line_discount_total = sum(
+                (to_decimal(item.discount or 0) for item in quote_snapshot.items),
+                Decimal("0.00"),
+            )
+            quote_general_discount = max(
+                to_decimal(quote_snapshot.discount or 0) - quote_line_discount_total,
+                Decimal("0.00"),
+            )
+            pricing_payload = {
+                "general_discount": quote_general_discount,
+                "discount_type": quote_snapshot.discount_type,
+                "discount_value": quote_snapshot.discount_value,
+                "discount_reason": quote_snapshot.discount_reason,
+                "discount_applied_amount": quote_general_discount,
+                "surcharge": quote_snapshot.surcharge,
+                "surcharge_type": quote_snapshot.surcharge_type,
+                "surcharge_value": quote_snapshot.surcharge_value,
+                "surcharge_reason": quote_snapshot.surcharge_reason,
+                "surcharge_applied_amount": quote_snapshot.surcharge,
+                "tax_amount": quote_snapshot.tax,
+            }
         sale_totals = PricingService.calculate(
             [{"price": line["price"], "quantity": line["quantity"], "line_discount": line["discount"]} for line in lines],
-            payload,
+            pricing_payload,
+            preserve_manual_adjustments=quote_snapshot is not None,
         )
+        if quote_snapshot is not None:
+            expected_totals = {
+                "subtotal": to_decimal(quote_snapshot.subtotal),
+                "discount": to_decimal(quote_snapshot.discount),
+                "surcharge": to_decimal(quote_snapshot.surcharge),
+                "tax": to_decimal(quote_snapshot.tax),
+                "total": to_decimal(quote_snapshot.total_amount),
+            }
+            actual_totals = {
+                "subtotal": sale_totals["subtotal"],
+                "discount": sale_totals["line_discount_total"] + sale_totals["general_discount"],
+                "surcharge": sale_totals["surcharge"],
+                "tax": sale_totals["tax"],
+                "total": sale_totals["total"],
+            }
+            if any(abs(actual_totals[key] - expected) > Decimal("0.01") for key, expected in expected_totals.items()):
+                return _api_error(
+                    "El total del presupuesto no coincide con sus valores guardados. Revisalo antes de cobrar.",
+                    status=409,
+                )
         final_total = sale_totals["total"]
         amount = final_total
         currency = "ARS"
@@ -1303,13 +1528,19 @@ def api_mp_qr_create():
             }
             for line in lines
         ]
+        snapshot_payload = dict(payload)
+        if quote_snapshot is not None:
+            snapshot_payload["client_id"] = quote_snapshot.client_id or ""
+            snapshot_payload["quote_id"] = quote_snapshot.id
         snapshot = _pos_qr_snapshot(
             snapshot_items,
-            payload,
+            snapshot_payload,
             total_amount=final_total,
             currency=currency,
             branch_id=qr_branch_id,
             cash_session_id=getattr(open_session, "id", None),
+            pricing_result=sale_totals,
+            promotion_names=promotion_names,
         )
 
         existing_draft = _get_pos_qr_draft()
@@ -1601,7 +1832,7 @@ def api_mp_qr_status():
 @tenant_required
 def api_mp_qr_finalize():
     _mp_qr_trace_enter("sales.api_mp_qr_finalize")
-    from app import Payment, Sale, db, record_audit, scope_query_to_company
+    from app import Payment, Quote, Sale, db, record_audit, scope_query_to_company
 
     payload = request.get_json(silent=True) or {}
     draft_id = request.args.get("draft_id", type=int) or _to_float(payload.get("draft_id"), 0)
@@ -1609,22 +1840,187 @@ def api_mp_qr_finalize():
     if not draft_id:
         return jsonify({"error": "draft_id requerido"}), 400
 
-    open_session = _require_open_cash_session(json_response=True)
-    if isinstance(open_session, tuple):
-        return open_session
-
-    payment = Payment.query.filter_by(id=draft_id, company_id=getattr(current_user, "company_id", None)).first_or_404()
+    company_id = getattr(current_user, "company_id", None)
+    payment = (
+        Payment.query.filter_by(id=draft_id, company_id=company_id)
+        .with_for_update()
+        .first_or_404()
+    )
     if (payment.status or "").lower() != "approved":
         return jsonify({"error": "El pago aun no fue aprobado."}), 409
 
-    draft_payload = json.loads(payment.payload_json) if payment.payload_json else {}
+    def reconciliation_attention(message, *, code="reconciliation_attention"):
+        current_app.logger.error(
+            "POS QR requiere conciliacion: payment_id=%s company_id=%s user_id=%s reason=%s",
+            payment.id,
+            company_id,
+            current_user.id,
+            message,
+        )
+        record_audit(
+            action="pos_qr_reconciliation_attention",
+            entity="payment",
+            entity_id=payment.id,
+            detail=str(message)[:1000],
+            user_id=current_user.id,
+            company_id=company_id,
+        )
+        db.session.commit()
+        return jsonify({"error": message, "code": code}), 409
+
+    if (
+        payment.provider != "mercadopago_pos"
+        or payment.user_id is None
+        or int(payment.user_id) != int(current_user.id)
+    ):
+        return reconciliation_attention(
+            "El pago QR no corresponde al usuario que intenta confirmarlo."
+        )
+
+    try:
+        draft_payload = json.loads(payment.payload_json or "{}")
+    except (TypeError, ValueError, json.JSONDecodeError):
+        draft_payload = {}
+    if not isinstance(draft_payload, dict):
+        draft_payload = {}
+
+    snapshot = draft_payload.get("snapshot")
+    if not isinstance(snapshot, dict):
+        return reconciliation_attention("El pago aprobado no conserva un snapshot POS válido.")
+
+    external_fields = _pos_qr_reference_fields(payment.external_reference)
+    if external_fields is None:
+        return reconciliation_attention("La referencia del pago aprobado no es válida.")
+    expected_reference_fields = {
+        "draft_payment_id": str(payment.id),
+        "company_id": str(company_id),
+        "user_id": str(payment.user_id),
+    }
+    for key, expected in expected_reference_fields.items():
+        if external_fields.get(key) not in (None, expected):
+            return reconciliation_attention("La referencia del pago no coincide con su origen.")
+
+    snapshot_total = snapshot.get("total_amount")
+    try:
+        snapshot_amount = Decimal(str(snapshot_total)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        approved_amount = Decimal(str(payment.amount)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    except (InvalidOperation, TypeError, ValueError):
+        return reconciliation_attention("No se pudo validar el importe aprobado del pago QR.")
+    if not snapshot_amount.is_finite() or not approved_amount.is_finite() or snapshot_amount != approved_amount:
+        return reconciliation_attention("El importe aprobado no coincide con el importe del carrito QR.")
+
+    snapshot_currency = str(snapshot.get("currency") or "").strip().upper()
+    payment_currency = str(payment.currency or "").strip().upper()
+    if not snapshot_currency or snapshot_currency != payment_currency:
+        return reconciliation_attention("La moneda del pago aprobado no coincide con el carrito QR.")
+
+    snapshot_branch_id = snapshot.get("branch_id")
+    snapshot_cash_session_id = snapshot.get("cash_session_id")
+    for key, expected in (
+        ("branch_id", snapshot_branch_id),
+        ("cash_session_id", snapshot_cash_session_id),
+        ("cart_hash", snapshot.get("cart_hash")),
+    ):
+        referenced = external_fields.get(key)
+        if expected not in (None, "") and referenced not in (None, str(expected)):
+            return reconciliation_attention("La referencia del pago no coincide con el snapshot POS.")
+
+    stored_cart_hash = str(snapshot.get("cart_hash") or "")
+    if stored_cart_hash:
+        hash_payload = dict(snapshot)
+        hash_payload.pop("cart_hash", None)
+        full_snapshot_hash = hashlib.sha256(
+            json.dumps(hash_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        legacy_items_hash = hashlib.sha256(
+            json.dumps(snapshot.get("items") or [], sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        if stored_cart_hash not in {full_snapshot_hash, legacy_items_hash}:
+            return reconciliation_attention("El snapshot del carrito QR fue alterado o está incompleto.")
+
     existing_sale_id = draft_payload.get("sale_id")
     if existing_sale_id:
-        existing_sale = scope_query_to_company(Sale.query, Sale).filter(Sale.id == int(existing_sale_id)).first()
-        if existing_sale:
-            return jsonify({"sale_id": existing_sale.id, "redirect_url": url_for("sales.success", sale_id=existing_sale.id)})
+        try:
+            existing_sale_id = int(existing_sale_id)
+        except (TypeError, ValueError):
+            return reconciliation_attention("El pago QR apunta a una venta inválida.")
+        existing_sale = (
+            scope_query_to_company(Sale.query, Sale)
+            .filter(Sale.id == existing_sale_id)
+            .first()
+        )
+        expected_qr_reference = payment.payment_id or payment.preference_id or f"pos-{payment.id}"
+        if (
+            existing_sale is None
+            or int(existing_sale.company_id or 0) != int(company_id)
+            or str(existing_sale.qr_reference or "") != str(expected_qr_reference)
+        ):
+            return reconciliation_attention("No se pudo validar la venta ya asociada al pago QR.")
+        return jsonify({
+            "sale_id": existing_sale.id,
+            "redirect_url": url_for("sales.success", sale_id=existing_sale.id),
+        })
 
-    snapshot = draft_payload.get("snapshot") or {}
+    quote_id = snapshot.get("quote_id") or ""
+    if quote_id:
+        try:
+            quote_id = int(quote_id)
+        except (TypeError, ValueError):
+            return reconciliation_attention("El pago QR contiene un presupuesto de origen inválido.")
+        quote_snapshot = (
+            scope_query_to_company(Quote.query, Quote)
+            .filter(Quote.id == quote_id)
+            .first()
+        )
+        if quote_snapshot is None:
+            return reconciliation_attention("No se encontró el presupuesto asociado al pago QR.")
+        if quote_snapshot.converted_sale_id:
+            quote_sale = (
+                scope_query_to_company(Sale.query, Sale)
+                .filter(Sale.id == quote_snapshot.converted_sale_id)
+                .first()
+            )
+            expected_qr_reference = payment.payment_id or payment.preference_id or f"pos-{payment.id}"
+            if (
+                quote_sale is not None
+                and str(quote_sale.qr_reference or "") == str(expected_qr_reference)
+            ):
+                payment.reference = f"sale_id:{quote_sale.id}"
+                payment.payload_json = json.dumps(
+                    {**draft_payload, "sale_id": quote_sale.id},
+                    ensure_ascii=False,
+                )
+                db.session.commit()
+                _set_pos_qr_draft(None)
+                return jsonify({
+                    "sale_id": quote_sale.id,
+                    "redirect_url": url_for("sales.success", sale_id=quote_sale.id),
+                })
+            return reconciliation_attention(
+                "El presupuesto se convirtió en otra venta después de aprobarse este QR."
+            )
+
+    open_session = _require_open_cash_session(json_response=True)
+    if isinstance(open_session, tuple):
+        return reconciliation_attention(
+            "No hay una caja abierta para finalizar el pago aprobado. Revisá el pago antes de continuar.",
+            code="cash_session_required",
+        )
+    if snapshot_cash_session_id not in (None, ""):
+        try:
+            origin_cash_session_id = int(snapshot_cash_session_id)
+        except (TypeError, ValueError):
+            return reconciliation_attention("El pago QR tiene una caja de origen inválida.")
+        if int(getattr(open_session, "id", 0) or 0) != origin_cash_session_id:
+            return reconciliation_attention(
+                "Este pago QR pertenece a otra caja. Revisá el pago antes de confirmar la venta.",
+                code="cash_session_mismatch",
+            )
+
     from stockarmobile.branch_context import get_active_branch_id
     branch_error = _pos_qr_branch_context_error(
         snapshot,
@@ -1633,19 +2029,21 @@ def api_mp_qr_finalize():
         cash_session_branch_id=getattr(open_session, "branch_id", None),
     )
     if branch_error:
-        return jsonify({"error": branch_error, "code": "branch_context_mismatch"}), 409
+        return reconciliation_attention(branch_error, code="branch_context_mismatch")
 
     items = snapshot.get("items") or []
     if not items:
-        return jsonify({"error": "No hay items para procesar."}), 400
+        return reconciliation_attention("El pago aprobado no tiene artículos para procesar.")
 
     sale_payload = {
         "client_id": snapshot.get("client_id") or "",
-        "checkout_token": snapshot.get("checkout_token") or "",
-        "quote_id": snapshot.get("quote_id") or "",
+        "checkout_token": (
+            f"posqr-payment-{payment.id}" if not quote_id else ""
+        ),
+        "quote_id": quote_id,
         "metodo_pago": "QR Mercado Pago",
         "payment_method": "QR Mercado Pago",
-        "monto_pago": payment.amount,
+        "monto_pago": snapshot_amount,
         "document_type": snapshot.get("document_type") or "venta",
         "requiere_comprobante": snapshot.get("requiere_comprobante"),
         "tipo_comprobante": snapshot.get("tipo_comprobante"),
@@ -1665,7 +2063,7 @@ def api_mp_qr_finalize():
         "surcharge_applied_amount": snapshot.get("surcharge_applied_amount"),
         "tax_amount": snapshot.get("tax_amount") or 0,
         "charges_json": snapshot.get("charges_json"),
-        "pos_expected_total": float(payment.amount or 0),
+        "pos_expected_total": float(snapshot_amount),
     }
 
     result = _create_sale_from_items(
@@ -1674,11 +2072,28 @@ def api_mp_qr_finalize():
         json_response=True,
         trusted_line_snapshots=items,
     )
-    if hasattr(result, "json"):
-        data = result.get_json() if hasattr(result, "get_json") else None
-    else:
-        data = result
+    response = result[0] if isinstance(result, tuple) else result
+    data = response.get_json() if hasattr(response, "get_json") else response
     if not isinstance(data, dict) or not data.get("sale_id"):
+        error_message = (
+            data.get("error")
+            if isinstance(data, dict)
+            else "La venta no pudo finalizarse después de aprobarse el pago QR."
+        )
+        current_app.logger.error(
+            "POS QR pago aprobado sin venta: payment_id=%s error=%s",
+            payment.id,
+            error_message,
+        )
+        record_audit(
+            action="pos_qr_reconciliation_attention",
+            entity="payment",
+            entity_id=payment.id,
+            detail=str(error_message)[:1000],
+            user_id=current_user.id,
+            company_id=company_id,
+        )
+        db.session.commit()
         return result
 
     sale_id = data["sale_id"]

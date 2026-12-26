@@ -1878,7 +1878,7 @@ def test_quotes_create_convert_pdf_and_stock_flow():
 
     with stock_app.app.app_context():
         quote = Quote.query.get(quote_id)
-        sale = Sale.query.get(sale_id)
+        sale = db.session.get(Sale, sale_id)
         assert quote is not None
         assert sale is not None
         assert quote.status == "CONVERTIDO"
@@ -7461,6 +7461,295 @@ def test_pos_qr_create_generates_qr_and_reuses_pending_draft(monkeypatch):
         assert second_data["payment_id"] == first_data["payment_id"]
 
         assert Payment.query.filter_by(company_id=company.id).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("authorized", "expected_total", "expected_discount", "approval_mismatch", "with_promotion"),
+    [
+        (False, 18000.0, 0.0, None, False),
+        (True, 17000.0, 1000.0, None, False),
+        (False, 18000.0, 0.0, "amount", False),
+        (False, 18000.0, 0.0, "currency", False),
+        (False, 16200.0, 1800.0, None, True),
+    ],
+)
+def test_pos_qr_discount_snapshot_uses_server_calculation_through_approval(
+    monkeypatch, authorized, expected_total, expected_discount, approval_mismatch, with_promotion
+):
+    from app import AuditLog, Payment
+    from promotions import Promotion
+    from services.mercadopago_oauth_service import MercadoPagoOAuthService
+    from services.mercadopago_service import MercadoPagoService
+    from services.webhook_service import WebhookService
+
+    company = Company.query.filter_by(name="Empresa Demo").first()
+    user = User.query.filter_by(username="empresa_admin").first()
+    assert company is not None
+    assert user is not None
+    permissions = ["sales", "cash"]
+    if authorized:
+        permissions.append("sales_apply_discounts")
+    user.permissions_json = json.dumps(permissions)
+    if with_promotion:
+        db.session.add(Promotion(
+            company_id=company.id,
+            product_id=1,
+            name="Promo QR",
+            type="percent_quantity",
+            min_quantity=Decimal("1"),
+            discount_percent=Decimal("10"),
+            active=True,
+            status="ACTIVA",
+            priority=100,
+            created_by_user_id=user.id,
+        ))
+    db.session.commit()
+
+    client = stock_app.app.test_client()
+    client.post("/auth/login", data={"username": user.username, "password": "admin123"})
+    open_cash_session(client)
+    monkeypatch.setattr(
+        MercadoPagoOAuthService,
+        "get_connection",
+        lambda self, *, company_id: type("Connection", (), {"mp_user_id": "collector"})(),
+    )
+    monkeypatch.setattr(
+        MercadoPagoOAuthService,
+        "ensure_access_token",
+        lambda self, *, company_id: "company-access-token",
+    )
+    monkeypatch.setattr(
+        MercadoPagoService,
+        "debug_fetch_pos_catalog",
+        lambda self, **kwargs: {"status_code": 200, "response": {"results": []}},
+    )
+    monkeypatch.setattr(
+        MercadoPagoService,
+        "create_pos_checkout_preference",
+        lambda self, **kwargs: {
+            "id": "pref-qr-discount",
+            "init_point": "https://mercadopago.test/checkout/pref-qr-discount",
+        },
+    )
+
+    tenant_header = {"X-Cart-Tenant": f"{company.id}:{user.id}"}
+    qr_payload = {
+        "items": [{"productId": 1, "quantity": 1, "price": 18000}],
+        "checkout_token": "qr-discount-checkout",
+        "descuento_general": "9000",
+        "discount_type": "fixed",
+        "discount_value": "1000",
+        "discount_reason": "Descuento autorizado",
+        "discount_applied_amount": "12345",
+    }
+    created = client.post(
+        "/ventas/api/mp-qr/create",
+        headers=tenant_header,
+        json=qr_payload,
+    )
+    assert created.status_code == 200
+    draft_id = created.get_json()["payment_id"]
+    draft = db.session.get(Payment, draft_id)
+    stored = json.loads(draft.payload_json)
+    snapshot = stored["snapshot"]
+
+    assert created.get_json()["total"] == expected_total
+    assert snapshot["total_amount"] == expected_total
+    expected_general_discount = 1000.0 if authorized else 0.0
+    assert snapshot["descuento_general"] == expected_general_discount
+    assert snapshot["discount_applied_amount"] == expected_general_discount
+    assert snapshot["discount_value"] == (1000.0 if authorized else None)
+    assert snapshot["checkout_token"] == ""
+    assert snapshot["discount_reason"] == ("Promoción: Promo QR" if with_promotion else (
+        "Descuento autorizado" if authorized else None
+    ))
+    qr_payload["discount_applied_amount"] = "999999"
+    assert json.loads(draft.payload_json)["snapshot"]["discount_applied_amount"] == expected_general_discount
+
+    approved_payment = {
+        "id": "mp-qr-discount",
+        "status": "approved",
+        "date_last_updated": "2026-12-26T02:00:00Z",
+        "date_approved": "2026-12-26T02:00:00Z",
+        "transaction_amount": expected_total,
+        "currency_id": "ARS",
+        "payment_method_id": "qr",
+        "external_reference": draft.external_reference,
+        "metadata": {
+            "flow": "pos_sale",
+            "company_id": company.id,
+            "user_id": user.id,
+            "draft_payment_id": draft.id,
+            "total_amount": expected_total,
+        },
+    }
+    webhook = WebhookService()
+    monkeypatch.setattr(webhook.mp_service, "validate_webhook_signature", lambda **kwargs: True)
+    monkeypatch.setattr(webhook.mp_service, "get_payment", lambda payment_id: approved_payment)
+    processed = webhook.process(
+        db_session=db.session,
+        headers={"x-request-id": "rq-pos-discount", "x-signature": "ts=1,v1=ok"},
+        payload={"id": "evt-pos-discount", "type": "payment", "data": {"id": "mp-qr-discount"}},
+    )
+    assert processed["status"] == "processed"
+
+    if approval_mismatch:
+        if approval_mismatch == "amount":
+            draft.amount = Decimal(str(expected_total + 1))
+        else:
+            draft.currency = "USD"
+        db.session.commit()
+        finalized = client.post(f"/ventas/api/mp-qr/finalize?draft_id={draft_id}")
+        assert finalized.status_code == 409
+        assert finalized.get_json()["code"] == "reconciliation_attention"
+        assert Sale.query.filter_by(company_id=company.id).count() == 0
+        assert AuditLog.query.filter_by(
+            company_id=company.id,
+            action="pos_qr_reconciliation_attention",
+        ).count() == 1
+        return
+
+    finalized = client.post(
+        f"/ventas/api/mp-qr/finalize?draft_id={draft_id}",
+        json={
+            "discount_type": "fixed",
+            "discount_value": "0",
+            "discount_applied_amount": "999999",
+            "items": [{"productId": 1, "quantity": 1000, "price": 0}],
+        },
+    )
+    assert finalized.status_code == 200, finalized.get_json()
+    sale_id = finalized.get_json()["sale_id"]
+    sale = db.session.get(Sale, sale_id)
+    assert float(sale.total_amount) == expected_total
+    assert float(sale.discount) == expected_discount
+
+    duplicate = client.post(f"/ventas/api/mp-qr/finalize?draft_id={draft_id}")
+    assert duplicate.status_code == 200
+    assert duplicate.get_json()["sale_id"] == sale_id
+    assert Sale.query.count() == 1
+
+
+def test_pos_qr_preserves_historical_quote_discounts_for_an_employee(monkeypatch):
+    from app import Payment
+    from services.mercadopago_oauth_service import MercadoPagoOAuthService
+    from services.mercadopago_service import MercadoPagoService
+    from services.webhook_service import WebhookService
+
+    company = Company.query.filter_by(name="Empresa Demo").first()
+    user = User.query.filter_by(username="empresa_admin").first()
+    quote = Quote(
+        number="QR-HIST-001",
+        status="APROBADO",
+        subtotal=Decimal("18000"),
+        discount=Decimal("3000"),
+        discount_type="fixed",
+        discount_value=Decimal("2000"),
+        discount_reason="Condición histórica",
+        surcharge=Decimal("0"),
+        tax=Decimal("0"),
+        total_amount=Decimal("15000"),
+        client_id=None,
+        created_by_user_id=user.id,
+        seller_id=user.id,
+        company_id=company.id,
+        expires_at=stock_app.utcnow() + timedelta(days=1),
+    )
+    db.session.add(quote)
+    db.session.flush()
+    db.session.add(QuoteItem(
+        quote_id=quote.id,
+        product_id=1,
+        description="Yerba kilo",
+        quantity=1,
+        unit_price=Decimal("18000"),
+        discount=Decimal("1000"),
+        subtotal=Decimal("17000"),
+    ))
+    db.session.commit()
+
+    client = stock_app.app.test_client()
+    client.post("/auth/login", data={"username": user.username, "password": "admin123"})
+    open_cash_session(client)
+    monkeypatch.setattr(
+        MercadoPagoOAuthService,
+        "get_connection",
+        lambda self, *, company_id: type("Connection", (), {"mp_user_id": "collector"})(),
+    )
+    monkeypatch.setattr(
+        MercadoPagoOAuthService,
+        "ensure_access_token",
+        lambda self, *, company_id: "company-access-token",
+    )
+    monkeypatch.setattr(
+        MercadoPagoService,
+        "debug_fetch_pos_catalog",
+        lambda self, **kwargs: {"status_code": 200, "response": {"results": []}},
+    )
+    monkeypatch.setattr(
+        MercadoPagoService,
+        "create_pos_checkout_preference",
+        lambda self, **kwargs: {
+            "id": "pref-qr-historical-quote",
+            "init_point": "https://mercadopago.test/checkout/pref-qr-historical-quote",
+        },
+    )
+
+    created = client.post(
+        "/ventas/api/mp-qr/create",
+        headers={"X-Cart-Tenant": f"{company.id}:{user.id}"},
+        json={
+            "items": [{"productId": 1, "quantity": 1}],
+            "quote_id": quote.id,
+            "line_discounts": {"1": "0"},
+            "discount_type": "fixed",
+            "discount_value": "0",
+            "discount_applied_amount": "0",
+            "checkout_token": "untrusted-client-token",
+        },
+    )
+    assert created.status_code == 200, created.get_json()
+    payment = db.session.get(Payment, created.get_json()["payment_id"])
+    snapshot = json.loads(payment.payload_json)["snapshot"]
+    assert created.get_json()["total"] == 15000.0
+    assert snapshot["items"][0]["discount"] == 1000.0
+    assert snapshot["discount_applied_amount"] == 2000.0
+    assert snapshot["discount_reason"] == "Condición histórica"
+    assert snapshot["quote_id"] == quote.id
+
+    approved_payment = {
+        "id": "mp-qr-historical-quote",
+        "status": "approved",
+        "date_last_updated": "2026-12-26T02:00:00Z",
+        "date_approved": "2026-12-26T02:00:00Z",
+        "transaction_amount": 15000.0,
+        "currency_id": "ARS",
+        "payment_method_id": "qr",
+        "external_reference": payment.external_reference,
+        "metadata": {
+            "flow": "pos_sale",
+            "company_id": company.id,
+            "user_id": user.id,
+            "draft_payment_id": payment.id,
+            "total_amount": 15000.0,
+        },
+    }
+    webhook = WebhookService()
+    monkeypatch.setattr(webhook.mp_service, "validate_webhook_signature", lambda **kwargs: True)
+    monkeypatch.setattr(webhook.mp_service, "get_payment", lambda payment_id: approved_payment)
+    processed = webhook.process(
+        db_session=db.session,
+        headers={"x-request-id": "rq-pos-historical-quote", "x-signature": "ts=1,v1=ok"},
+        payload={"id": "evt-pos-historical-quote", "type": "payment", "data": {"id": "mp-qr-historical-quote"}},
+    )
+    assert processed["status"] == "processed"
+
+    finalized = client.post(f"/ventas/api/mp-qr/finalize?draft_id={payment.id}")
+    assert finalized.status_code == 200, finalized.get_json()
+    sale = db.session.get(Sale, finalized.get_json()["sale_id"])
+    assert float(sale.total_amount) == 15000.0
+    assert float(sale.discount) == 3000.0
+    assert sale.discount_reason == "Condición histórica"
 
 
 def test_pos_qr_points_lists_company_catalog(monkeypatch):
