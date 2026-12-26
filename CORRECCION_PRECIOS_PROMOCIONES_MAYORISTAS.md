@@ -51,7 +51,7 @@ Se endureció la autorización de descuentos manuales en el backend y se alinear
 - El virtualenv del proyecto usa Pillow `13.1.0.dev0`; `tests/test_pillow_security.py`: 2 aprobadas.
 - Regresiones dirigidas de QR, descuentos, promociones, presupuestos y sucursales: **56 aprobadas**; se verifican importes y monedas discrepantes, idempotencia y descuentos históricos.
 - Suite general: bloqueada durante la colección por el archivo local sin seguimiento `tests/test_pos_qr_idempotency.py`, que importa `PosQrCreationRequest` desde `app.py` aunque ese símbolo no existe. No se omitió ni desactivó esa prueba.
-- CI del PR: pendiente de publicación.
+- CI remoto del PR para `38b714636b78eba3e536b242392dc91dc62f07f3`: **6 checks aprobados**, incluidos tests generales, WhatsApp y PostgreSQL backup/restore.
 
 ## Circuitos fuera de alcance
 
@@ -59,6 +59,5 @@ El cambio del checkout QR está limitado a `sales.py`; no modifica la implementa
 
 ## Pendientes
 
-- Resolver el error de colección del archivo local sin seguimiento antes de poder completar la suite general.
-- Revisar los checks remotos del PR tras publicar este cambio.
+- La colección local general sigue dependiendo de resolver el test no rastreado indicado arriba; CI remoto sí completó todos sus checks.
 - Completar validación funcional con datos de homologación antes de usar los cambios en producción.
