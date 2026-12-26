@@ -3,8 +3,11 @@
 
 class AuditService:
     @staticmethod
-    def record_success(record_audit_func, *, sale_id, final_total):
-        record_audit_func(action="sale_create", entity="sale", entity_id=sale_id, detail=f"Venta registrada total={final_total}")
+    def record_success(record_audit_func, *, sale_id, final_total, discount_amount=0, discount_reason=None):
+        detail = f"Venta registrada total={final_total} descuento={discount_amount}"
+        if discount_reason:
+            detail += f" motivo_descuento={discount_reason}"
+        record_audit_func(action="sale_create", entity="sale", entity_id=sale_id, detail=detail)
 
     @staticmethod
     def record_error(record_audit_func, *, error):

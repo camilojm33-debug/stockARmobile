@@ -474,13 +474,19 @@ def _handle_vendor_wholesale_inquiry(company_id: int, conversation_id: int, send
         customer_phone=sender,
     )
     if cart.get("customer_type") == "mayorista":
+        expired_retail_fallback = any(
+            str(item.get("price_resolution_reason") or "").strip().lower() == "lista_vencida"
+            for item in cart.get("items") or []
+        )
         price_list = None
         if cart.get("price_list_id"):
             price_list = PriceList.query.filter_by(
                 id=int(cart["price_list_id"]),
                 company_id=int(company_id),
             ).first()
-        if not price_list or not price_list_is_current(price_list):
+        if not price_list or (
+            not price_list_is_current(price_list) and not expired_retail_fallback
+        ):
             list_name = str(getattr(price_list, "name", "") or "").strip()
             detail = f' "{list_name}"' if list_name else ""
             return (
@@ -498,6 +504,11 @@ def _handle_vendor_wholesale_inquiry(company_id: int, conversation_id: int, send
                 f"Sí. Tu ficha está como mayorista y tiene asignada la lista *{price_list.name}*.",
                 "Estos son los precios resueltos para las cantidades actuales:",
             ]
+            if expired_retail_fallback:
+                lines.insert(
+                    0,
+                    "⚠️ La lista mayorista venció. El pedido puede continuar con el precio minorista vigente; no se aplica la tarifa vencida.",
+                )
             for item in cart["items"]:
                 name = str(item.get("name") or "Producto")
                 quantity = Decimal(str(item.get("quantity") or 0))
@@ -515,10 +526,16 @@ def _handle_vendor_wholesale_inquiry(company_id: int, conversation_id: int, send
                         discount_percent=item.get("wholesale_discount_percent"),
                     ))
                 else:
-                    lines.append(
-                        f"• {quantity_text(quantity)} × {name}: falta una tarifa mayorista válida "
-                        f"para esa cantidad. Motivo: {item.get('price_resolution_reason') or 'sin tarifa aplicable'}."
-                    )
+                    if str(item.get("price_resolution_reason") or "").strip().lower() == "lista_vencida":
+                        lines.append(
+                            f"• {quantity_text(quantity)} × {name}: precio minorista vigente "
+                            f"{_format_vendor_currency(unit)} c/u; subtotal {_format_vendor_currency(subtotal)}."
+                        )
+                    else:
+                        lines.append(
+                            f"• {quantity_text(quantity)} × {name}: falta una tarifa mayorista válida "
+                            f"para esa cantidad. Motivo: {item.get('price_resolution_reason') or 'sin tarifa aplicable'}."
+                        )
             lines.extend([
                 "",
                 f"*Total de productos:* {_format_vendor_currency(cart.get('total', 0))}",
@@ -545,11 +562,23 @@ def _handle_vendor_command(company_id: int, conversation_id: int, sender: str, t
     normalized = " ".join(text.lower().strip().split())
 
     if normalized in {"carrito", "ver carrito", "mi carrito", "retomar compra", "continuar compra", "seguir compra", "continuar pedido"}:
-        cart = VendorOrderService.get_cart(company_id=company_id, conversation_id=conversation_id)
+        cart = VendorOrderService.get_cart(
+            company_id=company_id,
+            conversation_id=conversation_id,
+            customer_phone=sender,
+        )
         if not cart["items"]:
             return "Tu carrito está vacío. Decime qué producto querés agregar."
         lines = [f"• {row['quantity']:g} x {row['name']} — ${row['subtotal']:.2f}" for row in cart["items"]]
-        return "🛒 *Tu carrito*\n" + "\n".join(lines) + f"\n\n*Total: ${cart['total']:.2f} ARS*\n\nCuando quieras pagar, escribí *pagar*."
+        expired_retail_fallback = any(
+            str(row.get("price_resolution_reason") or "").strip().lower() == "lista_vencida"
+            for row in cart["items"]
+        )
+        warning = (
+            "\n\n⚠️ La lista mayorista venció; se aplica el precio minorista vigente y podés continuar."
+            if expired_retail_fallback else ""
+        )
+        return "🛒 *Tu carrito*\n" + "\n".join(lines) + f"\n\n*Total: ${cart['total']:.2f} ARS*" + warning + "\n\nCuando quieras pagar, escribí *pagar*."
 
     if normalized == "pedido" or "estado de mi pedido" in normalized or "seguimiento de mi pedido" in normalized or "donde esta mi pedido" in normalized or "dónde está mi pedido" in normalized or "ver mi pedido" in normalized:
         return _customer_order_response(company_id, conversation_id)

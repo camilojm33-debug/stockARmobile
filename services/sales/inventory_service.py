@@ -9,6 +9,10 @@ from .discount_service import DiscountService
 class InventoryService:
     @staticmethod
     def calculate_lines(*, items, current_user, fetch_products_func, discount_overrides=None, branch_id=None):
+        discount_overrides = DiscountService.sanitize_line_discounts(
+            discount_overrides or {},
+            user=current_user,
+        )
         lines = []
         product_ids = sorted(int(prod_id) for prod_id in items.keys())
         products = fetch_products_func(product_ids)
@@ -42,6 +46,10 @@ class InventoryService:
             override_value = DiscountService.line_discount_override(discount_overrides, prod_id)
             if override_value is not None:
                 unit_discount = safe_decimal(override_value)
+                if unit_discount < 0:
+                    raise ValueError("El descuento por línea no puede ser negativo.")
+                if unit_discount * quantity_dec > unit_price * quantity_dec:
+                    raise ValueError("El descuento por línea supera el importe disponible.")
 
             line_subtotal = unit_price * quantity_dec
             line_discount = min(unit_discount * quantity_dec, line_subtotal)
@@ -155,7 +163,7 @@ class InventoryService:
 
             gross = price * quantity
             if line_discount > gross:
-                line_discount = gross
+                raise ValueError("El descuento por línea supera el importe disponible.")
             available = float(product.stock or 0)
             if branch_id is not None:
                 from stockarmobile.branch_inventory import available_stock
