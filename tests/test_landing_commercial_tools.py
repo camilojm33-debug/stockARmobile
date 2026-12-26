@@ -166,3 +166,16 @@ def test_landing_hero_float_cards_are_positioned_inside_the_product_visual(app):
         "hero-float-card-b": "hero-product-visual",
     }
 
+    from pathlib import Path
+
+    landing_css = (
+        Path(__file__).resolve().parents[1] / "static" / "assets" / "css" / "landing-v3.css"
+    ).read_text(encoding="utf-8")
+    assert ".landing-hero .hero-product-visual" in landing_css
+    assert "width: min(100%, 620px);" in landing_css
+    assert "transform: none;" in landing_css
+    assert "left: 18px;" in landing_css
+    assert "right: 18px;" in landing_css
+    assert "bottom: 18px;" in landing_css
+    assert "top: 34px;" in landing_css
+
