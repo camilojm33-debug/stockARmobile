@@ -28,22 +28,22 @@
   min-width: 0;
 }
 
-.hero-media-col > .hero-float-card {
+.hero-product-visual > .hero-float-card {
   max-width: min(250px, 100%);
 }
 
-.hero-media-col > .hero-float-card-a {
+.hero-product-visual > .hero-float-card-a {
   left: 0;
   bottom: 9%;
 }
 
-.hero-media-col > .hero-float-card-b {
+.hero-product-visual > .hero-float-card-b {
   right: 0;
   top: 10%;
 }
 
 @media (max-width: 1199px) {
-  .hero-media-col > .hero-float-card {
+  .hero-product-visual > .hero-float-card {
     display: none;
   }
 }
