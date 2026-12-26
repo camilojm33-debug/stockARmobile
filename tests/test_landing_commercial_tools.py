@@ -125,3 +125,44 @@ def test_public_demo_ctas_use_read_only_video_instead_of_shared_demo(app, path):
     assert 'href="/#video-demo"' in body
     assert "/auth/demo" not in body
     assert "Ver demo en video" in body
+
+def test_landing_hero_float_cards_are_positioned_inside_the_product_visual(app):
+    from html.parser import HTMLParser
+
+    class HeroCardParentParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.div_stack = []
+            self.parents = {}
+
+        def handle_starttag(self, tag, attrs):
+            if tag != "div":
+                return
+            classes = dict(attrs).get("class", "")
+            if "hero-float-card-a" in classes:
+                self.parents["hero-float-card-a"] = next(
+                    (item for item in reversed(self.div_stack) if "hero-product-visual" in item),
+                    None,
+                )
+            if "hero-float-card-b" in classes:
+                self.parents["hero-float-card-b"] = next(
+                    (item for item in reversed(self.div_stack) if "hero-product-visual" in item),
+                    None,
+                )
+            self.div_stack.append(classes)
+
+        def handle_endtag(self, tag):
+            if tag == "div" and self.div_stack:
+                self.div_stack.pop()
+
+    response = app.test_client().get("/")
+    assert response.status_code == 200
+
+    parser = HeroCardParentParser()
+    parser.feed(response.get_data(as_text=True))
+
+    assert parser.parents == {
+        "hero-float-card-a": "hero-product-visual",
+        "hero-float-card-b": "hero-product-visual",
+    }
+
