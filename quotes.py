@@ -26,6 +26,7 @@ from stockarmobile.decorators import company_admin_required
 from stockarmobile.enums import QuoteStatus
 from stockarmobile.helpers.dates import local_day_bounds_utc_naive, local_today, parse_date_yyyy_mm_dd
 from services.sales_calculation_service import calculate_sale_totals, to_decimal
+from services.sales.discount_service import DiscountService
 from services.promotion_service import PromotionEngine
 from services.whatsapp_share_service import build_whatsapp_share_url
 from services.quote_cleanup_service import QuoteCleanupService
@@ -209,6 +210,7 @@ def _parse_items(payload, *, client=None):
         }
 
     can_modify_prices = _can_modify_prices()
+    can_apply_discounts = _can_apply_discounts()
     for raw_item in total_lines:
         if not isinstance(raw_item, dict):
             continue
@@ -223,6 +225,8 @@ def _parse_items(payload, *, client=None):
             raise ValueError("La cantidad debe ser mayor a cero.")
         if unit_price < 0 or discount < 0:
             raise ValueError("Los importes del presupuesto no pueden ser negativos.")
+        if discount > unit_price * quantity:
+            raise ValueError("El descuento por línea supera el importe disponible.")
 
         product = products.get(product_id)
         description = (raw_item.get("description") or raw_item.get("name") or (product.name if product else "")).strip()
@@ -242,6 +246,8 @@ def _parse_items(payload, *, client=None):
             )
             if resolution["source"] == "mayorista":
                 explicitly_manual = can_modify_prices and str(raw_item.get("price_source") or "").strip().lower() == "manual"
+                if explicitly_manual and not can_apply_discounts:
+                    raise ValueError("No tenés permiso para aplicar descuentos manuales en presupuestos.")
                 is_list_price = unit_price == resolution["price"]
                 is_unmodified_retail_default = unit_price == to_decimal(product.price)
                 if explicitly_manual:
@@ -263,6 +269,8 @@ def _parse_items(payload, *, client=None):
                     can_modify_prices
                     and str(raw_item.get("price_source") or "").strip().lower() == "manual"
                 )
+                if explicitly_manual and not can_apply_discounts:
+                    raise ValueError("No tenés permiso para aplicar descuentos manuales en presupuestos.")
                 if explicitly_manual:
                     price_source = "manual"
                 else:
@@ -277,6 +285,8 @@ def _parse_items(payload, *, client=None):
                     )
             elif not can_modify_prices and unit_price != to_decimal(product.price):
                 raise ValueError("No tenés permiso para modificar precios.")
+            elif discount > 0 and not can_apply_discounts:
+                raise ValueError("No tenés permiso para aplicar descuentos manuales en presupuestos.")
         elif not can_modify_prices:
             raise ValueError("No tenés permiso para cargar precios manuales.")
 
@@ -643,23 +653,25 @@ def _quote_from_form(*, quote=None):
     if not parsed_items:
         raise ValueError("Debes agregar al menos un producto al presupuesto.")
 
-    # Las promociones se aplican en el presupuesto estándar cuando no hay
-    # descuentos de línea explícitos. Esto mantiene intacta la intención de
-    # descuentos manuales y evita que la conversión a venta vuelva a aplicarlas.
     promotion_results = []
-    if not any(to_decimal(item.get("discount")) > 0 for item in parsed_items if item.get("product") is not None):
-        promotable_lines = [
-            item for item in parsed_items
-            if item.get("product") is not None and item.get("price_source") != "mayorista"
-        ]
-        if promotable_lines:
-            _enriched, promotion_results = PromotionEngine.apply_to_lines(
-                company_id=getattr(current_user, "company_id", None),
-                lines=promotable_lines,
+    promotable_lines = [
+        item for item in parsed_items
+        if item.get("product") is not None and item.get("price_source") != "mayorista"
+    ]
+    if promotable_lines:
+        _enriched, evaluated_promotions = PromotionEngine.apply_to_lines(
+            company_id=getattr(current_user, "company_id", None),
+            lines=promotable_lines,
+        )
+        for item, result in zip(promotable_lines, evaluated_promotions):
+            selected_discount, promotion_wins = DiscountService.prefer_promotion_discount(
+                item["discount"],
+                result.discount,
             )
-            for item, result in zip(promotable_lines, promotion_results):
-                item["discount"] = result.discount
+            item["discount"] = selected_discount
+            if promotion_wins:
                 item["promotion"] = result
+                promotion_results.append(result)
 
     if selected_client is None:
         consumer_name = consumer_name[:160]
@@ -683,6 +695,21 @@ def _quote_from_form(*, quote=None):
     discount_type = payload.get("discount_type")
     discount_value = payload.get("discount_value")
     discount_reason = payload.get("discount_reason")
+    if discount_value not in (None, ""):
+        try:
+            parsed_discount_value = to_decimal(discount_value)
+        except (TypeError, ValueError):
+            raise ValueError("El descuento general no es válido.")
+        if parsed_discount_value < 0:
+            raise ValueError("El descuento general no puede ser negativo.")
+        if parsed_discount_value > 0 and not _can_apply_discounts():
+            raise ValueError("No tenés permiso para aplicar descuentos generales.")
+        if str(discount_type or "").strip().lower() == "percentage" and parsed_discount_value > 100:
+            raise ValueError("El descuento porcentual no puede superar el 100%.")
+    if general_discount < 0:
+        raise ValueError("El descuento general no puede ser negativo.")
+    if general_discount > 0 and not _can_apply_discounts():
+        raise ValueError("No tenés permiso para aplicar descuentos generales.")
     surcharge_type = payload.get("surcharge_type")
     surcharge_value = payload.get("surcharge_value")
     surcharge_reason = payload.get("surcharge_reason")

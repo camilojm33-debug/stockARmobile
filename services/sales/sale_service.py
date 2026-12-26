@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 from stockarmobile.constants import SALE_STATUS_CONFIRMED
 
 from .audit_service import AuditService
+from .discount_service import DiscountService
 from .inventory_service import InventoryService
 from .payment_service import PaymentService
 from .pricing_service import PricingService
@@ -298,6 +299,26 @@ class SaleService:
             if parsed_client_id and client is None:
                 raise ValueError("El cliente seleccionado no pertenece a tu empresa.")
 
+            preserve_server_discounts = quote_snapshot is not None or trusted_line_snapshots is not None
+            line_overrides = DiscountService.sanitize_line_discounts(
+                data.get("line_discounts") or data.get("line_discount_overrides") or {},
+                user=current_user,
+                preserve=(data.get("line_discounts") or data.get("line_discount_overrides") or {})
+                if preserve_server_discounts else None,
+            )
+            data = DiscountService.sanitize_manual_adjustments(
+                data,
+                user=current_user,
+                preserve=preserve_server_discounts,
+            )
+            if preserve_server_discounts:
+                data["line_discounts"] = line_overrides
+            elif line_overrides:
+                data["line_discounts"] = line_overrides
+            else:
+                data.pop("line_discounts", None)
+                data.pop("line_discount_overrides", None)
+
             from stockarmobile.branch_context import get_active_branch_id, get_default_branch_id
             active_branch_id = get_active_branch_id()
             quote_branch_id = int(quote_snapshot.branch_id) if quote_snapshot is not None and quote_snapshot.branch_id else None
@@ -306,7 +327,7 @@ class SaleService:
             operation_branch_id = quote_branch_id or active_branch_id or get_default_branch_id(company_id)
             lines = self._calculate_lines(
                 items, lock_for_update=True,
-                discount_overrides=(data.get("line_discounts") or data.get("line_discount_overrides") or {}),
+                discount_overrides=line_overrides,
                 branch_id=operation_branch_id,
             )
             if trusted_line_snapshots is not None:
@@ -352,18 +373,27 @@ class SaleService:
                 # The paid QR amount was calculated from this persisted snapshot.
                 # Do not re-evaluate promotions or today's list prices at finalization.
                 promotion_results = []
-            elif (checkout_token and checkout_token.startswith("quote-cart-")) or data.get("line_discounts") or data.get("line_discount_overrides"):
+            elif trusted_line_snapshots is not None:
                 promotion_results = []
             else:
                 retail_lines = [line for line in lines if line.get("price_source") != "mayorista"]
                 if retail_lines:
-                    enriched_retail_lines, promotion_results = PromotionEngine.apply_to_lines(
+                    enriched_retail_lines, _ = PromotionEngine.apply_to_lines(
                         company_id=company_id,
                         lines=retail_lines,
                     )
+                    promotion_results = []
                     for original, enriched in zip(retail_lines, enriched_retail_lines):
-                        original["discount"] = enriched["discount"]
-                        original["promotion"] = enriched.get("promotion")
+                        selected_discount, promotion_wins = DiscountService.prefer_promotion_discount(
+                            original["discount"],
+                            enriched["discount"],
+                        )
+                        original["discount"] = selected_discount
+                        if promotion_wins:
+                            original["promotion"] = enriched.get("promotion")
+                            promotion = enriched.get("promotion")
+                            if promotion is not None and promotion.promotion_name:
+                                promotion_results.append(promotion)
                 else:
                     promotion_results = []
             promotion_names = []
@@ -392,6 +422,7 @@ class SaleService:
                 sale_totals = PricingService.calculate(
                     lines=[{"price": line["price"], "quantity": line["quantity"], "line_discount": line["discount"]} for line in lines],
                     data=pricing_data,
+                    preserve_manual_adjustments=True,
                 )
                 expected_totals = {
                     "subtotal": self._to_decimal(quote_snapshot.subtotal),
@@ -411,7 +442,11 @@ class SaleService:
                     if abs(actual_totals[key] - expected_value) > Decimal("0.01"):
                         raise ValueError(f"El total del presupuesto no coincide en {key}. Volvé a cargar el presupuesto.")
             else:
-                sale_totals = PricingService.calculate(lines=[{"price": line["price"], "quantity": line["quantity"], "line_discount": line["discount"]} for line in lines], data=data)
+                sale_totals = PricingService.calculate(
+                    lines=[{"price": line["price"], "quantity": line["quantity"], "line_discount": line["discount"]} for line in lines],
+                    data=data,
+                    preserve_manual_adjustments=trusted_line_snapshots is not None,
+                )
             general_discount = sale_totals["general_discount"]
             surcharge = sale_totals["surcharge"]
             subtotal = sale_totals["subtotal"]
@@ -530,7 +565,13 @@ class SaleService:
 
             db.session.commit()
             try:
-                AuditService.record_success(record_audit, sale_id=sale.id, final_total=final_total)
+                AuditService.record_success(
+                    record_audit,
+                    sale_id=sale.id,
+                    final_total=final_total,
+                    discount_amount=sale.discount,
+                    discount_reason=sale.discount_reason,
+                )
                 db.session.commit()
             except Exception:
                 db.session.rollback()
@@ -644,6 +685,39 @@ class SaleService:
         prices = form.getlist("price")
         discounts = form.getlist("discount")
         row_deletes = form.getlist("remove_item")
+        if not DiscountService.can_apply_manual_discounts(current_user):
+            existing_line_discounts = {
+                int(item.product_id): self._to_decimal(item.discount or 0)
+                for item in sale.items
+            }
+            for index, raw_product_id in enumerate(product_ids):
+                if index < len(row_deletes) and ValidationService.is_truthy(row_deletes[index]):
+                    continue
+                if not raw_product_id:
+                    continue
+                try:
+                    product_id = int(raw_product_id)
+                    submitted_discount = self._to_decimal(discounts[index] if index < len(discounts) else 0)
+                except (TypeError, ValueError):
+                    raise ValueError("El descuento por línea no es válido.")
+                if submitted_discount < Decimal("0"):
+                    raise ValueError("El descuento por línea no puede ser negativo.")
+                if submitted_discount != existing_line_discounts.get(product_id, Decimal("0")):
+                    raise ValueError("No tenés permiso para modificar descuentos manuales.")
+
+            submitted_general = self._to_decimal(
+                form.get("order_discount")
+                if form.get("order_discount") not in (None, "")
+                else sale_order_discount_default
+            )
+            submitted_type = form.get("discount_type") or sale.discount_type
+            submitted_value = form.get("discount_value") or (submitted_general if submitted_type else None)
+            if (
+                submitted_general != sale_order_discount_default
+                or submitted_type != sale.discount_type
+                or self._to_decimal(submitted_value or 0) != self._to_decimal(sale.discount_value or 0)
+            ):
+                raise ValueError("No tenés permiso para modificar descuentos generales.")
         product_id_values = []
         for raw_value in product_ids:
             raw_value = (raw_value or "").strip()

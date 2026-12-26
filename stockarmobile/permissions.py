@@ -5,6 +5,7 @@ import json
 from .constants import ROLE_ADMIN, ROLE_SUPERADMIN
 
 AI_ACCESS_PERMISSION = "ai_access"
+SALES_APPLY_DISCOUNTS_PERMISSION = "sales_apply_discounts"
 
 
 def user_role(user):
@@ -34,6 +35,15 @@ def parse_permissions_json(raw_permissions):
 
 def has_any_permission(user, candidates):
     return bool(parse_permissions_json(getattr(user, "permissions_json", None)).intersection(set(candidates or [])))
+
+
+def can_apply_manual_discounts(user):
+    role = user_role(user)
+    if role in {ROLE_ADMIN, ROLE_SUPERADMIN}:
+        return True
+    return SALES_APPLY_DISCOUNTS_PERMISSION in parse_permissions_json(
+        getattr(user, "permissions_json", None)
+    )
 
 
 EMPLOYEE_ADMIN_ONLY = "__admin_only__"

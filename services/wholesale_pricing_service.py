@@ -98,6 +98,18 @@ def resolve_product_price(
 
     price_list = PriceList.query.filter_by(id=price_list_id, company_id=effective_company_id).first()
     if not _active_today(price_list):
+        fallback["price_list_id"] = int(price_list.id) if price_list is not None else None
+        fallback["price_list_name"] = str(getattr(price_list, "name", "") or "") or None
+        today = date.today()
+        if price_list is not None:
+            ends = getattr(price_list, "effective_until", None)
+            if bool(getattr(price_list, "active", False)) and ends is not None and ends < today:
+                return {**fallback, "reason": "lista_vencida"}
+            if not bool(getattr(price_list, "active", False)):
+                return {**fallback, "reason": "lista_inactiva"}
+            starts = getattr(price_list, "effective_from", None)
+            if starts is not None and starts > today:
+                return {**fallback, "reason": "lista_aun_no_vigente"}
         return {**fallback, "reason": "lista_no_vigente"}
 
     qty = _decimal(quantity, "0")
@@ -241,6 +253,19 @@ def wholesale_pricing_error(lines: list[dict], *, client) -> str | None:
     unresolved = [
         line for line in (lines or [])
         if str(line.get("price_source") or "minorista").strip().lower() != "mayorista"
+    ]
+    if not unresolved:
+        return None
+
+    # Expired/inactive-plan assignments may safely fall back to the normal retail
+    # price. Only configuration and missing-tariff states are checkout blockers.
+    fallback_reasons = {
+        "plan_sin_mayoristas",
+        "lista_vencida",
+    }
+    unresolved = [
+        line for line in unresolved
+        if str(line.get("price_resolution_reason") or "") not in fallback_reasons
     ]
     if not unresolved:
         return None
