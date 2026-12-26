@@ -49,3 +49,45 @@
 }
 
 /* The two hero float cards are direct children of .hero-product-visual. */
+
+
+/* Final hero composition: anchor notifications to the exact mockup frame. */
+.landing-hero .hero-product-visual {
+  position: relative;
+  width: min(100%, 620px);
+  max-width: 620px;
+  min-height: 420px;
+  padding: 0;
+  margin-inline: auto;
+}
+
+.landing-hero .hero-product-window {
+  width: 100%;
+  max-width: 100%;
+  margin: 1rem 0 0;
+  transform: none;
+}
+
+.landing-hero .hero-product-visual > .hero-float-card {
+  max-width: min(230px, calc(100% - 36px));
+}
+
+.landing-hero .hero-product-visual > .hero-float-card-a {
+  left: 18px;
+  right: auto;
+  bottom: 18px;
+  top: auto;
+}
+
+.landing-hero .hero-product-visual > .hero-float-card-b {
+  right: 18px;
+  left: auto;
+  top: 34px;
+  bottom: auto;
+}
+
+@media (max-width: 1199px) {
+  .landing-hero .hero-product-visual > .hero-float-card {
+    display: none;
+  }
+}
