@@ -1930,6 +1930,91 @@ def test_vendor_wholesale_inquiry_does_not_claim_no_wholesale_prices_for_retail_
     assert "no tenemos configurados precios" not in reply.lower()
 
 
+def test_expired_wholesale_list_uses_retail_price_and_whatsapp_allows_continuation(vendor_database, monkeypatch):
+    from datetime import date, timedelta
+    from decimal import Decimal
+    from wholesale_pricing import PriceList, PriceListItem
+    from whatsapp_agent import _handle_vendor_command, _handle_vendor_wholesale_inquiry
+
+    data = vendor_database
+    monkeypatch.setattr(
+        "services.wholesale_pricing_service._has_wholesale_pricing_access",
+        lambda company_id: True,
+    )
+    price_list = PriceList(
+        company_id=data["company_a"].id,
+        name="Lista vencida QA",
+        code="lista-vencida-qa",
+        active=True,
+        effective_until=date.today() - timedelta(days=1),
+        created_by_user_id=data["user_a"].id,
+    )
+    db.session.add(price_list)
+    db.session.flush()
+    db.session.add(PriceListItem(
+        company_id=data["company_a"].id,
+        price_list_id=price_list.id,
+        product_id=data["product_a"].id,
+        min_quantity=Decimal("1.000"),
+        unit_price=Decimal("70.00"),
+        active=True,
+    ))
+    data["client_a"].customer_type = "mayorista"
+    data["client_a"].price_list_id = price_list.id
+    db.session.commit()
+
+    conversation = _conversation(data["company_a"].id)
+    calls = []
+    _mock_checkout(monkeypatch, calls)
+    VendorOrderService.update_cart(
+        company_id=data["company_a"].id,
+        conversation_id=conversation.id,
+        items=[{"product_query": "Cafe clasico", "quantity": 1}],
+    )
+
+    cart = VendorOrderService.get_cart(
+        company_id=data["company_a"].id,
+        conversation_id=conversation.id,
+        customer_name="Cliente A",
+        customer_phone="5491112345678",
+    )
+    assert cart["pricing_valid"] is True
+    assert cart["items"][0]["price_source"] == "minorista"
+    assert cart["items"][0]["unit_price"] == float(data["product_a"].price)
+    assert cart["items"][0]["price_resolution_reason"] == "lista_vencida"
+
+    reply = _handle_vendor_wholesale_inquiry(
+        data["company_a"].id,
+        conversation.id,
+        "5491112345678",
+        "Y mayorista?",
+    )
+    assert "lista mayorista venció" in reply.lower()
+    assert "precio minorista vigente" in reply.lower()
+    cart_reply = _handle_vendor_command(
+        data["company_a"].id,
+        conversation.id,
+        "5491112345678",
+        "carrito",
+    )
+    assert "lista mayorista venció" in cart_reply.lower()
+    assert "podés continuar" in cart_reply.lower()
+
+    result = VendorOrderService.create_pending_order(
+        company_id=data["company_a"].id,
+        conversation_id=conversation.id,
+        customer_name="Cliente A",
+        customer_phone="5491112345678",
+        actor_user_id=data["user_a"].id,
+    )
+    quote = db.session.get(Quote, result["quote_id"])
+    assert quote.total_amount == data["product_a"].price
+    assert quote.items[0].unit_price == data["product_a"].price
+    assert quote.items[0].price_source == "minorista"
+    checkout = next(payload for kind, payload in calls if kind == "checkout")
+    assert checkout["amount"] == float(data["product_a"].price)
+
+
 def test_vendor_wholesale_order_blocks_when_quantity_has_no_active_tier(vendor_database, monkeypatch):
     from decimal import Decimal
     from wholesale_pricing import PriceList, PriceListDiscountRule

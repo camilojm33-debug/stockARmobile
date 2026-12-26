@@ -138,6 +138,7 @@ def grant_quote_permissions(user):
         "quotes_convert",
         "quotes_print",
         "quotes_download_pdf",
+        "quotes_apply_discounts",
         "quotes_share_whatsapp",
         "quotes_duplicate",
         "quotes_anulate",
@@ -3090,6 +3091,12 @@ def test_checkout_does_not_apply_automatic_tax():
     client = stock_app.app.test_client()
     client.post("/auth/login", data={"username": "empresa_admin", "password": "admin123"})
 
+    with stock_app.app.app_context():
+        user = User.query.filter_by(username="empresa_admin").first()
+        assert user is not None
+        user.permissions_json = json.dumps(["sales", "sales_apply_discounts", "cash"])
+        db.session.commit()
+
     open_cash_session(client)
 
     response = client.post(
@@ -3815,7 +3822,7 @@ def test_my_company_module_employee_permissions_delete_and_billing_pdf():
 
     set_permissions = client.post(
         f"/admin/company-settings/users/{target_user_id}/permissions",
-        data={"permissions": ["sales", "clients"]},
+        data={"permissions": ["sales", "sales_apply_discounts", "clients"]},
         follow_redirects=True,
     )
     assert set_permissions.status_code == 200
@@ -3844,6 +3851,7 @@ def test_my_company_module_employee_permissions_delete_and_billing_pdf():
         assert target_user is not None
         assert target_user.permissions_json is not None
         assert "sales" in target_user.permissions_json
+        assert "sales_apply_discounts" in target_user.permissions_json
         assert "clients" in target_user.permissions_json
         assert deleted_user is not None
         assert deleted_user.active is True
@@ -3851,6 +3859,12 @@ def test_my_company_module_employee_permissions_delete_and_billing_pdf():
         assert deleted_membership is not None
         assert deleted_membership.active is False
         assert deleted_membership.status == "revoked"
+        target_membership = CompanyMembership.query.filter_by(
+            user_id=target_user_id,
+            company_id=company_id,
+        ).first()
+        assert target_membership is not None
+        assert "sales_apply_discounts" in target_membership.permissions_json
 
 
 def test_my_company_module_role_update_and_schedule_assignment():

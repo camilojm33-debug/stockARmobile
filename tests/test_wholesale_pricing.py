@@ -197,6 +197,30 @@ def test_resolver_uses_the_highest_quantity_tier_and_retail_fallback(wholesale_d
     assert wrong_tenant["price"] == Decimal("100.00")
 
 
+def test_expired_wholesale_list_falls_back_to_retail_without_checkout_error(wholesale_database):
+    data = wholesale_database
+    data["price_list"].effective_until = date.today() - timedelta(days=1)
+    db.session.commit()
+
+    resolution = resolve_product_price(
+        company_id=data["company"].id,
+        product=data["product"],
+        quantity=12,
+        client=data["wholesale_client"],
+    )
+    lines = apply_wholesale_prices(
+        [{"product": data["product"], "quantity": Decimal("12"), "price": Decimal("100.00"), "discount": Decimal("0.00")}],
+        company_id=data["company"].id,
+        client=data["wholesale_client"],
+    )
+
+    assert resolution["source"] == "minorista"
+    assert resolution["price"] == Decimal("100.00")
+    assert resolution["reason"] == "lista_vencida"
+    assert lines[0]["price"] == Decimal("100.00")
+    assert lines[0]["price_source"] == "minorista"
+
+
 def test_apply_wholesale_price_does_not_mutate_product_or_stack_legacy_discount(wholesale_database):
     data = wholesale_database
     product = data["product"]
@@ -266,6 +290,8 @@ def test_retail_quote_keeps_existing_price_and_product_discount(wholesale_databa
     import quotes
 
     data = wholesale_database
+    data["employee"].permissions_json = '["quotes_apply_discounts"]'
+    db.session.commit()
     with app.test_request_context("/presupuestos/nuevo"):
         login_user(data["employee"])
         try:

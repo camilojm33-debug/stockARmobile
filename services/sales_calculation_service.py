@@ -207,6 +207,8 @@ def normalize_order_adjustment(*, value=None, adjustment_type=None, reason=None,
     normalized_value = to_decimal(value)
     if normalized_value < Decimal("0.00"):
         raise ValueError("adjustment value cannot be negative")
+    if normalized_type == "percentage" and normalized_value > Decimal("100.00"):
+        raise ValueError("adjustment percentage cannot exceed 100")
     return {
         "type": normalized_type,
         "value": quantize_money(normalized_value),
@@ -247,10 +249,14 @@ def calculate_sale_totals(
     for line in line_items:
         quantity = to_decimal(line.get("quantity"))
         unit_price = quantize_money(line.get("price"))
+        if quantity <= 0 or unit_price < Decimal("0.00"):
+            raise ValueError("La cantidad y el precio de cada línea deben ser válidos.")
         gross = quantize_money(unit_price * quantity)
-        base_discount = clamp_non_negative_money(line.get("line_discount"))
+        base_discount = quantize_money(line.get("line_discount"))
+        if base_discount < Decimal("0.00"):
+            raise ValueError("El descuento por línea no puede ser negativo.")
         if base_discount > gross:
-            base_discount = gross
+            raise ValueError("El descuento por línea supera el importe disponible.")
         net = gross - base_discount
         subtotal += gross
         line_discount_total += base_discount
@@ -281,6 +287,9 @@ def calculate_sale_totals(
         applied_amount=surcharge_applied_amount,
     )
     safe_general_discount = adjustment_amount(subtotal - line_discount_total, discount_adjustment)
+    available_for_general_discount = subtotal - line_discount_total
+    if safe_general_discount > available_for_general_discount:
+        raise ValueError("El descuento general supera el importe disponible.")
     safe_surcharge = adjustment_amount(subtotal - line_discount_total - safe_general_discount, surcharge_adjustment)
 
     taxable = subtotal - line_discount_total - safe_general_discount

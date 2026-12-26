@@ -44,7 +44,7 @@ def test_validation_service_checkout_token_and_comprobante_payload():
 
 
 def test_inventory_service_calculate_lines_ok_and_failures():
-    current_user = SimpleNamespace(company_id=1)
+    current_user = SimpleNamespace(company_id=1, role="admin")
     products = {
         1: _FakeProduct(1, company_id=1, stock=5, price="50.00", discount="2.00", name="A"),
         2: _FakeProduct(2, company_id=1, stock=20, price="10.00", discount="0.50", name="B"),
@@ -115,6 +115,163 @@ def test_totals_support_structured_percentage_and_fixed_adjustments():
     )
     assert fixed["surcharge"] == Decimal("5000.00")
     assert fixed["total"] == Decimal("105000.00")
+
+
+def test_manual_discount_payload_is_never_trusted_as_applied_amount():
+    lines = [{"price": Decimal("100.00"), "quantity": 1, "line_discount": Decimal("0.00")}]
+    totals = PricingService.calculate(
+        lines,
+        {
+            "discount_type": "fixed",
+            "discount_value": "20.00",
+            "discount_applied_amount": "99.00",
+        },
+    )
+    assert totals["general_discount"] == Decimal("20.00")
+
+    try:
+        PricingService.calculate(
+            lines,
+            {"discount_type": "percentage", "discount_value": "101"},
+        )
+        assert False, "Expected percentage above 100 to be rejected"
+    except ValueError:
+        pass
+
+    try:
+        PricingService.calculate(
+            lines,
+            {"discount_type": "fixed", "discount_value": "101"},
+        )
+        assert False, "Expected discount above the available amount to be rejected"
+    except ValueError:
+        pass
+
+
+def test_discount_permission_denies_employee_and_allows_authorized_user():
+    from services.sales.discount_service import DiscountService
+
+    employee = SimpleNamespace(role="user", permissions_json='["sales"]')
+    authorized = SimpleNamespace(role="user", permissions_json='["sales_apply_discounts"]')
+
+    assert DiscountService.can_apply_manual_discounts(employee) is False
+    assert DiscountService.sanitize_manual_adjustments(
+        {"discount_type": "fixed", "discount_value": "50"},
+        user=employee,
+    ) == {}
+    assert DiscountService.sanitize_manual_adjustments(
+        {"discount_type": "fixed", "discount_value": "50"},
+        user=authorized,
+    )["discount_value"] == "50"
+
+
+def test_pricing_service_filters_http_discounts_for_unauthorized_request_user(app):
+    from flask_login import login_user, logout_user
+    from app import Company, User, db
+
+    company = Company(name="Descuentos HTTP", active=True)
+    db.session.add(company)
+    db.session.flush()
+    employee = User(
+        username="discount_http_employee",
+        email="discount-http@example.test",
+        password_hash="test-password-hash",
+        role="user",
+        active=True,
+        company_id=company.id,
+        permissions_json='["sales"]',
+    )
+    db.session.add(employee)
+    db.session.commit()
+
+    with app.test_request_context("/api/checkout"):
+        login_user(employee)
+        try:
+            totals = PricingService.calculate(
+                [{"price": Decimal("100.00"), "quantity": 1, "line_discount": Decimal("0.00")}],
+                {"discount_type": "fixed", "discount_value": "75.00"},
+            )
+        finally:
+            logout_user()
+
+    assert totals["general_discount"] == Decimal("0.00")
+
+
+def test_inventory_service_ignores_unauthorized_line_discount_override():
+    current_user = SimpleNamespace(role="user", company_id=1, permissions_json='["sales"]')
+    product = _FakeProduct(1, company_id=1, stock=2, price="100.00", discount="0.00")
+    lines = InventoryService.calculate_lines(
+        items={"1": 1},
+        current_user=current_user,
+        fetch_products_func=lambda ids: {1: product},
+        discount_overrides={"1": "90.00"},
+    )
+
+    assert lines[0]["discount"] == Decimal("0.00")
+
+    authorized = SimpleNamespace(
+        role="user",
+        company_id=1,
+        permissions_json='["sales_apply_discounts"]',
+    )
+    try:
+        InventoryService.calculate_lines(
+            items={"1": 1},
+            current_user=authorized,
+            fetch_products_func=lambda ids: {1: product},
+            discount_overrides={"1": "101.00"},
+        )
+        assert False, "Expected a line discount above gross to be rejected"
+    except ValueError as exc:
+        assert "supera" in str(exc)
+
+
+def test_promotion_discount_does_not_stack_with_manual_discount():
+    from services.sales.discount_service import DiscountService
+
+    assert DiscountService.prefer_promotion_discount("20.00", "15.00") == (Decimal("20.00"), False)
+    assert DiscountService.prefer_promotion_discount("10.00", "15.00") == (Decimal("15.00"), True)
+
+
+def test_sales_discount_permission_is_persisted_in_company_membership(app):
+    from app import Company, CompanyMembership, User, db
+    from company_billing import EMPLOYEE_PERMISSIONS
+    from stockarmobile.company_memberships import apply_membership_context, get_membership
+    from stockarmobile.permissions import can_apply_manual_discounts
+
+    company_a = Company(name="Descuentos A", active=True)
+    company_b = Company(name="Descuentos B", active=True)
+    db.session.add_all([company_a, company_b])
+    db.session.flush()
+    employee = User(
+        username="discount_permission_employee",
+        email="discount-permission@example.test",
+        password_hash="test-password-hash",
+        role="user",
+        active=True,
+        company_id=company_a.id,
+        permissions_json='["sales"]',
+    )
+    db.session.add(employee)
+    db.session.flush()
+    membership_a = get_membership(employee.id, company_a.id)
+    assert membership_a is not None
+    membership_a.permissions_json = '["sales","sales_apply_discounts"]'
+    db.session.add(CompanyMembership(
+        user_id=employee.id,
+        company_id=company_b.id,
+        role="user",
+        permissions_json='["sales"]',
+        active=True,
+        status="active",
+    ))
+    db.session.commit()
+
+    assert ("sales_apply_discounts", "Aplicar descuentos manuales en ventas") in EMPLOYEE_PERMISSIONS
+    apply_membership_context(employee, get_membership(employee.id, company_a.id))
+    assert can_apply_manual_discounts(employee) is True
+    apply_membership_context(employee, get_membership(employee.id, company_b.id))
+    assert can_apply_manual_discounts(employee) is False
 
 
 def test_totals_calculate_percentage_and_fixed_surcharge_from_structured_values():
