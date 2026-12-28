@@ -19,9 +19,10 @@ OAUTH_SESSION_KEY = "mercadopago_point_oauth_pending"
 
 def _company_id():
     from app import get_current_company_id
+    from flask import g
     from flask_login import current_user
 
-    return get_current_company_id(current_user)
+    return getattr(g, "current_company_id", None) or get_current_company_id(current_user)
 
 
 @bp.get("/")
