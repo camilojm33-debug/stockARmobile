@@ -2262,6 +2262,9 @@ def api_mp_qr_finalize():
         draft_payload = {}
 
     snapshot = draft_payload.get("snapshot")
+    provider_order = draft_payload.get("provider_order") if isinstance(draft_payload.get("provider_order"), dict) else {}
+    point_order_reference = str(provider_order.get("id") or payment.reference or "")
+    expected_payment_reference = point_order_reference if is_point_payment else (payment.payment_id or payment.preference_id or f"pos-{payment.id}")
     if not isinstance(snapshot, dict):
         return reconciliation_attention("El pago aprobado no conserva un snapshot POS válido.")
 
@@ -2343,7 +2346,7 @@ def api_mp_qr_finalize():
             .filter(Sale.id == existing_sale_id)
             .first()
         )
-        expected_qr_reference = payment.payment_id or payment.preference_id or f"pos-{payment.id}"
+        expected_qr_reference = expected_payment_reference
         if (
             existing_sale is None
             or int(existing_sale.company_id or 0) != int(company_id)
@@ -2428,7 +2431,7 @@ def api_mp_qr_finalize():
     sale_payload = {
         "client_id": snapshot.get("client_id") or "",
         "checkout_token": (
-            f"posqr-payment-{payment.id}" if not quote_id else ""
+            (f"pospoint-payment-{payment.id}" if is_point_payment else f"posqr-payment-{payment.id}") if not quote_id else ""
         ),
         "quote_id": quote_id,
         "metodo_pago": "Mercado Pago Point" if is_point_payment else "QR Mercado Pago",
@@ -2439,7 +2442,7 @@ def api_mp_qr_finalize():
         "tipo_comprobante": snapshot.get("tipo_comprobante"),
         "observacion_comprobante": snapshot.get("observacion_comprobante"),
         "note": snapshot.get("note") or "",
-        "qr_reference": payment.payment_id or payment.preference_id or f"pos-{payment.id}",
+        "qr_reference": expected_payment_reference,
         "status": SALE_STATUS_CONFIRMED,
         "general_discount": snapshot.get("descuento_general") or 0,
         "surcharge": snapshot.get("recargo") or 0,
