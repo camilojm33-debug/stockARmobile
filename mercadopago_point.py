@@ -284,7 +284,6 @@ def webhook():
         db.session.add(event)
 
         current_status = str(payment.status or "").lower()
-        terminal_states = {"approved", "rejected", "cancelled", "expired", "refunded"}
         if current_status == "refunded":
             pass
         elif current_status == "approved" and new_status != "refunded":
