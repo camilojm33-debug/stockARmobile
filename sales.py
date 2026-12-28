@@ -1817,6 +1817,8 @@ def api_mp_point_create():
         return _api_error("Falta la clave de idempotencia del cobro Point.", status=400)
 
     raw_items = payload.get("items") or []
+    if not isinstance(raw_items, list) or any(not isinstance(item, dict) for item in raw_items):
+        return _api_error("Datos de carrito inválidos.", status=400)
     items = {}
     try:
         for item in raw_items:
@@ -2055,6 +2057,7 @@ def api_mp_point_status():
     payment = Payment.query.filter_by(
         id=draft_id,
         company_id=company_id,
+        user_id=int(current_user.id),
         provider="mercadopago_point",
     ).first_or_404()
     try:
