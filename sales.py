@@ -2232,12 +2232,12 @@ def api_mp_qr_finalize():
     if not draft_id:
         return jsonify({"error": "draft_id requerido"}), 400
 
-    company_id = int(getattr(g, "current_company_id", None) or getattr(current_user, "company_id", 0) or 0)
-    payment = (
-        Payment.query.filter_by(id=draft_id, company_id=company_id)
-        .with_for_update()
-        .first_or_404()
-    )
+    active_company_id = int(getattr(g, "current_company_id", None) or getattr(current_user, "company_id", 0) or 0)
+    payment = Payment.query.filter_by(id=draft_id).with_for_update().first_or_404()
+    is_point_payment = payment.provider == "mercadopago_point"
+    company_id = active_company_id if is_point_payment else int(getattr(current_user, "company_id", 0) or 0)
+    if not company_id or int(payment.company_id or 0) != company_id:
+        abort(404)
     if (payment.status or "").lower() != "approved":
         return jsonify({"error": "El pago aun no fue aprobado."}), 409
 
@@ -2260,7 +2260,6 @@ def api_mp_qr_finalize():
         db.session.commit()
         return jsonify({"error": message, "code": code}), 409
 
-    is_point_payment = payment.provider == "mercadopago_point"
     if (
         payment.provider not in {"mercadopago_pos", "mercadopago_point"}
         or payment.user_id is None
