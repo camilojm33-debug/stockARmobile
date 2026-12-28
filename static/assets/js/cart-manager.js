@@ -1879,6 +1879,11 @@ async function pollMercadoPagoPointStatus() {
       if (!mpPointDraftState.approved) {
         mpPointDraftState.idempotencyKey = null;
         resetCheckoutToken();
+        mpPointDraftState.paymentId = null;
+        mpPointDraftState.statusUrl = null;
+        mpPointDraftState.finalizeUrl = null;
+        mpPointDraftState.orderId = null;
+        mpPointDraftState.uncertain = false;
       }
     }
   } catch (error) {
