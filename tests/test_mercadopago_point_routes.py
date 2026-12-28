@@ -22,10 +22,10 @@ def test_point_webhook_ignores_other_mercado_pago_event_types(app):
 
 
 def test_point_webhook_rejects_invalid_signature_before_database_lookup(app, monkeypatch):
-    from services.mercadopago_service import MercadoPagoService
+    from services.mercadopago_point_service import MercadoPagoPointService
 
     monkeypatch.setattr(
-        MercadoPagoService,
+        MercadoPagoPointService,
         "validate_webhook_signature",
         lambda self, **kwargs: False,
     )
