@@ -1792,7 +1792,7 @@ def api_mp_qr_create():
 @tenant_required
 def api_mp_point_create():
     """Create a Point PDV order from the server-calculated active POS cart."""
-    from app import Client, db, scope_query_to_company
+    from app import Client, MercadoPagoConnection, db, scope_query_to_company
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
     from services.mercadopago_point_service import MercadoPagoPointService, MercadoPagoPointError
     from services.mercadopago_point_ledger_service import (
