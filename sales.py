@@ -921,7 +921,7 @@ def checkout():
 @tenant_required
 def api_cart_pricing():
     """Return server-resolved prices for the current POS cart and selected client."""
-    from app import Client, MercadoPagoConnection, db, scope_query_to_company
+    from app import Client, db, scope_query_to_company
 
     payload = request.get_json(silent=True) or {}
     if not isinstance(payload, dict):
