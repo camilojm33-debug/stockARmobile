@@ -19,9 +19,17 @@ import requests
 class MercadoPagoPointError(RuntimeError):
     """Error controlado de la API Point; nunca incluye credenciales."""
 
-    def __init__(self, message: str, *, status_code: int | None = None, uncertain: bool = False):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        error_code: str | None = None,
+        uncertain: bool = False,
+    ):
         super().__init__(message)
         self.status_code = status_code
+        self.error_code = error_code
         self.uncertain = bool(uncertain)
 
 
@@ -116,9 +124,16 @@ class MercadoPagoPointService:
             body = {}
         if response.status_code < 200 or response.status_code >= 300:
             cause = body.get("message") or body.get("error") or "respuesta no válida"
+            raw_error_code = body.get("error")
+            if isinstance(raw_error_code, dict):
+                raw_error_code = raw_error_code.get("code") or raw_error_code.get("type")
+            if not raw_error_code:
+                raw_error_code = body.get("code")
+            safe_error_code = re.sub(r"[^A-Za-z0-9_.-]", "", str(raw_error_code or ""))[:80] or None
             raise MercadoPagoPointError(
                 f"Mercado Pago Point rechazó la operación (HTTP {response.status_code}): {str(cause)[:240]}",
                 status_code=int(response.status_code),
+                error_code=safe_error_code,
                 uncertain=int(response.status_code) >= 500,
             )
         if not isinstance(body, dict):
