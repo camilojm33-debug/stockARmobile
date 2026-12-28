@@ -258,6 +258,8 @@ class MercadoPagoPointService:
             return False
         try:
             timestamp_seconds = float(timestamp)
+            if timestamp_seconds > 10_000_000_000:
+                timestamp_seconds /= 1000.0
             max_age = max(30.0, float(max_age_seconds))
         except (TypeError, ValueError):
             return False
