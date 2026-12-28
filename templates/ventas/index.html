@@ -2,6 +2,29 @@
 
 {% block title %}Ventas - StockArmobile{% endblock %}
 
+{% block extra_styles %}
+<style>
+  .pos-point-checkout{overflow:hidden;border:1px solid #dce6ff;border-radius:20px;background:linear-gradient(145deg,#f5f8ff 0%,#fff 55%,#f4f6ff 100%);box-shadow:0 12px 30px rgba(36,66,145,.09)}
+  .pos-point-checkout__top{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:17px 20px;background:linear-gradient(110deg,#172746,#315cf5);color:#fff}
+  .pos-point-checkout__icon{width:46px;height:46px;flex:0 0 46px;border-radius:15px;display:grid;place-items:center;background:rgba(255,255,255,.15);font-size:1.35rem}
+  .pos-point-checkout__eyebrow{font-size:.68rem;font-weight:800;letter-spacing:.1em;color:#dce6ff}
+  .pos-point-checkout__title{font-size:1rem;font-weight:800;margin-top:3px}
+  .pos-point-checkout__body{padding:20px}
+  .pos-point-checkout__amount-label{font-size:.76rem;text-transform:uppercase;letter-spacing:.08em;font-weight:800;color:#75819a;text-align:center}
+  .pos-point-checkout__amount{font-size:clamp(1.55rem,4vw,2.15rem);font-weight:900;letter-spacing:-.04em;color:#172746;text-align:center;margin:4px 0 8px}
+  .pos-point-checkout__status{max-width:700px;margin:0 auto;text-align:center;color:#586781;font-size:.92rem;min-height:24px}
+  .pos-point-checkout__steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:21px 0 12px}
+  .pos-point-checkout__steps>div{display:flex;align-items:center;gap:9px;border:1px solid #e8edf7;background:#fff;border-radius:13px;padding:11px}
+  .pos-point-checkout__steps span{width:27px;height:27px;flex:0 0 27px;display:grid;place-items:center;border-radius:50%;background:#eef2ff;color:#315cf5;font-size:.78rem;font-weight:900}
+  .pos-point-checkout__steps small{font-size:.75rem;line-height:1.3;font-weight:700;color:#46536b}
+  .pos-point-checkout__operation{min-height:18px;text-align:center;color:#8792a5;font-size:.75rem}
+  .pos-point-checkout__actions{display:flex;flex-wrap:wrap;justify-content:center;gap:9px;margin-top:13px}
+  .pos-point-quick-link{border-color:#cbd7ff;color:#294fd5;background:#f4f6ff;font-weight:700}
+  .pos-point-quick-link:hover{background:#e9eeff;color:#203fb3}
+  @media(max-width:650px){.pos-point-checkout__top{align-items:flex-start;flex-direction:column}.pos-point-checkout__steps{grid-template-columns:1fr}.pos-point-checkout__body{padding:15px}.pos-point-checkout__steps>div{padding:9px}}
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="app-shell pos-shell">
   <div class="pos-hero mb-3">
@@ -18,6 +41,7 @@
       </div>
     </div>
     <div class="d-flex flex-wrap gap-2 w-100 w-md-auto">
+      <a class="btn btn-outline-primary w-100 w-md-auto" href="{{ url_for('mercadopago_point.index') }}" title="Conectar la cuenta y asignar la terminal Point Smart"><i class="bi bi-credit-card-2-front me-1"></i>Point Smart</a>
       <button class="btn btn-outline-primary w-100 w-md-auto" id="pos-barcode-camera-button" type="button"><i class="bi bi-camera me-1"></i>Escanear producto</button>
       <a class="btn btn-outline-success w-100 w-md-auto" href="{{ url_for('sales.export_sales_excel') }}"><i class="bi bi-file-earmark-excel me-1"></i>Excel</a>
       <a class="btn btn-outline-danger w-100 w-md-auto" href="{{ url_for('sales.export_sales_pdf') }}"><i class="bi bi-filetype-pdf me-1"></i>PDF</a>
@@ -338,14 +362,15 @@
             <div class="col-12"><div class="form-text text-warning">No hay Facturas A, B o C habilitadas para este comercio. Un administrador puede configurarlas en Mi Empresa → Facturación.</div></div>
             {% endif %}
             <div class="col-md-6">
-              <label class="form-label">Metodo de pago</label>
+              <label class="form-label fw-semibold" for="checkout-payment-method">Medio de cobro</label>
               <select id="checkout-payment-method" class="form-select" name="metodo_pago">
                 <option value="EFECTIVO">Efectivo</option>
                 <option value="TARJETA">Tarjeta</option>
                 <option value="TRANSFERENCIA">Transferencia</option>
                 <option value="QR Mercado Pago">QR Mercado Pago</option>
-                <option value="Mercado Pago Point">Mercado Pago Point (POS)</option>
+                <option value="Mercado Pago Point">Point Smart · Posnet (Mercado Pago)</option>
               </select>
+              <div class="form-text">Elegí Point Smart para enviar el importe a la terminal vinculada a esta sucursal y caja.</div>
             </div>
             <div class="col-md-6">
               <label class="form-label">Pago secundario</label>
@@ -399,24 +424,35 @@
               </div>
             </div>
             <div class="col-12 d-none" id="checkout-point-panel">
-              <div class="card border-success shadow-sm">
-                <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                  <div>
-                    <div class="small text-muted">Mercado Pago Point · Cobro presencial</div>
-                    <div class="fw-semibold" id="mp-point-panel-title">Listo para enviar el cobro</div>
+              <section class="pos-point-checkout" aria-labelledby="mp-point-panel-title">
+                <div class="pos-point-checkout__top">
+                  <div class="d-flex align-items-center gap-3">
+                    <span class="pos-point-checkout__icon"><i class="bi bi-credit-card-2-front"></i></span>
+                    <div>
+                      <div class="pos-point-checkout__eyebrow">MERCADO PAGO · COBRO PRESENCIAL</div>
+                      <div class="pos-point-checkout__title" id="mp-point-panel-title">Listo para enviar el cobro</div>
+                    </div>
                   </div>
                   <span class="badge text-bg-secondary" id="mp-point-panel-badge">Sin iniciar</span>
                 </div>
-                <div class="card-body text-center">
-                  <div class="mb-2 fw-semibold" id="mp-point-panel-amount">Total a cobrar: $0.00</div>
-                  <div class="small text-muted" id="mp-point-panel-status">La terminal asignada a la sucursal y caja activa recibirá el importe automáticamente.</div>
-                  <div class="small text-muted mt-2" id="mp-point-panel-operation"></div>
-                  <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
-                    <button id="mp-point-cancel-button" class="btn btn-outline-danger d-none" type="button" onclick="cancelMercadoPagoPointCheckout()">Cancelar cobro Point</button>
-                    <a class="btn btn-link" href="{{ url_for('mercadopago_point.index') }}" target="_blank" rel="noopener noreferrer">Configurar Mercado Pago Point</a>
+                <div class="pos-point-checkout__body">
+                  <div class="pos-point-checkout__amount-label">Importe que recibirá el Point Smart</div>
+                  <div class="pos-point-checkout__amount" id="mp-point-panel-amount">Total a cobrar: $0.00</div>
+                  <div class="pos-point-checkout__status" id="mp-point-panel-status" role="status" aria-live="polite">
+                    La terminal vinculada a la sucursal y caja activa recibirá el importe automáticamente.
+                  </div>
+                  <div class="pos-point-checkout__steps" aria-label="Pasos del cobro">
+                    <div><span>1</span><small>Enviamos el importe</small></div>
+                    <div><span>2</span><small>El cliente paga en el Point</small></div>
+                    <div><span>3</span><small>Confirmamos la venta</small></div>
+                  </div>
+                  <div class="pos-point-checkout__operation" id="mp-point-panel-operation"></div>
+                  <div class="pos-point-checkout__actions">
+                    <button id="mp-point-cancel-button" class="btn btn-outline-danger d-none" type="button" onclick="cancelMercadoPagoPointCheckout()"><i class="bi bi-x-circle me-1"></i>Cancelar cobro</button>
+                    <a class="btn btn-outline-primary" href="{{ url_for('mercadopago_point.index') }}"><i class="bi bi-gear me-1"></i>Administrar Point Smart</a>
                   </div>
                 </div>
-              </div>
+              </section>
             </div>
             <div class="col-md-3"><label class="form-label">Pago principal</label><input id="checkout-paid-amount" class="form-control" name="monto_pago" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Ej: total en efectivo"></div>
             <div class="col-md-3"><label class="form-label">Pago secundario</label><input id="checkout-paid-amount-2" class="form-control" name="monto_pago_2" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Solo si hay pago mixto"></div>
