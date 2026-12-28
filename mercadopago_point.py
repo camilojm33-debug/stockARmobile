@@ -133,6 +133,7 @@ def disconnect():
 @tenant_required
 @company_admin_required
 def terminals():
+    from app import Branch, CashRegister
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
     from services.mercadopago_point_service import MercadoPagoPointService, MercadoPagoPointError
 
@@ -148,7 +149,8 @@ def terminals():
         )
     except (RuntimeError, ValueError, MercadoPagoPointError) as exc:
         current_app.logger.warning("Point terminal listing failed: company_id=%s error_type=%s", company_id, type(exc).__name__)
-        return jsonify({"success": False, "error": "No se pudieron consultar las terminales de esta cuenta de Mercado Pago."}), 502
+        flash("No se pudieron consultar las terminales de esta cuenta de Mercado Pago.", "danger")
+        return redirect(url_for("mercadopago_point.index"))
 
     data = response.get("data") if isinstance(response.get("data"), dict) else {}
     rows = data.get("terminals") if isinstance(data.get("terminals"), list) else []
@@ -163,13 +165,88 @@ def terminals():
         for row in rows
         if isinstance(row, dict) and str(row.get("operating_mode") or "").upper() == "PDV"
     ]
-    return jsonify({
-        "success": True,
-        "terminals": terminals_pdv,
-        "excluded_non_pdv": len(rows) - len(terminals_pdv),
-        "paging": response.get("paging") if isinstance(response.get("paging"), dict) else {},
-    })
+    branches = Branch.query.filter_by(company_id=company_id, active=True).order_by(Branch.name.asc()).all()
+    registers = CashRegister.query.filter_by(company_id=company_id, active=True).order_by(CashRegister.name.asc()).all()
+    connection = MercadoPagoOAuthService().get_connection(company_id)
+    try:
+        metadata = json.loads(connection.metadata_json or "{}") if connection else {}
+    except (TypeError, ValueError):
+        metadata = {}
+    point_config = metadata.get("point") if isinstance(metadata.get("point"), dict) else {}
+    terminal_bindings = point_config.get("terminal_bindings") if isinstance(point_config.get("terminal_bindings"), dict) else {}
+    return render_template(
+        "mercadopago_point/terminals.html",
+        terminals=terminals_pdv,
+        branches=branches,
+        registers=registers,
+        terminal_bindings=terminal_bindings,
+    )
 
+
+@bp.post("/terminals/select")
+@tenant_required
+@company_admin_required
+def select_terminal():
+    import json
+    from app import Branch, CashRegister, MercadoPagoConnection, db
+    from services.mercadopago_oauth_service import MercadoPagoOAuthService
+    from services.mercadopago_point_service import MercadoPagoPointService
+
+    company_id = int(_company_id())
+    terminal_id = str(request.form.get("terminal_id") or "").strip()
+    branch_id = request.form.get("branch_id", type=int)
+    register_id = request.form.get("cash_register_id", type=int)
+    if not terminal_id or not branch_id:
+        abort(400, description="Seleccioná una terminal y una sucursal.")
+    branch = Branch.query.filter_by(id=branch_id, company_id=company_id, active=True).first()
+    if branch is None:
+        abort(403, description="La sucursal no pertenece a esta empresa.")
+    register = None
+    if register_id:
+        register = CashRegister.query.filter_by(
+            id=register_id,
+            company_id=company_id,
+            branch_id=branch_id,
+            active=True,
+        ).first()
+        if register is None:
+            abort(403, description="La caja no pertenece a la sucursal seleccionada.")
+
+    oauth = MercadoPagoOAuthService()
+    access_token = oauth.ensure_access_token(company_id=company_id)
+    response = MercadoPagoPointService().list_terminals(access_token=access_token, limit=50, offset=0)
+    rows = ((response.get("data") or {}).get("terminals") or [])
+    terminal = next(
+        (row for row in rows if isinstance(row, dict) and str(row.get("id") or "") == terminal_id),
+        None,
+    )
+    if terminal is None or str(terminal.get("operating_mode") or "").upper() != "PDV":
+        abort(400, description="La terminal no pertenece a esta cuenta o no está configurada en modo PDV.")
+
+    connection = oauth.get_connection(company_id)
+    if connection is None or connection.status != "connected":
+        abort(409, description="Conectá primero la cuenta de Mercado Pago de esta empresa.")
+    try:
+        metadata = json.loads(connection.metadata_json or "{}")
+    except (TypeError, ValueError):
+        metadata = {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    point_config = metadata.setdefault("point", {})
+    bindings = point_config.setdefault("terminal_bindings", {})
+    binding_key = f"{branch_id}:{register_id or 0}"
+    bindings[binding_key] = {
+        "terminal_id": terminal_id,
+        "store_id": str(terminal.get("store_id") or ""),
+        "pos_id": str(terminal.get("pos_id") or ""),
+        "external_pos_id": str(terminal.get("external_pos_id") or ""),
+        "branch_id": branch_id,
+        "cash_register_id": register_id or None,
+    }
+    connection.metadata_json = json.dumps(metadata, ensure_ascii=False)
+    db.session.commit()
+    flash(f"Terminal Point vinculada a {branch.name}" + (f" / {register.name}." if register else "."), "success")
+    return redirect(url_for("mercadopago_point.terminals"))
 
 
 @bp.post("/webhook")
