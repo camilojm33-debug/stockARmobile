@@ -236,7 +236,7 @@ def terminals():
 @company_admin_required
 def select_terminal():
     import json
-    from app import Branch, CashRegister, MercadoPagoConnection, db
+    from app import Branch, CashRegister, db
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
     from services.mercadopago_point_service import MercadoPagoPointService
 
