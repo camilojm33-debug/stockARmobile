@@ -174,7 +174,7 @@ class MercadoPagoPointLedgerService:
         payload["state"] = "order_created"
         payload["provider_order"] = order
         row.reference = order_id
-        if str(row.status or "").lower() not in {"approved", "refunded", "rejected", "cancelled", "expired"}:
+        if str(row.status or "").lower() not in {"approved", "refunded", "rejected", "cancelled", "expired", "action_required"}:
             row.status = "pending"
         row.payload_json = cls._canonical_json(payload)
         db.session.commit()
