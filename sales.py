@@ -2426,15 +2426,20 @@ def api_mp_qr_finalize():
             return reconciliation_attention("El pago QR tiene una caja de origen inválida.")
         if int(getattr(open_session, "id", 0) or 0) != origin_cash_session_id:
             return reconciliation_attention(
-                "Este pago QR pertenece a otra caja. Revisá el pago antes de confirmar la venta.",
+                "Este pago presencial pertenece a otra caja. Revisá el pago antes de confirmar la venta.",
                 code="cash_session_mismatch",
             )
 
-    from stockarmobile.branch_context import get_active_branch_id
+    if is_point_payment:
+        from stockarmobile.branch_context import get_active_branch_id_for_company
+        active_branch_id = get_active_branch_id_for_company(company_id)
+    else:
+        from stockarmobile.branch_context import get_active_branch_id
+        active_branch_id = get_active_branch_id()
     branch_error = _pos_qr_branch_context_error(
         snapshot,
         company_id=company_id,
-        active_branch_id=get_active_branch_id(),
+        active_branch_id=active_branch_id,
         cash_session_branch_id=getattr(open_session, "branch_id", None),
     )
     if branch_error:
