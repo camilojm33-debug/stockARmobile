@@ -6525,8 +6525,8 @@ def webhook_mercadopago():
     if str(payload.get("type") or "").lower() == "order":
         # Additive dispatch for Point Orders. Existing payment/preapproval
         # notifications continue through WebhookService unchanged.
-        from mercadopago_point import webhook as point_order_webhook
-        return point_order_webhook()
+        from mercadopago_point import process_point_order_webhook
+        return process_point_order_webhook()
 
     webhook_service = WebhookService()
     try:
