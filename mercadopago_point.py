@@ -435,10 +435,15 @@ def refund_order(payment_id):
             continue
         previous_response = previous.get("provider_response") if isinstance(previous.get("provider_response"), dict) else {}
         previous_refund_id = str(previous_response.get("id") or "")
+        try:
+            previous_count = max(0, int(previous.get("refund_count_before") or 0))
+        except (TypeError, ValueError):
+            previous_count = 0
+        new_refund_rows = refund_rows[previous_count:]
         matched = bool(previous_refund_id and any(
             str(row.get("id") or "") == previous_refund_id
             and str(row.get("status") or "").lower() == "processed"
-            for row in refund_rows
+            for row in new_refund_rows
         ))
         if previous.get("amount") == "FULL" and str(remote_order.get("status") or "").lower() == "refunded":
             matched = bool(refund_rows) and all(
@@ -450,7 +455,7 @@ def refund_order(payment_id):
                 matched = any(
                     Decimal(str(row.get("amount") or "0")).quantize(Decimal("0.01")) == previous_amount
                     and str(row.get("status") or "").lower() == "processed"
-                    for row in refund_rows
+                    for row in new_refund_rows
                 )
             except (InvalidOperation, TypeError, ValueError):
                 matched = False
@@ -476,6 +481,7 @@ def refund_order(payment_id):
         "key_hash": key_hash,
         "amount": format(requested_amount, ".2f") if requested_amount is not None else "FULL",
         "state": "processing",
+        "refund_count_before": len(refund_rows),
         "requested_at": datetime.utcnow().isoformat(),
     }
     attempts.append(attempt)
@@ -515,19 +521,35 @@ def refund_order(payment_id):
         if isinstance(item, dict)
     ]
     order_refunded = str(confirmed.get("status") or "").lower() == "refunded"
-    refunds_processed = bool(confirmed_refunds) and all(
-        str(item.get("status") or "").lower() == "processed" for item in confirmed_refunds
-    )
+    attempt_refund_count = len(refunds)
+    new_refunds = confirmed_refunds[attempt_refund_count:]
+    result_refund_id = str(result.get("id") or "")
+    requested_value = format(requested_amount, ".2f") if requested_amount is not None else "FULL"
+    refund_confirmed = bool(result_refund_id and any(
+        str(item.get("id") or "") == result_refund_id
+        and str(item.get("status") or "").lower() == "processed"
+        for item in new_refunds
+    ))
+    if not refund_confirmed and requested_amount is not None:
+        refund_confirmed = any(
+            Decimal(str(item.get("amount") or "0")).quantize(Decimal("0.01")) == requested_amount
+            and str(item.get("status") or "").lower() == "processed"
+            for item in new_refunds
+        )
+    if requested_amount is None and order_refunded:
+        refund_confirmed = bool(confirmed_refunds) and all(
+            str(item.get("status") or "").lower() == "processed" for item in confirmed_refunds
+        )
     for item in stored.get("refund_attempts", []):
         if isinstance(item, dict) and item.get("key_hash") == key_hash:
-            item["state"] = "confirmed" if (refunds_processed or (order_refunded and refunds_processed)) else "submitted"
+            item["state"] = "confirmed" if refund_confirmed else "submitted"
             item["provider_response"] = result
     stored["provider_order"] = confirmed
-    if order_refunded and refunds_processed:
+    if order_refunded and refund_confirmed:
         payment.status = "refunded"
         stored["state"] = "refunded"
     else:
-        stored["state"] = "refund_pending" if str(result.get("status") or "").lower() in {"processing", "pending"} or order_refunded else "partially_refunded"
+        stored["state"] = "partially_refunded" if refund_confirmed else "refund_pending"
     payment.payload_json = json.dumps(stored, ensure_ascii=False)
     db.session.add(PaymentHistory(
         payment_id=payment.id,
