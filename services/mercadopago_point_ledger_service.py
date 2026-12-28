@@ -154,7 +154,8 @@ class MercadoPagoPointLedgerService:
         payload["state"] = "order_created"
         payload["provider_order"] = order
         row.reference = order_id
-        row.status = "pending"
+        if str(row.status or "").lower() not in {"approved", "refunded", "rejected", "cancelled", "expired"}:
+            row.status = "pending"
         row.payload_json = cls._canonical_json(payload)
         db.session.commit()
         return row
@@ -176,7 +177,8 @@ class MercadoPagoPointLedgerService:
             payload = {}
         payload["state"] = "uncertain"
         payload["last_error_type"] = str(reason or "provider_error")[:80]
-        row.status = "uncertain"
+        if str(row.status or "").lower() not in {"approved", "refunded", "rejected", "cancelled", "expired"}:
+            row.status = "uncertain"
         row.payload_json = cls._canonical_json(payload)
         db.session.commit()
         return row
