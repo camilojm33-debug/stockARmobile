@@ -6,7 +6,7 @@ const STATIC_ASSETS = [
   '/static/assets/css/styles.css',
   '/static/assets/css/landing.css?v=20260923',
   '/static/assets/css/landing-v3.css?v=20260923',
-  '/static/assets/js/cart-manager.js?v=20261103-branch-aware-cart-scope',
+  '/static/assets/js/cart-manager.js?v=20261227-point-pdv',
   '/static/assets/js/branch-transfer-manager.js?v=20261109-branch-transfer-workspace',
   '/static/assets/js/landing.js',
   '/static/assets/js/edit-sale.js',
