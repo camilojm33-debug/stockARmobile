@@ -21,7 +21,7 @@ class FakeResponse:
 
 class FakeSession:
     def __init__(self, response=None, error=None):
-        self.response = response or FakeResponse(payload={"id": "ORD-1", "status": "created"})
+        self.response = response or FakeResponse(payload={"id": "ORD01JYH1Z1YJN4HZ8J3Q0RB3YP6D", "status": "created"})
         self.error = error
         self.calls = []
 
@@ -56,7 +56,7 @@ def test_create_order_uses_orders_api_amount_reference_and_idempotency():
         idempotency_key="point-order-sale-123",
     )
     _args, kwargs = session.calls[0]
-    assert result["id"] == "ORD-1"
+    assert result["id"] == "ORD01JYH1Z1YJN4HZ8J3Q0RB3YP6D"
     assert kwargs["headers"]["X-Idempotency-Key"] == "point-order-sale-123"
     assert kwargs["json"]["type"] == "point"
     assert kwargs["json"]["external_reference"] == "sale_123"
@@ -147,10 +147,10 @@ def test_provider_error_is_reported_without_token():
 
 
 def test_full_refund_uses_empty_body_and_idempotency_key():
-    session = FakeSession(FakeResponse(201, {"id": "ORD-1", "status": "refunded"}))
+    session = FakeSession(FakeResponse(201, {"id": "ORD01JYH1Z1YJN4HZ8J3Q0RB3YP6D", "status": "refunded"}))
     result = MercadoPagoPointService(session=session).refund_order(
         access_token="merchant-token",
-        order_id="ORD-1",
+        order_id="ORD01JYH1Z1YJN4HZ8J3Q0RB3YP6D",
         idempotency_key="point-refund-full-1",
     )
     _args, kwargs = session.calls[0]
@@ -160,10 +160,10 @@ def test_full_refund_uses_empty_body_and_idempotency_key():
 
 
 def test_partial_refund_requires_payment_transaction_id_and_sends_amount():
-    session = FakeSession(FakeResponse(201, {"id": "ORD-1", "status": "processed"}))
+    session = FakeSession(FakeResponse(201, {"id": "ORD01JYH1Z1YJN4HZ8J3Q0RB3YP6D", "status": "processed"}))
     result = MercadoPagoPointService(session=session).refund_order(
         access_token="merchant-token",
-        order_id="ORD-1",
+        order_id="ORD01JYH1Z1YJN4HZ8J3Q0RB3YP6D",
         idempotency_key="point-refund-partial-1",
         transaction_id="PAY-1",
         amount=Decimal("25.50"),
@@ -178,7 +178,7 @@ def test_partial_refund_without_transaction_id_is_rejected_before_network():
     with pytest.raises(ValueError):
         MercadoPagoPointService(session=session).refund_order(
             access_token="merchant-token",
-            order_id="ORD-1",
+            order_id="ORD01JYH1Z1YJN4HZ8J3Q0RB3YP6D",
             idempotency_key="point-refund-partial-2",
             amount="10.00",
         )
