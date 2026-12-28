@@ -11,6 +11,7 @@
   .point-terminal-meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
   .point-terminal-meta span{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:6px 10px;background:#f4f6fb;color:#5c6880;font-size:.76rem;font-weight:700}
   .point-terminal-linked{border:1px solid #ccebd9;background:#effaf3;color:#167447;border-radius:13px;padding:11px 13px;font-size:.84rem}
+  .point-terminal-card .point-mp-icon{width:48px;height:48px;flex:0 0 48px;display:grid;place-items:center;border-radius:15px;background:#eaf1ff;color:#315cf5;font-size:1.35rem}
   .point-terminal-form{background:#f8faff;border:1px solid #edf1f8;border-radius:15px;padding:16px}
   .point-terminal-empty{background:#fff9e9;border:1px solid #f5e4b8;border-radius:18px;padding:22px}
   @media(max-width:767px){.point-terminals-hero{align-items:flex-start;flex-direction:column;padding:20px}.point-terminal-card{padding:16px}}
@@ -87,9 +88,20 @@
       </div>
 
       {% if current_binding.row %}
+      {% set binding_labels = namespace(branch='Sucursal ' ~ current_binding.row.branch_id, register='Caja general') %}
+      {% for branch in branches %}
+        {% if branch.id|int == current_binding.row.branch_id|int %}
+          {% set binding_labels.branch = branch.name %}
+        {% endif %}
+      {% endfor %}
+      {% for register in registers %}
+        {% if current_binding.row.cash_register_id and register.id|int == current_binding.row.cash_register_id|int %}
+          {% set binding_labels.register = register.name %}
+        {% endif %}
+      {% endfor %}
       <div class="point-terminal-linked mb-3">
         <i class="bi bi-link-45deg me-1"></i>
-        Esta terminal ya está asignada a la configuración de sucursal {{ current_binding.row.branch_id }}{% if current_binding.row.cash_register_id %}, caja {{ current_binding.row.cash_register_id }}{% else %}, sin caja individual{% endif %}.
+        Asignada actualmente a <strong>{{ binding_labels.branch }}</strong> · <strong>{{ binding_labels.register }}</strong>.
       </div>
       {% endif %}
 
