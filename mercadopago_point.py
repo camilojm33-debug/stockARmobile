@@ -594,6 +594,8 @@ def webhook():
         stored = json.loads(payment.payload_json or "{}")
         stored["state"] = new_status
         stored["provider_order"] = order
+        if not payment.reference:
+            payment.reference = order_id
         payment.payload_json = json.dumps(stored, ensure_ascii=False)
         db.session.add(PaymentHistory(
             payment_id=payment.id,
