@@ -2116,7 +2116,7 @@ def api_mp_point_recover():
 @bp.route("/api/mp-point/cancel", methods=["POST"])
 @tenant_required
 def api_mp_point_cancel():
-    from app import Payment, db
+    from app import MercadoPagoConnection, Payment, db
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
     from services.mercadopago_point_service import MercadoPagoPointService
 
@@ -2142,8 +2142,19 @@ def api_mp_point_cancel():
     if not order_id:
         return _api_error("El intento todavía no tiene una orden conciliada.", status=409)
     try:
+        connection = MercadoPagoConnection.query.filter_by(company_id=company_id).first()
+        if connection is None or not connection.mp_user_id:
+            return _api_error("No se pudo validar la cuenta de Mercado Pago de esta empresa.", status=409)
         access_token = MercadoPagoOAuthService().ensure_access_token(company_id=company_id)
         point = MercadoPagoPointService()
+        remote_before = point.get_order(access_token=access_token, order_id=order_id)
+        if (
+            str(remote_before.get("type") or "").lower() != "point"
+            or str(remote_before.get("user_id") or "") != str(connection.mp_user_id or "")
+            or str(remote_before.get("external_reference") or "") != str(payment.external_reference or "")
+            or str(remote_before.get("status") or "").lower() not in {"created", "pending", "action_required"}
+        ):
+            return _api_error("La orden no pertenece a esta cuenta o ya no admite cancelación.", status=409)
         point.cancel_order(
             access_token=access_token,
             order_id=order_id,
