@@ -48,11 +48,22 @@ def index():
     service = MercadoPagoOAuthService()
     connection = service.get_connection(_company_id())
     ready, missing = service.oauth_config_status()
+    try:
+        metadata = json.loads(connection.metadata_json or "{}") if connection else {}
+    except (TypeError, ValueError):
+        metadata = {}
+    point_config = metadata.get("point") if isinstance(metadata.get("point"), dict) else {}
+    terminal_bindings = point_config.get("terminal_bindings") if isinstance(point_config.get("terminal_bindings"), dict) else {}
+    terminal_binding_count = sum(
+        1 for binding in terminal_bindings.values()
+        if isinstance(binding, dict) and str(binding.get("terminal_id") or "").strip()
+    )
     return render_template(
         "mercadopago_point/index.html",
         connection=service.summarize_connection(connection),
         oauth_ready=ready,
         missing_oauth_config=missing,
+        terminal_binding_count=terminal_binding_count,
     )
 
 
