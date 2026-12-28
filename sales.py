@@ -2089,6 +2089,7 @@ def api_mp_qr_status():
 
 
 @bp.route("/api/mp-qr/finalize", methods=["POST"])
+@bp.route("/api/mp-point/finalize", methods=["POST"], endpoint="api_mp_point_finalize")
 @tenant_required
 def api_mp_qr_finalize():
     _mp_qr_trace_enter("sales.api_mp_qr_finalize")
@@ -2100,7 +2101,7 @@ def api_mp_qr_finalize():
     if not draft_id:
         return jsonify({"error": "draft_id requerido"}), 400
 
-    company_id = getattr(current_user, "company_id", None)
+    company_id = int(getattr(g, "current_company_id", None) or getattr(current_user, "company_id", 0) or 0)
     payment = (
         Payment.query.filter_by(id=draft_id, company_id=company_id)
         .with_for_update()
@@ -2128,13 +2129,14 @@ def api_mp_qr_finalize():
         db.session.commit()
         return jsonify({"error": message, "code": code}), 409
 
+    is_point_payment = payment.provider == "mercadopago_point"
     if (
-        payment.provider != "mercadopago_pos"
+        payment.provider not in {"mercadopago_pos", "mercadopago_point"}
         or payment.user_id is None
         or int(payment.user_id) != int(current_user.id)
     ):
         return reconciliation_attention(
-            "El pago QR no corresponde al usuario que intenta confirmarlo."
+            "El pago presencial no corresponde al usuario que intenta confirmarlo."
         )
 
     try:
@@ -2148,9 +2150,22 @@ def api_mp_qr_finalize():
     if not isinstance(snapshot, dict):
         return reconciliation_attention("El pago aprobado no conserva un snapshot POS válido.")
 
-    external_fields = _pos_qr_reference_fields(payment.external_reference)
-    if external_fields is None:
-        return reconciliation_attention("La referencia del pago aprobado no es válida.")
+    if is_point_payment:
+        stored_point_reference = str(draft_payload.get("point_external_reference") or "")
+        if not stored_point_reference or stored_point_reference != str(payment.external_reference or ""):
+            return reconciliation_attention("La referencia externa del cobro Point no coincide con su ledger.")
+        external_fields = {
+            "draft_payment_id": str(payment.id),
+            "company_id": str(company_id),
+            "user_id": str(payment.user_id),
+            "branch_id": str(snapshot.get("branch_id") or ""),
+            "cash_session_id": str(snapshot.get("cash_session_id") or ""),
+            "cart_hash": str(snapshot.get("cart_hash") or ""),
+        }
+    else:
+        external_fields = _pos_qr_reference_fields(payment.external_reference)
+        if external_fields is None:
+            return reconciliation_attention("La referencia del pago aprobado no es válida.")
     expected_reference_fields = {
         "draft_payment_id": str(payment.id),
         "company_id": str(company_id),
@@ -2301,8 +2316,8 @@ def api_mp_qr_finalize():
             f"posqr-payment-{payment.id}" if not quote_id else ""
         ),
         "quote_id": quote_id,
-        "metodo_pago": "QR Mercado Pago",
-        "payment_method": "QR Mercado Pago",
+        "metodo_pago": "Mercado Pago Point" if is_point_payment else "QR Mercado Pago",
+        "payment_method": "Mercado Pago Point" if is_point_payment else "QR Mercado Pago",
         "monto_pago": snapshot_amount,
         "document_type": snapshot.get("document_type") or "venta",
         "requiere_comprobante": snapshot.get("requiere_comprobante"),
@@ -2359,9 +2374,10 @@ def api_mp_qr_finalize():
     sale_id = data["sale_id"]
     payment.reference = f"sale_id:{sale_id}"
     payment.payload_json = json.dumps({**draft_payload, "sale_id": sale_id}, ensure_ascii=False)
-    record_audit(action="pos_qr_finalize", entity="sale", entity_id=sale_id, detail=f"POS QR finalizado con pago {payment.payment_id or payment.preference_id}")
+    record_audit(action="pos_point_finalize" if is_point_payment else "pos_qr_finalize", entity="sale", entity_id=sale_id, detail=f"POS finalizado con pago {payment.payment_id or payment.preference_id}")
     db.session.commit()
-    _set_pos_qr_draft(None)
+    if not is_point_payment:
+        _set_pos_qr_draft(None)
     return jsonify({"sale_id": sale_id, "redirect_url": data.get("redirect_url")})
 
 
