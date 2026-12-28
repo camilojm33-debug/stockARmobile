@@ -6,7 +6,10 @@ la empresa propietaria de la operación.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
+import time
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
@@ -225,6 +228,43 @@ class MercadoPagoPointService:
             idempotency_key=idempotency_key,
         )
 
+
+    @staticmethod
+    def validate_webhook_signature(
+        *,
+        secret: str,
+        request_id: str,
+        x_signature: str,
+        data_id: str,
+        max_age_seconds: float = 300,
+        now: float | None = None,
+    ) -> bool:
+        secret = str(secret or "").strip()
+        request_id = str(request_id or "").strip()
+        data_id = str(data_id or "").strip()
+        signature = str(x_signature or "").strip()
+        if not secret or not request_id or not data_id or not signature:
+            return False
+        parts = {}
+        for part in signature.split(","):
+            if "=" in part:
+                key, value = part.split("=", 1)
+                parts[key.strip()] = value.strip()
+        timestamp = parts.get("ts")
+        supplied_digest = parts.get("v1")
+        if not timestamp or not supplied_digest:
+            return False
+        try:
+            timestamp_seconds = float(timestamp)
+            max_age = max(30.0, float(max_age_seconds))
+        except (TypeError, ValueError):
+            return False
+        current_time = time.time() if now is None else float(now)
+        if abs(current_time - timestamp_seconds) > max_age:
+            return False
+        manifest = f"id:{data_id};request-id:{request_id};ts:{timestamp};"
+        expected = hmac.new(secret.encode("utf-8"), manifest.encode("utf-8"), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(expected, supplied_digest)
 
     def refund_order(
         self,
