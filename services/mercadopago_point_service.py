@@ -284,7 +284,7 @@ class MercadoPagoPointService:
         amount: Decimal | str | int | float | None = None,
     ) -> dict[str, Any]:
         normalized = str(order_id or "").strip()
-        if not normalized or "/" in normalized:
+        if not self.ORDER_ID_RE.fullmatch(normalized):
             raise ValueError("El identificador de la orden Point no es válido.")
         payload = None
         if amount is not None:
