@@ -611,12 +611,18 @@ def webhook():
     except (TypeError, ValueError):
         stored_payment_payload = {}
     stored_order = stored_payment_payload.get("provider_order") if isinstance(stored_payment_payload.get("provider_order"), dict) else {}
+    immutable = stored_payment_payload.get("immutable") if isinstance(stored_payment_payload.get("immutable"), dict) else {}
+    expected_terminal_id = str(immutable.get("terminal_id") or "")
+    order_config = order.get("config") if isinstance(order.get("config"), dict) else {}
+    point_config = order_config.get("point") if isinstance(order_config.get("point"), dict) else {}
+    actual_terminal_id = str(point_config.get("terminal_id") or "")
     if (
         str(order.get("type") or "").lower() != "point"
         or str(order.get("id") or "") != order_id
         or str(order.get("user_id") or "") != str(connection.mp_user_id or "")
         or str(order.get("external_reference") or "") != str(payment.external_reference or "")
         or (stored_order.get("id") and str(stored_order.get("id")) != order_id)
+        or (expected_terminal_id and actual_terminal_id != expected_terminal_id)
     ):
         current_app.logger.error("Point webhook account/reference mismatch: payment_id=%s order_id=%s", payment.id, order_id)
         return jsonify({"error": "La orden no coincide con la cuenta o el cobro local."}), 409
