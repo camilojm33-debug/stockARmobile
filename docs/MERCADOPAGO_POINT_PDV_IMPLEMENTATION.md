@@ -34,7 +34,7 @@ Se reutiliza `MercadoPagoOAuthService` y `MercadoPagoConnection`; no se crea una
 - reembolsos totales/parciales;
 - validación de importes, referencias externas, terminales, order IDs, expiración e idempotencia;
 - firma HMAC de webhooks con la clave de la aplicación existente;
-- no reintenta automáticamente ante timeout ambiguo.
+- distingue rechazos determinísticos del proveedor (4xx) de resultados inciertos (timeouts/5xx); los primeros se registran como rechazados y permiten un nuevo intento, los segundos bloquean un segundo cobro hasta conciliar.
 
 ### 2. OAuth y terminales
 
