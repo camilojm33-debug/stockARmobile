@@ -13,8 +13,9 @@ La nueva integración utiliza la Orders API de Point (`POST /v1/orders`, `GET /t
 
 ## Evidencia de repositorio
 
-- `services/mercadopago_oauth_service.py`: OAuth, cifrado Fernet de access/refresh tokens, refresh y consulta de perfil.
+- `services/mercadopago_oauth_service.py`: primitivas OAuth, cifrado Fernet de access/refresh tokens, refresh y consulta de perfil.
 - `app.py`: modelo `MercadoPagoConnection`, relación única por empresa y campos de cuenta/token.
+- **Brecha encontrada:** el servicio y el modelo OAuth existían, pero no se encontró un flujo web de conexión/callback de Mercado Pago registrado en la aplicación. Esta PR incorpora las rutas de conexión, callback con state ligado a empresa/usuario, desconexión y pantalla inicial.
 - `services/mercadopago_service.py`: cliente actual de Checkout Pro, preferencias QR POS, suscripciones y consultas de pagos. No se debe extender con lógica Point que pueda mezclar contratos.
 - `sales.py`: flujo de QR POS existente, snapshot de venta, sucursal/caja y conciliación.
 - `services/webhook_service.py`: webhooks de pagos/preapproval actuales y resolución de cuenta por empresa/collector.
