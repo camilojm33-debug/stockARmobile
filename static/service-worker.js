@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stockarmobile-pwa-v28-20261224-offline-review-message';
+const CACHE_NAME = 'stockarmobile-pwa-v29-20261227-point-pdv';
 const OFFLINE_FALLBACK = '/offline.html?v=20261220-sec001-1';
 const STATIC_ASSETS = [
   OFFLINE_FALLBACK,
