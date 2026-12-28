@@ -102,7 +102,7 @@ Los eventos se deduplican con `WebhookEvent`; el pago se registra en `PaymentHis
 
 ### 7. Offline
 
-Las rutas Point de creación, finalización y cancelación están en `CHECKOUT_ONLINE_ONLY_PREFIXES` del Service Worker. No se deben encolar ni reproducir sin conexión. No se alteró la cola IndexedDB ni la identidad offline.
+Las rutas Point de creación, finalización y cancelación están en `CHECKOUT_ONLINE_ONLY_PREFIXES` del Service Worker. No se deben encolar ni reproducir sin conexión. Se versionó el cache del Service Worker a v29 y se invalidó el asset del PDV; la cola e identidad offline de IndexedDB no se modificaron. La actualización debe probarse en navegador con una cola offline preexistente antes de LIVE.
 
 ## Pruebas agregadas
 
