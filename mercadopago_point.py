@@ -5,6 +5,7 @@ Este blueprint no modifica el webhook ni el checkout de suscripciones/QR.
 """
 from __future__ import annotations
 
+import json
 import secrets
 
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, session, url_for
