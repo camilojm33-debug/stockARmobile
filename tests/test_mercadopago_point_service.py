@@ -143,3 +143,43 @@ def test_provider_error_is_reported_without_token():
     session = FakeSession(FakeResponse(401, {"message": "invalid access token"}))
     with pytest.raises(MercadoPagoPointError):
         MercadoPagoPointService(session=session).list_terminals(access_token="secret-token")
+
+
+
+def test_full_refund_uses_empty_body_and_idempotency_key():
+    session = FakeSession(FakeResponse(201, {"id": "ORD-1", "status": "refunded"}))
+    result = MercadoPagoPointService(session=session).refund_order(
+        access_token="merchant-token",
+        order_id="ORD-1",
+        idempotency_key="point-refund-full-1",
+    )
+    _args, kwargs = session.calls[0]
+    assert result["status"] == "refunded"
+    assert kwargs["json"] is None
+    assert kwargs["headers"]["X-Idempotency-Key"] == "point-refund-full-1"
+
+
+def test_partial_refund_requires_payment_transaction_id_and_sends_amount():
+    session = FakeSession(FakeResponse(201, {"id": "ORD-1", "status": "processed"}))
+    result = MercadoPagoPointService(session=session).refund_order(
+        access_token="merchant-token",
+        order_id="ORD-1",
+        idempotency_key="point-refund-partial-1",
+        transaction_id="PAY-1",
+        amount=Decimal("25.50"),
+    )
+    _args, kwargs = session.calls[0]
+    assert result["status"] == "processed"
+    assert kwargs["json"] == {"transactions": [{"id": "PAY-1", "amount": "25.50"}]}
+
+
+def test_partial_refund_without_transaction_id_is_rejected_before_network():
+    session = FakeSession()
+    with pytest.raises(ValueError):
+        MercadoPagoPointService(session=session).refund_order(
+            access_token="merchant-token",
+            order_id="ORD-1",
+            idempotency_key="point-refund-partial-2",
+            amount="10.00",
+        )
+    assert session.calls == []
