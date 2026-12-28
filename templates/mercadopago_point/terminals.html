@@ -1,87 +1,152 @@
 {% extends "base_master.html" %}
-{% block title %}Terminales Mercado Pago Point - StockArMobile<script>
-document.querySelectorAll('form[action="{{ url_for("mercadopago_point.select_terminal") }}"]').forEach((form) => {
-  const branchSelect = form.querySelector('select[name="branch_id"]');
-  const registerSelect = form.querySelector('select[name="cash_register_id"]');
-  if (!branchSelect || !registerSelect) return;
-  const filterRegisters = () => {
-    const branchId = branchSelect.value;
-    Array.from(registerSelect.options).forEach((option) => {
-      if (!option.value) return;
-      const visible = option.dataset.branch === branchId;
-      option.hidden = !visible;
-      option.disabled = !visible;
-      if (!visible && option.selected) registerSelect.value = '';
-    });
-  };
-  branchSelect.addEventListener('change', filterRegisters);
-  filterRegisters();
-});
-</script>
+{% block title %}Terminales Point · StockArMobile{% endblock %}
+{% block extra_styles %}
+<style>
+  .point-terminals-page{max-width:1240px;margin:0 auto}
+  .point-terminals-hero{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:23px 26px;border-radius:22px;background:linear-gradient(120deg,#172746,#315cf5);color:#fff;box-shadow:0 15px 35px rgba(35,61,126,.15)}
+  .point-terminals-hero h1{font-weight:800;letter-spacing:-.035em;margin:5px 0}
+  .point-terminals-hero p{color:rgba(255,255,255,.78);margin:0}
+  .point-terminal-card{border:1px solid #e8edf5;border-radius:19px;background:#fff;box-shadow:0 8px 24px rgba(24,39,75,.045);padding:21px}
+  .point-terminal-id{font-size:1.02rem;font-weight:800;color:#172746;overflow-wrap:anywhere}
+  .point-terminal-meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  .point-terminal-meta span{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:6px 10px;background:#f4f6fb;color:#5c6880;font-size:.76rem;font-weight:700}
+  .point-terminal-linked{border:1px solid #ccebd9;background:#effaf3;color:#167447;border-radius:13px;padding:11px 13px;font-size:.84rem}
+  .point-terminal-form{background:#f8faff;border:1px solid #edf1f8;border-radius:15px;padding:16px}
+  .point-terminal-empty{background:#fff9e9;border:1px solid #f5e4b8;border-radius:18px;padding:22px}
+  @media(max-width:767px){.point-terminals-hero{align-items:flex-start;flex-direction:column;padding:20px}.point-terminal-card{padding:16px}}
+</style>
 {% endblock %}
 {% block content %}
-<div class="app-shell py-4">
-  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+<div class="app-shell py-4 point-terminals-page">
+  <section class="point-terminals-hero mb-3">
     <div>
-      <h1 class="h3 mb-1">Terminales Point</h1>
-      <p class="text-muted mb-0">Vinculá cada terminal PDV a una sucursal y caja de esta empresa.</p>
+      <span class="small fw-bold text-uppercase" style="letter-spacing:.1em;color:#dce6ff">CONFIGURACIÓN DE DISPOSITIVOS</span>
+      <h1 class="h3">Tus terminales Point Smart</h1>
+      <p>Asigná cada dispositivo a una sucursal y caja para cobrar desde el POS.</p>
     </div>
-    <a class="btn btn-outline-secondary" href="{{ url_for('mercadopago_point.index') }}">Volver a Mercado Pago</a>
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn btn-light" href="{{ url_for('mercadopago_point.index') }}"><i class="bi bi-arrow-left me-1"></i>Mercado Pago</a>
+      <a class="btn btn-outline-light" href="{{ url_for('sales.new_sale') }}"><i class="bi bi-shop-window me-1"></i>Abrir POS</a>
+    </div>
+  </section>
+
+  <div class="d-flex flex-wrap gap-2 mb-3">
+    <span class="badge rounded-pill text-bg-success px-3 py-2"><i class="bi bi-check-circle me-1"></i>{{ terminals|length }} en modo PDV</span>
+    {% if terminals_other_modes %}
+    <span class="badge rounded-pill text-bg-warning px-3 py-2"><i class="bi bi-exclamation-triangle me-1"></i>{{ terminals_other_modes|length }} por configurar</span>
+    {% endif %}
   </div>
 
   {% if not terminals %}
-    <div class="alert alert-warning">No se encontraron terminales configuradas en modo PDV para esta cuenta. Revisá la asociación de sucursal/caja y el modo de operación en Mercado Pago.</div>
+    <section class="point-terminal-empty mb-3">
+      <div class="d-flex gap-3 align-items-start">
+        <i class="bi bi-credit-card-2-front fs-3 text-warning"></i>
+        <div>
+          <h2 class="h5 fw-bold">Todavía no encontramos terminales en modo PDV</h2>
+          <p class="text-muted mb-2">Verificá que el Point Smart esté asociado a la misma cuenta de Mercado Pago conectada y que su modo de operación sea PDV.</p>
+          <a class="btn btn-outline-primary btn-sm" href="{{ url_for('mercadopago_point.index') }}">Volver al estado de la cuenta</a>
+        </div>
+      </div>
+    </section>
   {% endif %}
+
   {% if terminals_other_modes %}
-    <div class="alert alert-info">
-      <strong>Terminales fuera del modo PDV:</strong>
+    <div class="alert alert-warning border-0 shadow-sm">
+      <div class="fw-bold mb-1"><i class="bi bi-arrow-repeat me-1"></i>Hay terminales fuera del modo PDV</div>
       {% for terminal in terminals_other_modes %}
-        <span class="d-inline-block me-2">{{ terminal.id }} ({{ terminal.operating_mode or 'sin modo' }})</span>
+        <div class="small">{{ terminal.id }} · Modo actual: {{ terminal.operating_mode or 'No informado' }}</div>
       {% endfor %}
-      Para cobrar desde StockArMobile, configurá esas terminales en modo PDV desde Mercado Pago.
+      <div class="small mt-2">Configurá esos dispositivos en modo PDV desde Mercado Pago para que puedan recibir órdenes enviadas por StockArMobile.</div>
     </div>
   {% endif %}
 
   {% for terminal in terminals %}
-    <div class="card shadow-sm border-0 mb-3">
-      <div class="card-body p-3 p-md-4">
-        <div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
+    {% set current_binding = namespace(row=None, key=None) %}
+    {% for key, binding in terminal_bindings.items() %}
+      {% if binding is mapping and binding.terminal_id|string == terminal.id|string %}
+        {% set current_binding.row = binding %}
+        {% set current_binding.key = key %}
+      {% endif %}
+    {% endfor %}
+    <section class="point-terminal-card mb-3">
+      <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+        <div class="d-flex align-items-start gap-3">
+          <span class="point-mp-icon"><i class="bi bi-credit-card-2-front"></i></span>
           <div>
-            <h2 class="h5 mb-1">{{ terminal.id }}</h2>
-            <div class="small text-muted">Sucursal MP: {{ terminal.store_id or '—' }} · Caja MP: {{ terminal.pos_id or '—' }}</div>
+            <div class="point-terminal-id">{{ terminal.id }}</div>
+            <div class="point-terminal-meta">
+              <span><i class="bi bi-shop"></i>Sucursal MP: {{ terminal.store_id or '—' }}</span>
+              <span><i class="bi bi-grid-3x3-gap"></i>Caja MP: {{ terminal.pos_id or '—' }}</span>
+              <span><i class="bi bi-check-circle-fill text-success"></i>Modo PDV</span>
+            </div>
           </div>
-          <span class="badge text-bg-success align-self-start">Modo PDV</span>
         </div>
-        <form method="post" action="{{ url_for('mercadopago_point.select_terminal') }}" class="row g-3 align-items-end">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="hidden" name="terminal_id" value="{{ terminal.id }}">
-          <div class="col-12 col-md-5">
-            <label class="form-label" for="branch-{{ loop.index }}">Sucursal StockArMobile</label>
-            <select class="form-select" id="branch-{{ loop.index }}" name="branch_id" required>
-              {% for branch in branches %}
-                <option value="{{ branch.id }}">{{ branch.name }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="col-12 col-md-5">
-            <label class="form-label" for="register-{{ loop.index }}">Caja StockArMobile</label>
-            <select class="form-select" id="register-{{ loop.index }}" name="cash_register_id">
-              <option value="">Caja sin registro individual</option>
-              {% for register in registers %}
-                <option value="{{ register.id }}" data-branch="{{ register.branch_id }}">{{ register.name }} — sucursal {{ register.branch_id }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="col-12 col-md-2">
-            <button class="btn btn-primary w-100" type="submit">Vincular</button>
-          </div>
-        </form>
+        <span class="badge {{ 'text-bg-success' if current_binding.row else 'text-bg-secondary' }} rounded-pill px-3 py-2">
+          {{ 'Vinculada a StockArMobile' if current_binding.row else 'Pendiente de asignación' }}
+        </span>
       </div>
-    </div>
+
+      {% if current_binding.row %}
+      <div class="point-terminal-linked mb-3">
+        <i class="bi bi-link-45deg me-1"></i>
+        Esta terminal ya está asignada a la configuración de sucursal {{ current_binding.row.branch_id }}{% if current_binding.row.cash_register_id %}, caja {{ current_binding.row.cash_register_id }}{% else %}, sin caja individual{% endif %}.
+      </div>
+      {% endif %}
+
+      <form method="post" action="{{ url_for('mercadopago_point.select_terminal') }}" class="point-terminal-form row g-3 align-items-end">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="terminal_id" value="{{ terminal.id }}">
+        <div class="col-12 col-lg-5">
+          <label class="form-label fw-semibold" for="branch-{{ loop.index }}">Sucursal de StockArMobile</label>
+          <select class="form-select" id="branch-{{ loop.index }}" name="branch_id" required>
+            {% for branch in branches %}
+              <option value="{{ branch.id }}" {% if current_binding.row and current_binding.row.branch_id|int == branch.id|int %}selected{% elif not current_binding.row and loop.first %}selected{% endif %}>{{ branch.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-12 col-lg-5">
+          <label class="form-label fw-semibold" for="register-{{ loop.index }}">Caja de StockArMobile</label>
+          <select class="form-select" id="register-{{ loop.index }}" name="cash_register_id">
+            <option value="" {% if not current_binding.row or not current_binding.row.cash_register_id %}selected{% endif %}>Caja general de la sucursal</option>
+            {% for register in registers %}
+              <option value="{{ register.id }}" data-branch="{{ register.branch_id }}" {% if current_binding.row and current_binding.row.cash_register_id|int == register.id|int %}selected{% endif %}>{{ register.name }}</option>
+            {% endfor %}
+          </select>
+          <div class="form-text">Solo se muestran cajas de la sucursal seleccionada.</div>
+        </div>
+        <div class="col-12 col-lg-2">
+          <button class="btn btn-primary w-100" type="submit"><i class="bi bi-link-45deg me-1"></i>{{ 'Actualizar vínculo' if current_binding.row else 'Vincular terminal' }}</button>
+        </div>
+      </form>
+    </section>
   {% endfor %}
 
-  <div class="alert alert-info mt-4">
-    Una terminal solo se puede asignar a una caja física. StockArMobile guardará la relación dentro de la conexión de esta empresa y la validará antes de enviar cada cobro.
-  </div>
+  <aside class="point-info mt-4">
+    <i class="bi bi-shield-check"></i>
+    <div><strong>Asignación segura por empresa</strong>Cada Point Smart solo puede vincularse a una caja física. Antes de cada cobro, StockArMobile valida la empresa, la sucursal, la caja y la terminal autorizada.</div>
+  </aside>
 </div>
+{% endblock %}
+{% block extra_scripts_inline %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('form[action="{{ url_for("mercadopago_point.select_terminal") }}"]').forEach((form) => {
+    const branchSelect = form.querySelector('select[name="branch_id"]');
+    const registerSelect = form.querySelector('select[name="cash_register_id"]');
+    if (!branchSelect || !registerSelect) return;
+    const filterRegisters = () => {
+      const branchId = branchSelect.value;
+      Array.from(registerSelect.options).forEach((option) => {
+        if (!option.value) return;
+        const visible = option.dataset.branch === branchId;
+        option.hidden = !visible;
+        option.disabled = !visible;
+        if (!visible && option.selected) registerSelect.value = '';
+      });
+    };
+    branchSelect.addEventListener('change', filterRegisters);
+    filterRegisters();
+  });
+});
+</script>
 {% endblock %}
