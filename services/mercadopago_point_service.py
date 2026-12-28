@@ -63,6 +63,10 @@ class MercadoPagoPointService:
             raise ValueError("La expiración de la orden Point no es válida.") from None
         if not cls.MIN_EXPIRATION_SECONDS <= seconds <= cls.MAX_EXPIRATION_SECONDS:
             raise ValueError("La orden Point debe vencer entre 30 segundos y 3 horas.")
+        if seconds % 3600 == 0:
+            return f"PT{seconds // 3600}H"
+        if seconds % 60 == 0:
+            return f"PT{seconds // 60}M"
         return f"PT{seconds}S"
 
     def _request(
@@ -221,7 +225,7 @@ class MercadoPagoPointService:
         idempotency_key: str,
     ) -> dict[str, Any]:
         normalized = str(order_id or "").strip()
-        if not normalized or "/" in normalized:
+        if not self.ORDER_ID_RE.fullmatch(normalized):
             raise ValueError("El identificador de la orden Point no es válido.")
         return self._request(
             "POST",
