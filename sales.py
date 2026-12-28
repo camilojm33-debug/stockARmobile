@@ -1929,8 +1929,6 @@ def api_mp_point_create():
         cash_register_id = getattr(open_session, "cash_register_id", None)
         binding_key = f"{int(branch_id or 0)}:{int(cash_register_id or 0)}"
         terminal_binding = terminal_bindings.get(binding_key)
-        if terminal_binding is None and cash_register_id:
-            terminal_binding = terminal_bindings.get(f"{int(branch_id or 0)}:0")
         if not isinstance(terminal_binding, dict):
             return _api_error("No hay una terminal Point vinculada a la sucursal y caja abiertas. Configurala en Administración → Mercado Pago Point.", status=409)
         terminal_id = str(terminal_binding.get("terminal_id") or "").strip()
