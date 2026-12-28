@@ -2073,6 +2073,94 @@ def api_mp_point_status():
     })
 
 
+@bp.route("/api/mp-point/recover", methods=["GET"])
+@tenant_required
+def api_mp_point_recover():
+    from app import Payment
+    from services.mercadopago_point_ledger_service import MercadoPagoPointLedgerService
+
+    company_id = int(getattr(g, "current_company_id", None) or getattr(current_user, "company_id", 0) or 0)
+    idempotency_key = str(request.args.get("idempotency_key") or "").strip()
+    if not idempotency_key:
+        return jsonify({"error": "idempotency_key requerido"}), 400
+    try:
+        payment = MercadoPagoPointLedgerService.lookup(
+            company_id=company_id,
+            user_id=int(current_user.id),
+            idempotency_key=idempotency_key,
+        )
+    except ValueError as exc:
+        return _api_error(str(exc), status=400)
+    if payment is None:
+        return jsonify({"found": False}), 200
+    try:
+        stored = json.loads(payment.payload_json or "{}")
+    except (TypeError, ValueError):
+        stored = {}
+    order = stored.get("provider_order") if isinstance(stored.get("provider_order"), dict) else {}
+    return jsonify({
+        "found": True,
+        "payment_id": payment.id,
+        "status": str(payment.status or "pending").lower(),
+        "order_id": str(order.get("id") or payment.reference or ""),
+        "amount": float(payment.amount or 0),
+        "currency": payment.currency or "ARS",
+        "status_url": url_for("sales.api_mp_point_status", draft_id=payment.id),
+        "finalize_url": url_for("sales.api_mp_point_finalize", draft_id=payment.id),
+    })
+
+
+@bp.route("/api/mp-point/cancel", methods=["POST"])
+@tenant_required
+def api_mp_point_cancel():
+    from app import Payment, db
+    from services.mercadopago_oauth_service import MercadoPagoOAuthService
+    from services.mercadopago_point_service import MercadoPagoPointService
+
+    payload = request.get_json(silent=True) or {}
+    company_id = int(getattr(g, "current_company_id", None) or getattr(current_user, "company_id", 0) or 0)
+    payment_id = int(payload.get("payment_id") or 0)
+    if not payment_id:
+        return _api_error("payment_id requerido", status=400)
+    payment = Payment.query.filter_by(
+        id=payment_id,
+        company_id=company_id,
+        user_id=int(current_user.id),
+        provider="mercadopago_point",
+    ).with_for_update().first_or_404()
+    if str(payment.status or "").lower() not in {"pending", "action_required"}:
+        return _api_error("Solo se pueden cancelar cobros Point todavía no pagados.", status=409)
+    try:
+        stored = json.loads(payment.payload_json or "{}")
+    except (TypeError, ValueError):
+        stored = {}
+    order = stored.get("provider_order") if isinstance(stored.get("provider_order"), dict) else {}
+    order_id = str(order.get("id") or payment.reference or "").strip()
+    if not order_id:
+        return _api_error("El intento todavía no tiene una orden conciliada.", status=409)
+    try:
+        access_token = MercadoPagoOAuthService().ensure_access_token(company_id=company_id)
+        point = MercadoPagoPointService()
+        point.cancel_order(
+            access_token=access_token,
+            order_id=order_id,
+            idempotency_key=f"point-cancel-{payment.id}",
+        )
+        confirmed = point.get_order(access_token=access_token, order_id=order_id)
+        if str(confirmed.get("status") or "").lower() != "canceled":
+            return _api_error("Mercado Pago todavía no confirmó la cancelación.", status=409)
+        payment.status = "cancelled"
+        stored["state"] = "cancelled"
+        stored["provider_order"] = confirmed
+        payment.payload_json = json.dumps(stored, ensure_ascii=False)
+        db.session.commit()
+        return jsonify({"success": True, "status": "cancelled", "payment_id": payment.id})
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Point POS cancellation failed: payment_id=%s company_id=%s", payment.id, company_id)
+        return _api_error("No se pudo confirmar la cancelación del cobro Point.", status=502)
+
+
 @bp.route("/api/mp-qr/status", methods=["GET"])
 @tenant_required
 def api_mp_qr_status():
