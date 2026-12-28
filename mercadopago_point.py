@@ -105,6 +105,11 @@ def callback():
         existing_connection = MercadoPagoConnection.query.filter_by(company_id=int(_company_id())).first()
         previous_seller_id = str(getattr(existing_connection, "mp_user_id", "") or "")
         new_seller_id = str(profile.get("id") or "")
+        try:
+            previous_metadata = json.loads(existing_connection.metadata_json or "{}") if existing_connection else {}
+        except (TypeError, ValueError):
+            previous_metadata = {}
+        previous_point_settings = previous_metadata.get("point") if isinstance(previous_metadata, dict) else None
         if previous_seller_id and new_seller_id and previous_seller_id != new_seller_id:
             from datetime import datetime, timedelta
             recent_cutoff = datetime.utcnow() - timedelta(days=90)
@@ -117,6 +122,16 @@ def callback():
             if protected_orders:
                 raise RuntimeError("No se puede cambiar la cuenta Point mientras existan órdenes pendientes o pagos dentro del período de reembolso.")
         service.save_connection(company_id=int(_company_id()), token_payload=token_payload, profile=profile)
+        refreshed_connection = service.get_connection(int(_company_id()))
+        if previous_seller_id and previous_seller_id == new_seller_id and isinstance(previous_point_settings, dict) and refreshed_connection is not None:
+            try:
+                refreshed_metadata = json.loads(refreshed_connection.metadata_json or "{}")
+            except (TypeError, ValueError):
+                refreshed_metadata = {}
+            if not isinstance(refreshed_metadata, dict):
+                refreshed_metadata = {}
+            refreshed_metadata["point"] = previous_point_settings
+            refreshed_connection.metadata_json = json.dumps(refreshed_metadata, ensure_ascii=False)
         db.session.commit()
     except Exception:
         db.session.rollback()
