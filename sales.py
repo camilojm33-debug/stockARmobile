@@ -1998,6 +1998,44 @@ def api_mp_point_create():
                     company_id=company_id,
                     order=order,
                 )
+            except (MercadoPagoPointError, ValueError) as exc:
+                if isinstance(exc, MercadoPagoPointError) and exc.uncertain:
+                    MercadoPagoPointLedgerService.mark_uncertain(
+                        payment_id=payment.payment_id,
+                        company_id=company_id,
+                        reason=type(exc).__name__,
+                    )
+                    current_app.logger.exception(
+                        "Point order creation uncertain: payment_id=%s company_id=%s",
+                        payment.id,
+                        company_id,
+                    )
+                    return jsonify({
+                        "success": False,
+                        "status": "uncertain",
+                        "payment_id": payment.id,
+                        "status_url": url_for("sales.api_mp_point_status", draft_id=payment.id),
+                        "finalize_url": url_for("sales.api_mp_point_finalize", draft_id=payment.id),
+                        "message": "Mercado Pago no confirmó la respuesta. No vuelvas a enviar el cobro; primero se debe conciliar.",
+                    }), 502
+                payment.status = "rejected"
+                stored_payload["state"] = "rejected"
+                stored_payload["provider_error_status"] = getattr(exc, "status_code", None)
+                stored_payload["provider_error_type"] = type(exc).__name__
+                payment.payload_json = json.dumps(stored_payload, ensure_ascii=False)
+                db.session.commit()
+                current_app.logger.warning(
+                    "Point order rejected before creation: payment_id=%s company_id=%s error_type=%s",
+                    payment.id,
+                    company_id,
+                    type(exc).__name__,
+                )
+                return jsonify({
+                    "success": False,
+                    "status": "rejected",
+                    "payment_id": payment.id,
+                    "message": str(exc)[:240],
+                }), 422
             except Exception as exc:
                 MercadoPagoPointLedgerService.mark_uncertain(
                     payment_id=payment.payment_id,
