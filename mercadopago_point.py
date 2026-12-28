@@ -691,7 +691,7 @@ def webhook():
 
     updated_at = str(order.get("last_updated_date") or payload.get("date_created") or "")
     event_key = "mp_point_order_" + hashlib.sha256(
-        f"{order_id}:{order_status}:{updated_at}".encode("utf-8")
+        f"{payment.company_id}:{order_id}:{order_status}:{updated_at}".encode("utf-8")
     ).hexdigest()
     if WebhookEvent.query.filter_by(event_key=event_key).first():
         return jsonify({"received": True, "duplicate": True}), 200
