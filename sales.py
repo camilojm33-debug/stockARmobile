@@ -2148,10 +2148,14 @@ def api_mp_point_cancel():
         access_token = MercadoPagoOAuthService().ensure_access_token(company_id=company_id)
         point = MercadoPagoPointService()
         remote_before = point.get_order(access_token=access_token, order_id=order_id)
+        immutable = stored.get("immutable") if isinstance(stored.get("immutable"), dict) else {}
+        remote_config = remote_before.get("config") if isinstance(remote_before.get("config"), dict) else {}
+        remote_point_config = remote_config.get("point") if isinstance(remote_config.get("point"), dict) else {}
         if (
             str(remote_before.get("type") or "").lower() != "point"
             or str(remote_before.get("user_id") or "") != str(connection.mp_user_id or "")
             or str(remote_before.get("external_reference") or "") != str(payment.external_reference or "")
+            or (immutable.get("terminal_id") and str(remote_point_config.get("terminal_id") or "") != str(immutable.get("terminal_id")))
             or str(remote_before.get("status") or "").lower() not in {"created", "pending", "action_required"}
         ):
             return _api_error("La orden no pertenece a esta cuenta o ya no admite cancelación.", status=409)
