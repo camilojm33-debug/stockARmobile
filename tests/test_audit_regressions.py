@@ -302,6 +302,12 @@ def test_legacy_queued_pos_checkouts_are_never_replayed_automatically():
 
     assert "'/ventas/api/mp-qr/create'" in online_only
     assert "'/ventas/api/mp-qr/finalize'" in online_only
+    assert "'/ventas/api/mp-point/create'" in online_only
+    assert "'/ventas/api/mp-point/finalize'" in online_only
+    assert "'/ventas/api/mp-point/cancel'" in online_only
+    assert "'/ventas/api/mp-point/create'" not in syncable
+    assert "'/ventas/api/mp-point/finalize'" not in syncable
+    assert "'/ventas/api/mp-point/cancel'" not in syncable
     assert "'/ventas/api/mp-qr/create'" not in syncable
     assert "'/ventas/api/mp-qr/finalize'" not in syncable
     quarantine = sync.index("if (!canReplayClientCreation(item) || !item.retryVerified)")
