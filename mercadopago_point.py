@@ -199,7 +199,7 @@ def terminals():
 
     data = response.get("data") if isinstance(response.get("data"), dict) else {}
     rows = data.get("terminals") if isinstance(data.get("terminals"), list) else []
-    terminals_pdv = [
+    terminal_rows = [
         {
             "id": str(row.get("id") or ""),
             "pos_id": str(row.get("pos_id") or ""),
@@ -208,8 +208,10 @@ def terminals():
             "operating_mode": str(row.get("operating_mode") or "").upper(),
         }
         for row in rows
-        if isinstance(row, dict) and str(row.get("operating_mode") or "").upper() == "PDV"
+        if isinstance(row, dict)
     ]
+    terminals_pdv = [row for row in terminal_rows if row["operating_mode"] == "PDV"]
+    terminals_other_modes = [row for row in terminal_rows if row["operating_mode"] != "PDV"]
     branches = Branch.query.filter_by(company_id=company_id, active=True).order_by(Branch.name.asc()).all()
     registers = CashRegister.query.filter_by(company_id=company_id, active=True).order_by(CashRegister.name.asc()).all()
     connection = MercadoPagoOAuthService().get_connection(company_id)
@@ -222,6 +224,7 @@ def terminals():
     return render_template(
         "mercadopago_point/terminals.html",
         terminals=terminals_pdv,
+        terminals_other_modes=terminals_other_modes,
         branches=branches,
         registers=registers,
         terminal_bindings=terminal_bindings,
