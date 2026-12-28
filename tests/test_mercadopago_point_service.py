@@ -203,3 +203,43 @@ def test_list_all_terminals_collects_all_pages():
     result = MercadoPagoPointService(session=session).list_all_terminals(access_token="token")
     assert [row["id"] for row in result["data"]["terminals"]] == ["T1", "T2"]
     assert [call[1]["params"]["offset"] for call in session.calls] == [0, 1]
+
+
+
+def test_point_webhook_signature_validates_manifest_and_timestamp():
+    import hashlib
+    import hmac
+
+    secret = "point-webhook-secret"
+    request_id = "request-123"
+    data_id = "ORD-POINT-1"
+    timestamp = "1700000000"
+    manifest = f"id:{data_id};request-id:{request_id};ts:{timestamp};"
+    digest = hmac.new(secret.encode(), manifest.encode(), hashlib.sha256).hexdigest()
+    signature = f"ts={timestamp},v1={digest}"
+    assert MercadoPagoPointService.validate_webhook_signature(
+        secret=secret,
+        request_id=request_id,
+        x_signature=signature,
+        data_id=data_id,
+        now=1700000000,
+    )
+
+
+def test_point_webhook_signature_rejects_stale_or_missing_secret():
+    signature = "ts=1700000000,v1=invalid"
+    assert not MercadoPagoPointService.validate_webhook_signature(
+        secret="point-webhook-secret",
+        request_id="request-123",
+        x_signature=signature,
+        data_id="ORD-POINT-1",
+        now=1700001000,
+        max_age_seconds=300,
+    )
+    assert not MercadoPagoPointService.validate_webhook_signature(
+        secret="",
+        request_id="request-123",
+        x_signature=signature,
+        data_id="ORD-POINT-1",
+        now=1700000000,
+    )
