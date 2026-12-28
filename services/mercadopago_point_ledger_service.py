@@ -34,6 +34,21 @@ class MercadoPagoPointLedgerService:
         return f"point_req_{digest}", f"point_{digest[:48]}", hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
     @classmethod
+    def lookup(cls, *, company_id: int, user_id: int, idempotency_key: str):
+        from app import Payment
+
+        local_payment_id, _external_reference, _key_hash = cls._identity(
+            company_id=company_id,
+            idempotency_key=idempotency_key,
+        )
+        return Payment.query.filter_by(
+            payment_id=local_payment_id,
+            company_id=int(company_id),
+            user_id=int(user_id),
+            provider=cls.PROVIDER,
+        ).first()
+
+    @classmethod
     def reserve(
         cls,
         *,
