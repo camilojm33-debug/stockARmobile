@@ -1721,8 +1721,9 @@ function resetMpPointPanel(message, totalOverride, options = {}) {
 }
 
 function updateMpPointPanel(message, totalOverride) {
-  const status = String(mpPointDraftState.status || (mpPointDraftState.approved ? 'approved' : 'pending')).toLowerCase();
+  const status = String(mpPointDraftState.status || (mpPointDraftState.approved ? 'approved' : 'idle')).toLowerCase();
   const labels = {
+    idle: ['Sin iniciar', 'secondary', 'La terminal asignada a la sucursal y caja activa recibirá el importe automáticamente.'],
     approved: ['Pago aprobado', 'success', 'Pago confirmado por Mercado Pago. Podés finalizar la venta.'],
     pending: ['Esperando pago', 'warning', 'La terminal recibió el cobro. Esperando que el cliente pague.'],
     processing: ['Enviando a terminal', 'info', 'Mercado Pago está procesando la orden.'],
@@ -1856,7 +1857,12 @@ async function processMercadoPagoPointCheckout() {
     updateMpPointPanel(error.message || 'No se pudo iniciar el cobro Point.', total.total);
     showNotification(error.message || 'No se pudo iniciar el cobro Point.', 'danger');
   } finally {
-    if (checkoutProcessButton && !mpPointDraftState.approved && !mpPointDraftState.uncertain) {
+    if (
+      checkoutProcessButton
+      && !mpPointDraftState.approved
+      && !mpPointDraftState.uncertain
+      && !['pending', 'processing', 'action_required'].includes(String(mpPointDraftState.status || '').toLowerCase())
+    ) {
       checkoutProcessButton.disabled = false;
       checkoutProcessButton.textContent = 'Procesar venta';
     }
