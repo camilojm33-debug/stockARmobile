@@ -404,15 +404,49 @@ def refund_order(payment_id):
     remaining = original_amount - refunded_amount
     if remaining <= 0:
         abort(409, description="La orden ya fue reembolsada completamente.")
-    if requested_amount is not None and (not requested_amount.is_finite() or requested_amount <= 0 or requested_amount > remaining):
-        abort(400, description="El importe parcial debe ser mayor que cero y no superar el saldo reembolsable.")
+
+    # An earlier timeout/submission must be reconciled before another refund.
+    refund_rows = [item for item in refunds if isinstance(item, dict)]
+    for previous in attempts:
+        if not isinstance(previous, dict) or previous.get("state") not in {"processing", "uncertain", "submitted"}:
+            continue
+        previous_response = previous.get("provider_response") if isinstance(previous.get("provider_response"), dict) else {}
+        previous_refund_id = str(previous_response.get("id") or "")
+        matched = bool(previous_refund_id and any(str(row.get("id") or "") == previous_refund_id for row in refund_rows))
+        if previous.get("amount") == "FULL" and str(remote_order.get("status") or "").lower() == "refunded":
+            matched = True
+        if not matched and previous.get("amount") not in (None, "FULL"):
+            try:
+                previous_amount = Decimal(str(previous.get("amount"))).quantize(Decimal("0.01"))
+                matched = any(
+                    Decimal(str(row.get("amount") or "0")).quantize(Decimal("0.01")) == previous_amount
+                    for row in refund_rows
+                )
+            except (InvalidOperation, TypeError, ValueError):
+                matched = False
+        if matched:
+            previous["state"] = "confirmed"
+        else:
+            abort(409, description="Hay un reembolso anterior pendiente de conciliación. No se iniciará otro.")
+
+    if requested_amount is not None and (
+        not requested_amount.is_finite()
+        or requested_amount <= 0
+        or requested_amount > remaining
+        or requested_amount >= original_amount
+    ):
+        abort(400, description="El importe parcial debe ser mayor que cero, menor que el importe original y no superar el saldo reembolsable.")
     if requested_amount is None and refunded_amount > 0:
         abort(409, description="La orden ya tiene reembolsos parciales. Indicá el importe restante para completar la devolución.")
+    from datetime import datetime, timedelta
+    if payment.created_at and payment.created_at < datetime.utcnow() - timedelta(days=90):
+        abort(409, description="El plazo de reembolso de Mercado Pago puede haber vencido (90 días).")
 
     attempt = {
         "key_hash": key_hash,
         "amount": format(requested_amount, ".2f") if requested_amount is not None else "FULL",
         "state": "processing",
+        "requested_at": datetime.utcnow().isoformat(),
     }
     attempts.append(attempt)
     stored["refund_attempts"] = attempts
