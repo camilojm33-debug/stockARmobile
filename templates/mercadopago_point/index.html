@@ -1,55 +1,120 @@
 {% extends "base_master.html" %}
-{% block title %}Mercado Pago Point - StockArMobile{% endblock %}
+{% block title %}Mercado Pago Point · StockArMobile{% endblock %}
+{% block extra_styles %}
+<style>
+  .point-page{--point-ink:#15223b;--point-muted:#68758c;--point-blue:#315cf5;max-width:1240px;margin:0 auto}
+  .point-hero{position:relative;overflow:hidden;border-radius:26px;padding:clamp(24px,4vw,42px);color:#fff;background:linear-gradient(125deg,#14223f 0%,#263e78 56%,#315cf5 100%);box-shadow:0 18px 45px rgba(25,49,103,.18)}
+  .point-hero:after{content:"";position:absolute;width:320px;height:320px;right:-95px;top:-145px;border:1px solid rgba(255,255,255,.18);border-radius:50%;box-shadow:0 0 0 32px rgba(255,255,255,.045),0 0 0 68px rgba(255,255,255,.035)}
+  .point-hero>*{position:relative;z-index:1}
+  .point-kicker{display:inline-flex;align-items:center;gap:8px;padding:7px 11px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:rgba(255,255,255,.10);font-size:.75rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+  .point-hero h1{font-size:clamp(1.8rem,3.5vw,2.65rem);font-weight:800;letter-spacing:-.04em;margin:16px 0 8px}
+  .point-hero p{max-width:650px;color:rgba(255,255,255,.8);margin:0}
+  .point-hero-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:23px}
+  .point-hero .btn-light{font-weight:700}
+  .point-hero .btn-outline-light{border-color:rgba(255,255,255,.48)}
+  .point-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:18px 0}
+  .point-step,.point-account,.point-info{background:#fff;border:1px solid #e8edf5;border-radius:19px;box-shadow:0 8px 24px rgba(24,39,75,.045)}
+  .point-step{padding:17px;display:flex;align-items:center;gap:13px}
+  .point-step-icon{width:42px;height:42px;flex:0 0 42px;border-radius:14px;display:grid;place-items:center;background:#eef2ff;color:#315cf5;font-size:1.15rem}
+  .point-step.is-done .point-step-icon{background:#e8f8ef;color:#16834e}
+  .point-step small{display:block;color:#7b879b;font-size:.7rem;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
+  .point-step strong{display:block;color:var(--point-ink);font-size:.91rem;margin-top:2px}
+  .point-account{padding:clamp(18px,3vw,28px)}
+  .point-section-label{color:#77839a;font-size:.72rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase}
+  .point-account-title{display:flex;align-items:center;gap:14px}
+  .point-mp-icon{width:52px;height:52px;display:grid;place-items:center;border-radius:17px;background:#eaf1ff;color:#315cf5;font-size:1.55rem}
+  .point-account h2{font-size:1.2rem;font-weight:800;color:var(--point-ink);margin:0}
+  .point-account p{color:var(--point-muted);margin:.35rem 0 0}
+  .point-status{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border-radius:999px;font-size:.77rem;font-weight:800}
+  .point-status.is-connected{background:#e9f8ef;color:#167c4a}
+  .point-status.is-off{background:#fff5df;color:#946200}
+  .point-account-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:22px 0}
+  .point-metric{background:#f7f9fd;border:1px solid #edf1f7;border-radius:14px;padding:14px}
+  .point-metric small{display:block;color:#7c8799;font-size:.73rem;font-weight:700}
+  .point-metric strong{display:block;color:var(--point-ink);font-size:1rem;margin-top:4px;overflow-wrap:anywhere}
+  .point-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+  .point-info{padding:17px 19px;display:flex;gap:13px;align-items:flex-start;color:#42516a}
+  .point-info i{font-size:1.2rem;color:#315cf5;margin-top:1px}
+  .point-info strong{display:block;color:var(--point-ink);margin-bottom:3px}
+  @media(max-width:767px){.point-steps{grid-template-columns:1fr}.point-account-grid{grid-template-columns:1fr}.point-hero{border-radius:20px}.point-step{padding:14px}}
+</style>
+{% endblock %}
 {% block content %}
-<div class="app-shell py-4">
-  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
-    <div>
-      <h1 class="h3 mb-1">Mercado Pago Point</h1>
-      <p class="text-muted mb-0">Conectá la cuenta de tu comercio y consultá las terminales configuradas en modo PDV.</p>
+<div class="app-shell py-4 point-page">
+  <section class="point-hero mb-3">
+    <span class="point-kicker"><i class="bi bi-reception-4"></i> Cobros presenciales integrados</span>
+    <h1>Mercado Pago Point</h1>
+    <p>Conectá la cuenta de tu comercio, asigná el Point Smart a una sucursal y caja y cobrá desde el mismo POS de StockArMobile.</p>
+    <div class="point-hero-actions">
+      <a class="btn btn-light" href="{{ url_for('sales.new_sale') }}"><i class="bi bi-shop-window me-1"></i>Ir al punto de venta</a>
+      <a class="btn btn-outline-light" href="{{ url_for('company_billing.company_settings', panel='mercado-pago') }}"><i class="bi bi-arrow-left me-1"></i>Volver a Mi Empresa</a>
     </div>
-    <a class="btn btn-outline-secondary" href="{{ url_for('sales.new_sale') }}">Volver al PDV</a>
-  </div>
+  </section>
 
   {% if not oauth_ready %}
-  <div class="alert alert-warning">
-    La conexión OAuth todavía no está configurada. Faltan variables de aplicación: {{ missing_oauth_config|join(', ') }}.
-    No se muestran ni se modifican secretos desde esta pantalla.
+  <div class="alert alert-warning border-0 shadow-sm">
+    <div class="fw-bold mb-1"><i class="bi bi-shield-exclamation me-1"></i>Configuración de conexión incompleta</div>
+    Faltan variables de aplicación: {{ missing_oauth_config|join(', ') }}. No se muestran ni se modifican secretos desde esta pantalla.
   </div>
   {% endif %}
 
-  <div class="card shadow-sm border-0 mb-3">
-    <div class="card-body p-4">
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+  <section class="point-steps" aria-label="Pasos para habilitar Mercado Pago Point">
+    <article class="point-step {{ 'is-done' if connection.connected else '' }}">
+      <span class="point-step-icon"><i class="bi {{ 'bi-check2-circle' if connection.connected else 'bi-person-lock' }}"></i></span>
+      <div><small>Paso 1</small><strong>Cuenta del comercio {{ 'conectada' if connection.connected else 'por conectar' }}</strong></div>
+    </article>
+    <article class="point-step {{ 'is-done' if terminal_binding_count else '' }}">
+      <span class="point-step-icon"><i class="bi {{ 'bi-check2-circle' if terminal_binding_count else 'bi-credit-card-2-front' }}"></i></span>
+      <div><small>Paso 2</small><strong>{{ terminal_binding_count }} terminal{{ '' if terminal_binding_count == 1 else 'es' }} vinculada{{ '' if terminal_binding_count == 1 else 's' }}</strong></div>
+    </article>
+    <article class="point-step {{ 'is-done' if connection.connected and terminal_binding_count else '' }}">
+      <span class="point-step-icon"><i class="bi {{ 'bi-check2-circle' if connection.connected and terminal_binding_count else 'bi-bag-check' }}"></i></span>
+      <div><small>Paso 3</small><strong>{{ 'Lista para cobrar desde el POS' if connection.connected and terminal_binding_count else 'Activar cobros desde el POS' }}</strong></div>
+    </article>
+  </section>
+
+  <section class="point-account mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+      <div class="point-account-title">
+        <span class="point-mp-icon"><i class="bi bi-wallet2"></i></span>
         <div>
-          <h2 class="h5 mb-1">Cuenta de cobro del comercio</h2>
-          {% if connection.connected %}
-            <span class="badge text-bg-success">Conectada</span>
-            <div class="mt-2">{{ connection.account_name or 'Cuenta Mercado Pago' }}</div>
-            <small class="text-muted">{{ connection.account_email or '' }} · ID {{ connection.mp_user_id or '' }}</small>
-          {% else %}
-            <span class="badge text-bg-secondary">No conectada</span>
-            <p class="text-muted mb-0 mt-2">Cada empresa conecta su propia cuenta. Los cobros se acreditarán directamente en esa cuenta.</p>
-          {% endif %}
-        </div>
-        <div class="d-flex flex-wrap gap-2">
-          {% if connection.connected %}
-            <a class="btn btn-primary" href="{{ url_for('mercadopago_point.terminals') }}">Consultar terminales PDV</a>
-            <form method="post" action="{{ url_for('mercadopago_point.disconnect') }}" onsubmit="return confirm('¿Desconectar la cuenta de Mercado Pago de esta empresa?');">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-outline-danger" type="submit">Desconectar</button>
-            </form>
-          {% else %}
-            <a class="btn btn-primary {% if not oauth_ready %}disabled{% endif %}" href="{{ url_for('mercadopago_point.connect') }}">Conectar mi Mercado Pago</a>
-          {% endif %}
+          <div class="point-section-label">Cuenta receptora de los cobros</div>
+          <h2>{{ connection.account_name or 'Tu cuenta de Mercado Pago' }}</h2>
+          <p>{{ connection.account_email or 'Conectá la cuenta del comercio para recibir los pagos.' }}</p>
         </div>
       </div>
+      <span class="point-status {{ 'is-connected' if connection.connected else 'is-off' }}">
+        <i class="bi {{ 'bi-check-circle-fill' if connection.connected else 'bi-exclamation-circle-fill' }}"></i>
+        {{ 'Cuenta conectada' if connection.connected else 'Cuenta pendiente' }}
+      </span>
     </div>
-  </div>
 
-  <div class="alert alert-info">
-    <strong>Etapa inicial:</strong> esta pantalla conecta la cuenta y descubre terminales Point en modo PDV.
-    El envío de cobros se habilitará cuando estén implementados y validados el registro persistente de órdenes, la idempotencia local y la confirmación por webhook.
-    El QR de Mercado Pago y los pagos de suscripciones continúan funcionando por sus circuitos actuales.
-  </div>
+    <div class="point-account-grid">
+      <div class="point-metric"><small>Estado de la cuenta</small><strong>{{ 'Autorizada por OAuth' if connection.connected else 'Requiere autorización' }}</strong></div>
+      <div class="point-metric"><small>Terminales vinculadas</small><strong>{{ terminal_binding_count }}</strong></div>
+      <div class="point-metric"><small>Destino del dinero</small><strong>{{ 'Cuenta de este comercio' if connection.connected else 'Pendiente de conexión' }}</strong></div>
+    </div>
+
+    <div class="point-actions">
+      {% if connection.connected %}
+      <a class="btn btn-primary" href="{{ url_for('mercadopago_point.terminals') }}"><i class="bi bi-diagram-3 me-1"></i>Consultar y vincular terminales</a>
+      <form method="post" action="{{ url_for('mercadopago_point.disconnect') }}" onsubmit="return confirm('¿Desconectar la cuenta de Mercado Pago de esta empresa?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-outline-danger" type="submit"><i class="bi bi-link-45deg me-1"></i>Desconectar cuenta</button>
+      </form>
+      {% else %}
+      <a class="btn btn-primary {{ 'disabled' if not oauth_ready else '' }}" href="{{ url_for('mercadopago_point.connect') }}"><i class="bi bi-link-45deg me-1"></i>Conectar Mercado Pago</a>
+      {% endif %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('sales.new_sale') }}"><i class="bi bi-arrow-right-circle me-1"></i>Abrir POS</a>
+    </div>
+  </section>
+
+  <aside class="point-info">
+    <i class="bi bi-info-circle-fill"></i>
+    <div>
+      <strong>Cómo funciona el cobro</strong>
+      En Ventas elegís «Mercado Pago Point». StockArMobile envía el importe a la terminal vinculada a la sucursal y caja activas. La venta se completa cuando Mercado Pago confirma el pago; el QR y las suscripciones siguen usando sus circuitos habituales.
+    </div>
+  </aside>
 </div>
 {% endblock %}
