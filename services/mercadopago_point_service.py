@@ -26,6 +26,8 @@ class MercadoPagoPointService:
     MIN_EXPIRATION_SECONDS = 30
     MAX_EXPIRATION_SECONDS = 3 * 60 * 60
     EXTERNAL_REFERENCE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+    TERMINAL_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,64}__[A-Za-z0-9_-]{2,128}$")
+    ORDER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
     def __init__(self, *, session: requests.Session | None = None):
         self.session = session or requests.Session()
 
@@ -175,7 +177,7 @@ class MercadoPagoPointService:
         print_on_terminal: str = "no_ticket",
     ) -> dict[str, Any]:
         terminal = str(terminal_id or "").strip()
-        if not terminal or "__" not in terminal:
+        if not self.TERMINAL_ID_RE.fullmatch(terminal):
             raise ValueError("La terminal Point debe tener un identificador válido.")
         reference = self._external_reference(external_reference)
         description = str(description or "").strip()[:150]
@@ -207,7 +209,7 @@ class MercadoPagoPointService:
 
     def get_order(self, *, access_token: str, order_id: str) -> dict[str, Any]:
         normalized = str(order_id or "").strip()
-        if not normalized or "/" in normalized:
+        if not self.ORDER_ID_RE.fullmatch(normalized):
             raise ValueError("El identificador de la orden Point no es válido.")
         return self._request("GET", f"/v1/orders/{normalized}", access_token=access_token)
 
