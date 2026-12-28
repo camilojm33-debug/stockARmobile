@@ -1,6 +1,6 @@
 # Auditoría e implementación: Mercado Pago Point PDV
 
-**Fecha de corte:** 2026-12-28  
+**Fecha de corte:** 2026-12-27  
 **Repositorio:** `camilojm33-debug/stockARmobile`  
 **Base revisada:** `main` en `45b3a6d6ea7af0c18d5dd44dad05e3e3867ba689`  
 **Rama:** `feat/mercadopago-point-pdv-20261227`  
