@@ -141,3 +141,25 @@ def test_idempotency_scope_includes_company_and_seller_user(point_ledger_tenant)
     assert first.payment_id != second.payment_id
     assert first.user_id == first_user.id
     assert second.user_id == second_user.id
+
+
+
+def test_late_create_response_does_not_downgrade_action_required(point_ledger_tenant):
+    company, user = point_ledger_tenant
+    payment, _ = MercadoPagoPointLedgerService.reserve(
+        company_id=company.id,
+        user_id=user.id,
+        amount="200.00",
+        terminal_id="NEWLAND_N950__SERIAL123",
+        idempotency_key="action-required-race",
+    )
+    payment.status = "action_required"
+    db.session.commit()
+
+    MercadoPagoPointLedgerService.mark_order_created(
+        payment_id=payment.payment_id,
+        company_id=company.id,
+        order={"id": "ORD01JYH1Z1YJN4HZ8J3Q0RB3YP6D", "status": "action_required"},
+    )
+    db.session.refresh(payment)
+    assert payment.status == "action_required"
