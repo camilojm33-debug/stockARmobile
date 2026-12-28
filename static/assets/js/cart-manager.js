@@ -1768,7 +1768,8 @@ async function recoverMercadoPagoPointOrder(idempotencyKey) {
   mpPointDraftState.orderId = parsed.data.order_id || null;
   mpPointDraftState.status = parsed.data.status || 'uncertain';
   mpPointDraftState.approved = mpPointDraftState.status === 'approved';
-  mpPointDraftState.uncertain = mpPointDraftState.status === 'uncertain' || !mpPointDraftState.orderId;
+  mpPointDraftState.uncertain = mpPointDraftState.status === 'uncertain'
+    || (!mpPointDraftState.orderId && !['rejected', 'cancelled', 'expired', 'refunded'].includes(mpPointDraftState.status));
   updateMpPointPanel(mpPointDraftState.uncertain ? 'Hay un intento previo que debe conciliarse. No se enviará otra orden.' : null, parsed.data.amount);
   if (!mpPointDraftState.uncertain && !mpPointDraftState.approved) {
     if (mpPointDraftState.pollTimer) clearInterval(mpPointDraftState.pollTimer);
@@ -1833,7 +1834,17 @@ async function processMercadoPagoPointCheckout() {
     if (!parsed.isJson) throw new Error(parsed.text || `Error HTTP ${response.status} al enviar el cobro Point.`);
     const result = parsed.data || {};
     if (!response.ok) {
-      if (result.payment_id) {
+      if (result.status === 'rejected') {
+        mpPointDraftState.paymentId = null;
+        mpPointDraftState.statusUrl = null;
+        mpPointDraftState.finalizeUrl = null;
+        mpPointDraftState.orderId = null;
+        mpPointDraftState.uncertain = false;
+        mpPointDraftState.status = 'rejected';
+        mpPointDraftState.idempotencyKey = null;
+        resetCheckoutToken();
+        updateMpPointPanel(result.message || 'Mercado Pago rechazó la orden.', total.total);
+      } else if (result.payment_id) {
         mpPointDraftState.paymentId = result.payment_id;
         mpPointDraftState.statusUrl = result.status_url || null;
         mpPointDraftState.finalizeUrl = result.finalize_url || null;
@@ -1864,7 +1875,7 @@ async function processMercadoPagoPointCheckout() {
       && !['pending', 'processing', 'action_required'].includes(String(mpPointDraftState.status || '').toLowerCase())
     ) {
       checkoutProcessButton.disabled = false;
-      checkoutProcessButton.textContent = 'Procesar venta';
+      checkoutProcessButton.textContent = mpPointDraftState.status === 'rejected' ? 'Nuevo cobro Point' : 'Procesar venta';
     }
   }
 }
