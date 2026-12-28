@@ -6522,6 +6522,12 @@ def webhook_mercadopago():
     from app import WebhookEvent
 
     payload = request.get_json(silent=True) or {}
+    if str(payload.get("type") or "").lower() == "order":
+        # Additive dispatch for Point Orders. Existing payment/preapproval
+        # notifications continue through WebhookService unchanged.
+        from mercadopago_point import process_point_order_webhook
+        return process_point_order_webhook()
+
     webhook_service = WebhookService()
     try:
         result = webhook_service.process(db_session=db.session, headers=dict(request.headers), payload=payload)

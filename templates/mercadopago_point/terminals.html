@@ -1,0 +1,87 @@
+{% extends "base_master.html" %}
+{% block title %}Terminales Mercado Pago Point - StockArMobile<script>
+document.querySelectorAll('form[action="{{ url_for("mercadopago_point.select_terminal") }}"]').forEach((form) => {
+  const branchSelect = form.querySelector('select[name="branch_id"]');
+  const registerSelect = form.querySelector('select[name="cash_register_id"]');
+  if (!branchSelect || !registerSelect) return;
+  const filterRegisters = () => {
+    const branchId = branchSelect.value;
+    Array.from(registerSelect.options).forEach((option) => {
+      if (!option.value) return;
+      const visible = option.dataset.branch === branchId;
+      option.hidden = !visible;
+      option.disabled = !visible;
+      if (!visible && option.selected) registerSelect.value = '';
+    });
+  };
+  branchSelect.addEventListener('change', filterRegisters);
+  filterRegisters();
+});
+</script>
+{% endblock %}
+{% block content %}
+<div class="app-shell py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+      <h1 class="h3 mb-1">Terminales Point</h1>
+      <p class="text-muted mb-0">Vinculá cada terminal PDV a una sucursal y caja de esta empresa.</p>
+    </div>
+    <a class="btn btn-outline-secondary" href="{{ url_for('mercadopago_point.index') }}">Volver a Mercado Pago</a>
+  </div>
+
+  {% if not terminals %}
+    <div class="alert alert-warning">No se encontraron terminales configuradas en modo PDV para esta cuenta. Revisá la asociación de sucursal/caja y el modo de operación en Mercado Pago.</div>
+  {% endif %}
+  {% if terminals_other_modes %}
+    <div class="alert alert-info">
+      <strong>Terminales fuera del modo PDV:</strong>
+      {% for terminal in terminals_other_modes %}
+        <span class="d-inline-block me-2">{{ terminal.id }} ({{ terminal.operating_mode or 'sin modo' }})</span>
+      {% endfor %}
+      Para cobrar desde StockArMobile, configurá esas terminales en modo PDV desde Mercado Pago.
+    </div>
+  {% endif %}
+
+  {% for terminal in terminals %}
+    <div class="card shadow-sm border-0 mb-3">
+      <div class="card-body p-3 p-md-4">
+        <div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
+          <div>
+            <h2 class="h5 mb-1">{{ terminal.id }}</h2>
+            <div class="small text-muted">Sucursal MP: {{ terminal.store_id or '—' }} · Caja MP: {{ terminal.pos_id or '—' }}</div>
+          </div>
+          <span class="badge text-bg-success align-self-start">Modo PDV</span>
+        </div>
+        <form method="post" action="{{ url_for('mercadopago_point.select_terminal') }}" class="row g-3 align-items-end">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="terminal_id" value="{{ terminal.id }}">
+          <div class="col-12 col-md-5">
+            <label class="form-label" for="branch-{{ loop.index }}">Sucursal StockArMobile</label>
+            <select class="form-select" id="branch-{{ loop.index }}" name="branch_id" required>
+              {% for branch in branches %}
+                <option value="{{ branch.id }}">{{ branch.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-md-5">
+            <label class="form-label" for="register-{{ loop.index }}">Caja StockArMobile</label>
+            <select class="form-select" id="register-{{ loop.index }}" name="cash_register_id">
+              <option value="">Caja sin registro individual</option>
+              {% for register in registers %}
+                <option value="{{ register.id }}" data-branch="{{ register.branch_id }}">{{ register.name }} — sucursal {{ register.branch_id }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-12 col-md-2">
+            <button class="btn btn-primary w-100" type="submit">Vincular</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  {% endfor %}
+
+  <div class="alert alert-info mt-4">
+    Una terminal solo se puede asignar a una caja física. StockArMobile guardará la relación dentro de la conexión de esta empresa y la validará antes de enviar cada cobro.
+  </div>
+</div>
+{% endblock %}

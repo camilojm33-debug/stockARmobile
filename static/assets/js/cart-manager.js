@@ -35,6 +35,13 @@ const mpQrPosSelect = document.getElementById('checkout-mp-pos-id');
 const mpQrPosHelp = document.getElementById('checkout-mp-pos-help');
 const mpQrPosSelectedName = document.getElementById('checkout-mp-pos-selected-name');
 const mpQrPosSelectedStatus = document.getElementById('checkout-mp-pos-selected-status');
+const mpPointPanel = document.getElementById('checkout-point-panel');
+const mpPointPanelTitle = document.getElementById('mp-point-panel-title');
+const mpPointPanelBadge = document.getElementById('mp-point-panel-badge');
+const mpPointPanelAmount = document.getElementById('mp-point-panel-amount');
+const mpPointPanelStatus = document.getElementById('mp-point-panel-status');
+const mpPointPanelOperation = document.getElementById('mp-point-panel-operation');
+const mpPointCancelButton = document.getElementById('mp-point-cancel-button');
 
 let mpQrDraftState = {
   paymentId: null,
@@ -47,6 +54,16 @@ let mpQrDraftState = {
 };
 let mpPosCatalogLoaded = false;
 let mpPosCatalogLoading = false;
+let mpPointDraftState = {
+  paymentId: null,
+  statusUrl: null,
+  finalizeUrl: null,
+  orderId: null,
+  pollTimer: null,
+  approved: false,
+  idempotencyKey: null,
+  uncertain: false,
+};
 
 function normalizePosStatus(value) {
   return String(value || '').trim().toLowerCase();
@@ -832,6 +849,38 @@ async function processCheckout() {
   }
 
   const selectedMethod = document.getElementById('checkout-payment-method')?.value || '';
+  if (selectedMethod === 'Mercado Pago Point') {
+    const secondaryMethod = document.getElementById('checkout-payment-method-2')?.value || '';
+    if (secondaryMethod) {
+      showNotification('Mercado Pago Point debe ser el único medio de pago de esta venta.', 'warning');
+      checkoutInFlight = false;
+      if (checkoutProcessButton) checkoutProcessButton.disabled = false;
+      return;
+    }
+    if (mpPointDraftState.approved && mpPointDraftState.finalizeUrl && mpPointDraftState.paymentId) {
+      await finalizeMercadoPagoPointSale();
+      checkoutInFlight = false;
+      return;
+    }
+    if (mpPointDraftState.paymentId || mpPointDraftState.uncertain) {
+      await pollMercadoPagoPointStatus();
+      checkoutInFlight = false;
+      return;
+    }
+    const pointPricingUpdated = await refreshCartPricing({ quiet: false, force: true });
+    if (!pointPricingUpdated && selectedPosClientIsWholesale()) {
+      checkoutInFlight = false;
+      if (checkoutProcessButton) {
+        checkoutProcessButton.disabled = false;
+        checkoutProcessButton.textContent = 'Procesar venta';
+      }
+      return;
+    }
+    await processMercadoPagoPointCheckout();
+    checkoutInFlight = false;
+    return;
+  }
+
   if (selectedMethod === 'QR Mercado Pago') {
     if (mpQrDraftState.approved && mpQrDraftState.finalizeUrl && mpQrDraftState.paymentId) {
       await finalizeMercadoPagoQrSale();
@@ -1245,19 +1294,27 @@ function syncPaymentInputsWithMethods(total, forcePrimarySync = false) {
   if (!method2 || !paid1 || !paid2) return;
 
   const showQr = (method1?.value === 'QR Mercado Pago') || (method2.value === 'QR Mercado Pago');
+  const showPoint = method1?.value === 'Mercado Pago Point';
   if (mpQrPanel) {
     mpQrPanel.classList.toggle('d-none', !showQr);
   }
-
+  if (mpPointPanel) {
+    mpPointPanel.classList.toggle('d-none', !showPoint);
+  }
   if (showQr) {
     loadMercadoPagoPosCatalog();
   }
-
   if (!showQr) {
     resetMpQrPanel('Elegí QR Mercado Pago y presioná Procesar venta para generar el cobro.', total);
   }
+  if (showPoint) {
+    updateMpPointPanel();
+  }
 
-  const hasSecondary = Boolean((method2.value || '').trim());
+  if (showPoint && method2.value) {
+    method2.value = '';
+  }
+  const hasSecondary = Boolean((method2.value || '').trim()) && !showPoint;
   paid2.disabled = !hasSecondary;
 
   if (!hasSecondary) {
@@ -1645,6 +1702,269 @@ async function processMercadoPagoQrCheckout() {
       checkoutProcessButton.disabled = false;
       checkoutProcessButton.textContent = 'Procesar venta';
     }
+  }
+}
+
+function resetMpPointPanel(message, totalOverride, options = {}) {
+  if (mpPointDraftState.pollTimer) clearInterval(mpPointDraftState.pollTimer);
+  mpPointDraftState = {
+    paymentId: null,
+    statusUrl: null,
+    finalizeUrl: null,
+    orderId: null,
+    pollTimer: null,
+    approved: false,
+    idempotencyKey: options.keepKey ? mpPointDraftState.idempotencyKey : null,
+    uncertain: false,
+  };
+  updateMpPointPanel(message, totalOverride);
+}
+
+function updateMpPointPanel(message, totalOverride) {
+  const status = String(mpPointDraftState.status || (mpPointDraftState.approved ? 'approved' : 'idle')).toLowerCase();
+  const labels = {
+    idle: ['Sin iniciar', 'secondary', 'La terminal asignada a la sucursal y caja activa recibirá el importe automáticamente.'],
+    approved: ['Pago aprobado', 'success', 'Pago confirmado por Mercado Pago. Podés finalizar la venta.'],
+    pending: ['Esperando pago', 'warning', 'La terminal recibió el cobro. Esperando que el cliente pague.'],
+    processing: ['Enviando a terminal', 'info', 'Mercado Pago está procesando la orden.'],
+    action_required: ['Requiere confirmación', 'warning', 'Revisá la terminal Point y completá la acción solicitada.'],
+    rejected: ['Pago rechazado', 'danger', 'El pago fue rechazado. Podés iniciar un nuevo intento.'],
+    cancelled: ['Cobro cancelado', 'secondary', 'El cobro fue cancelado.'],
+    expired: ['Cobro vencido', 'secondary', 'La orden venció. Podés iniciar un nuevo cobro.'],
+    uncertain: ['Conciliación requerida', 'warning', 'No se pudo confirmar la respuesta de Mercado Pago. No vuelvas a enviar el cobro.'],
+    refunded: ['Reembolsado', 'secondary', 'El cobro fue reembolsado.'],
+  };
+  const entry = labels[status] || [status, 'secondary', 'Estado del cobro Point.'];
+  if (mpPointPanelTitle) mpPointPanelTitle.textContent = entry[0];
+  if (mpPointPanelBadge) {
+    mpPointPanelBadge.textContent = entry[0];
+    mpPointPanelBadge.className = `badge text-bg-${entry[1]}`;
+  }
+  if (mpPointPanelAmount) mpPointPanelAmount.textContent = `Total a cobrar: ${formatPrice(totalOverride ?? getCheckoutTotals().total)}`;
+  if (mpPointPanelStatus) mpPointPanelStatus.textContent = message || entry[2];
+  if (mpPointPanelOperation) mpPointPanelOperation.textContent = mpPointDraftState.orderId ? `Orden: ${mpPointDraftState.orderId}` : '';
+  if (mpPointCancelButton) {
+    mpPointCancelButton.classList.toggle('d-none', !mpPointDraftState.paymentId || !['pending', 'action_required'].includes(status));
+  }
+  if (checkoutProcessButton) {
+    checkoutProcessButton.disabled = status === 'uncertain' || status === 'pending' || status === 'processing' || status === 'action_required';
+    checkoutProcessButton.textContent = mpPointDraftState.approved ? 'Finalizar venta' : 'Procesar venta';
+    if (['rejected', 'cancelled', 'expired', 'refunded'].includes(status)) {
+      checkoutProcessButton.disabled = false;
+      checkoutProcessButton.textContent = 'Nuevo cobro Point';
+    }
+  }
+}
+
+async function recoverMercadoPagoPointOrder(idempotencyKey) {
+  const url = `/ventas/api/mp-point/recover?idempotency_key=${encodeURIComponent(idempotencyKey)}`;
+  const response = await fetch(url, { headers: { 'Accept': 'application/json', 'X-CSRFToken': getCsrfToken() } });
+  const parsed = await parseApiResponse(response);
+  if (!response.ok || !parsed.isJson) throw new Error(parsed.data?.error || 'No se pudo recuperar el intento Point.');
+  if (!parsed.data?.found) return false;
+  mpPointDraftState.paymentId = parsed.data.payment_id;
+  mpPointDraftState.statusUrl = parsed.data.status_url;
+  mpPointDraftState.finalizeUrl = parsed.data.finalize_url;
+  mpPointDraftState.orderId = parsed.data.order_id || null;
+  mpPointDraftState.status = parsed.data.status || 'uncertain';
+  mpPointDraftState.approved = mpPointDraftState.status === 'approved';
+  mpPointDraftState.uncertain = mpPointDraftState.status === 'uncertain'
+    || (!mpPointDraftState.orderId && !['rejected', 'cancelled', 'expired', 'refunded'].includes(mpPointDraftState.status));
+  updateMpPointPanel(mpPointDraftState.uncertain ? 'Hay un intento previo que debe conciliarse. No se enviará otra orden.' : null, parsed.data.amount);
+  if (!mpPointDraftState.uncertain && !mpPointDraftState.approved) {
+    if (mpPointDraftState.pollTimer) clearInterval(mpPointDraftState.pollTimer);
+    mpPointDraftState.pollTimer = window.setInterval(pollMercadoPagoPointStatus, 3000);
+    await pollMercadoPagoPointStatus();
+  }
+  return true;
+}
+
+async function processMercadoPagoPointCheckout() {
+  const total = getCheckoutTotals();
+  if (!validateCheckoutClientRequirements()) return;
+  if (!navigator.onLine) {
+    updateMpPointPanel('Mercado Pago Point requiere conexión. No se puede enviar un cobro sin conexión.', total.total);
+    showNotification('Mercado Pago Point no está disponible sin conexión.', 'warning');
+    return;
+  }
+  const idempotencyKey = mpPointDraftState.idempotencyKey || `point-${ensureCheckoutToken()}`;
+  mpPointDraftState.idempotencyKey = idempotencyKey;
+  if (checkoutProcessButton) {
+    checkoutProcessButton.disabled = true;
+    checkoutProcessButton.textContent = 'Enviando al Point...';
+  }
+  try {
+    const recovered = await recoverMercadoPagoPointOrder(idempotencyKey);
+    if (recovered) {
+      showNotification('Se recuperó el intento Point anterior. No se creó otro cobro.', 'info');
+      return;
+    }
+    const discount = getDiscountBreakdown(getCartSubtotal());
+    const surcharge = getSurchargeBreakdown(getCartSubtotal() - discount.amount);
+    const payload = {
+      items: getCartForCheckout(),
+      general_discount: discount.amount,
+      surcharge: surcharge.amount,
+      discount_type: discount.mode === 'percent' ? 'percentage' : 'fixed',
+      discount_value: discount.raw,
+      discount_reason: document.getElementById('checkout-discount-reason')?.value || '',
+      surcharge_type: surcharge.mode,
+      surcharge_value: surcharge.raw,
+      surcharge_reason: document.getElementById('checkout-surcharge-reason')?.value || '',
+      client_id: document.getElementById('checkout-client-select')?.value || '',
+      note: document.getElementById('checkout-note')?.value || '',
+      document_type: document.getElementById('checkout-document-type')?.value || '',
+      checkout_token: ensureCheckoutToken(),
+      idempotency_key: idempotencyKey,
+    };
+    const endpoint = '/ventas/api/mp-point/create';
+    const csrf = getCsrfToken();
+    logFetchAudit('mp-point-create', endpoint, 'POST', csrf);
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': csrf,
+        'X-Cart-Tenant': getCartTenantKey(),
+      },
+      body: JSON.stringify(payload),
+    });
+    logFetchResponseAudit('mp-point-create', endpoint, 'POST', csrf, response);
+    const parsed = await parseApiResponse(response);
+    if (!parsed.isJson) throw new Error(parsed.text || `Error HTTP ${response.status} al enviar el cobro Point.`);
+    const result = parsed.data || {};
+    if (!response.ok) {
+      if (result.status === 'rejected') {
+        mpPointDraftState.paymentId = null;
+        mpPointDraftState.statusUrl = null;
+        mpPointDraftState.finalizeUrl = null;
+        mpPointDraftState.orderId = null;
+        mpPointDraftState.uncertain = false;
+        mpPointDraftState.status = 'rejected';
+        mpPointDraftState.idempotencyKey = null;
+        resetCheckoutToken();
+        updateMpPointPanel(result.message || 'Mercado Pago rechazó la orden.', total.total);
+      } else if (result.payment_id) {
+        mpPointDraftState.paymentId = result.payment_id;
+        mpPointDraftState.statusUrl = result.status_url || null;
+        mpPointDraftState.finalizeUrl = result.finalize_url || null;
+        mpPointDraftState.uncertain = true;
+        mpPointDraftState.status = 'uncertain';
+      }
+      throw new Error(result.message || result.error || `Error HTTP ${response.status} al enviar el cobro Point.`);
+    }
+    mpPointDraftState.paymentId = result.payment_id;
+    mpPointDraftState.statusUrl = result.status_url;
+    mpPointDraftState.finalizeUrl = result.finalize_url;
+    mpPointDraftState.orderId = result.order_id || null;
+    mpPointDraftState.status = result.status || 'pending';
+    mpPointDraftState.approved = result.status === 'approved';
+    updateMpPointPanel(null, result.amount);
+    if (mpPointDraftState.pollTimer) clearInterval(mpPointDraftState.pollTimer);
+    mpPointDraftState.pollTimer = window.setInterval(pollMercadoPagoPointStatus, 3000);
+    await pollMercadoPagoPointStatus();
+    showNotification('Cobro enviado al Point. Esperando confirmación.', 'info');
+  } catch (error) {
+    updateMpPointPanel(error.message || 'No se pudo iniciar el cobro Point.', total.total);
+    showNotification(error.message || 'No se pudo iniciar el cobro Point.', 'danger');
+  } finally {
+    if (
+      checkoutProcessButton
+      && !mpPointDraftState.approved
+      && !mpPointDraftState.uncertain
+      && !['pending', 'processing', 'action_required'].includes(String(mpPointDraftState.status || '').toLowerCase())
+    ) {
+      checkoutProcessButton.disabled = false;
+      checkoutProcessButton.textContent = mpPointDraftState.status === 'rejected' ? 'Nuevo cobro Point' : 'Procesar venta';
+    }
+  }
+}
+
+async function pollMercadoPagoPointStatus() {
+  if (!mpPointDraftState.statusUrl) return;
+  try {
+    const response = await fetch(mpPointDraftState.statusUrl, {
+      headers: { 'Accept': 'application/json', 'X-CSRFToken': getCsrfToken() },
+    });
+    if (!response.ok) return;
+    const payload = await response.json();
+    mpPointDraftState.status = String(payload.status || 'pending').toLowerCase();
+    mpPointDraftState.orderId = payload.order_id || mpPointDraftState.orderId;
+    mpPointDraftState.approved = payload.can_process_sale === true || mpPointDraftState.status === 'approved';
+    updateMpPointPanel(null, payload.amount);
+    if (mpPointDraftState.approved || ['rejected', 'cancelled', 'expired', 'refunded'].includes(mpPointDraftState.status)) {
+      if (mpPointDraftState.pollTimer) clearInterval(mpPointDraftState.pollTimer);
+      mpPointDraftState.pollTimer = null;
+      if (!mpPointDraftState.approved) {
+        mpPointDraftState.idempotencyKey = null;
+        resetCheckoutToken();
+        mpPointDraftState.paymentId = null;
+        mpPointDraftState.statusUrl = null;
+        mpPointDraftState.finalizeUrl = null;
+        mpPointDraftState.orderId = null;
+        mpPointDraftState.uncertain = false;
+      }
+    }
+  } catch (error) {
+    console.warn('No se pudo consultar el estado Point:', error);
+  }
+}
+
+async function finalizeMercadoPagoPointSale() {
+  if (!mpPointDraftState.finalizeUrl || !mpPointDraftState.paymentId || !mpPointDraftState.approved) return;
+  if (!navigator.onLine) {
+    showNotification('No se puede finalizar una venta Point sin conexión.', 'warning');
+    return;
+  }
+  if (checkoutProcessButton) {
+    checkoutProcessButton.disabled = true;
+    checkoutProcessButton.textContent = 'Finalizando venta...';
+  }
+  try {
+    const response = await fetch(mpPointDraftState.finalizeUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': getCsrfToken(),
+        'X-Cart-Tenant': getCartTenantKey(),
+      },
+      body: JSON.stringify({ draft_id: mpPointDraftState.paymentId }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'No se pudo finalizar la venta Point.');
+    if (mpPointDraftState.pollTimer) clearInterval(mpPointDraftState.pollTimer);
+    clearCart();
+    resetCheckoutToken();
+    resetMpPointPanel('Venta Point finalizada correctamente.');
+    if (result.redirect_url) window.location.href = result.redirect_url;
+  } catch (error) {
+    showNotification(error.message || 'No se pudo finalizar la venta Point.', 'danger');
+    if (checkoutProcessButton) {
+      checkoutProcessButton.disabled = false;
+      checkoutProcessButton.textContent = 'Finalizar venta';
+    }
+  }
+}
+
+async function cancelMercadoPagoPointCheckout() {
+  if (!mpPointDraftState.paymentId || !navigator.onLine) return;
+  try {
+    const response = await fetch('/ventas/api/mp-point/cancel', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': getCsrfToken(),
+        'X-Cart-Tenant': getCartTenantKey(),
+      },
+      body: JSON.stringify({ payment_id: mpPointDraftState.paymentId }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'No se pudo cancelar el cobro Point.');
+    resetMpPointPanel('Cobro Point cancelado. Podés volver a intentarlo.');
+    resetCheckoutToken();
+    showNotification('Cobro Point cancelado.', 'info');
+  } catch (error) {
+    showNotification(error.message || 'No se pudo cancelar el cobro Point.', 'danger');
   }
 }
 

@@ -43,6 +43,7 @@ from stockarmobile.decorators import company_admin_required, seller_required, su
 from stockarmobile.extensions import csrf, db, login_manager, migrate
 from services.referral_network_service import network_bp, install_commission_hook
 from services.fiscal.superadmin_admin import bp as fiscal_superadmin_bp
+from mercadopago_point import bp as mercadopago_point_bp
 from maintenance import maintenance_bp
 from stockarmobile.helpers.dates import utcnow_naive
 from stockarmobile.helpers.validators import is_valid_email
@@ -3315,6 +3316,7 @@ app.register_blueprint(reports_bp, url_prefix="/reportes")
 app.register_blueprint(saas_bp, url_prefix="/superadmin")
 app.register_blueprint(fiscal_superadmin_bp)
 app.register_blueprint(company_billing_bp, url_prefix="/admin")
+app.register_blueprint(mercadopago_point_bp, url_prefix="/admin/mercado-pago")
 # Public company-logo endpoint: company logos are tenant-scoped by opaque token and must remain accessible without authentication.
 app.add_url_rule("/company-logo/<token>", endpoint="company_logo_public_root", view_func=company_billing.company_logo_public)
 app.register_blueprint(referrals_bp)
@@ -3660,6 +3662,18 @@ def handle_csrf_error(error):
             getattr(current_user, "id", None) if getattr(current_user, "is_authenticated", False) else None,
             payload.get("mp_pos_id") or payload.get("pos_id"),
             payload.get("qr_id") or payload.get("mp_qr_id"),
+        )
+    if (request.path or "").startswith("/ventas/api/mp-point/"):
+        app.logger.warning(
+            "MP Point CSRF rejected before endpoint: method=%s path=%s endpoint=%s csrf_header_present=%s company_id=%s user_id=%s request_id=%s error=%s",
+            request.method,
+            request.path,
+            request.endpoint or "",
+            bool(request.headers.get(HEADER_CSRF_TOKEN)),
+            getattr(current_user, "company_id", None) if current_user.is_authenticated else None,
+            getattr(current_user, "id", None) if current_user.is_authenticated else None,
+            request.headers.get(HEADER_REQUEST_ID) or request.headers.get(HEADER_CORRELATION_ID) or "",
+            error.description,
         )
     if (request.path or "").startswith("/ventas/api/mp-qr/"):
         app.logger.warning(

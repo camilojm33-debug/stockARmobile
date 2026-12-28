@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stockarmobile-pwa-v28-20261224-offline-review-message';
+const CACHE_NAME = 'stockarmobile-pwa-v29-20261227-point-pdv';
 const OFFLINE_FALLBACK = '/offline.html?v=20261220-sec001-1';
 const STATIC_ASSETS = [
   OFFLINE_FALLBACK,
@@ -6,7 +6,7 @@ const STATIC_ASSETS = [
   '/static/assets/css/styles.css',
   '/static/assets/css/landing.css?v=20260923',
   '/static/assets/css/landing-v3.css?v=20260923',
-  '/static/assets/js/cart-manager.js?v=20261103-branch-aware-cart-scope',
+  '/static/assets/js/cart-manager.js?v=20261227-point-pdv',
   '/static/assets/js/branch-transfer-manager.js?v=20261109-branch-transfer-workspace',
   '/static/assets/js/landing.js',
   '/static/assets/js/edit-sale.js',
@@ -29,6 +29,9 @@ const CHECKOUT_ONLINE_ONLY_PREFIXES = [
   '/ventas/api/checkout',
   '/ventas/api/mp-qr/create',
   '/ventas/api/mp-qr/finalize',
+  '/ventas/api/mp-point/create',
+  '/ventas/api/mp-point/finalize',
+  '/ventas/api/mp-point/cancel',
 ];
 const SYNCABLE_POST_PREFIXES = [
   '/ventas/edit/',
