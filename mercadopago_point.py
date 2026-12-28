@@ -170,10 +170,8 @@ def terminals():
     company_id = int(_company_id())
     try:
         access_token = MercadoPagoOAuthService().ensure_access_token(company_id=company_id)
-        response = MercadoPagoPointService().list_terminals(
+        response = MercadoPagoPointService().list_all_terminals(
             access_token=access_token,
-            limit=request.args.get("limit", 50, type=int),
-            offset=request.args.get("offset", 0, type=int),
             store_id=request.args.get("store_id"),
             pos_id=request.args.get("pos_id"),
         )
@@ -244,7 +242,7 @@ def select_terminal():
 
     oauth = MercadoPagoOAuthService()
     access_token = oauth.ensure_access_token(company_id=company_id)
-    response = MercadoPagoPointService().list_terminals(access_token=access_token, limit=50, offset=0)
+    response = MercadoPagoPointService().list_all_terminals(access_token=access_token)
     rows = ((response.get("data") or {}).get("terminals") or [])
     terminal = next(
         (row for row in rows if isinstance(row, dict) and str(row.get("id") or "") == terminal_id),
