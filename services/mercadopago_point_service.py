@@ -146,7 +146,7 @@ class MercadoPagoPointService:
         description = str(description or "").strip()[:150]
         if not description:
             raise ValueError("La descripción del cobro Point es obligatoria.")
-        if print_on_terminal not in {"no_ticket", "ticket"}:
+        if print_on_terminal not in {"no_ticket", "seller_ticket"}:
             raise ValueError("La configuración de impresión Point no es válida.")
         point_config: dict[str, Any] = {
             "terminal_id": terminal,
