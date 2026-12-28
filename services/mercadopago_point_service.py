@@ -192,3 +192,37 @@ class MercadoPagoPointService:
             access_token=access_token,
             idempotency_key=idempotency_key,
         )
+
+
+    def refund_order(
+        self,
+        *,
+        access_token: str,
+        order_id: str,
+        idempotency_key: str,
+        transaction_id: str | None = None,
+        amount: Decimal | str | int | float | None = None,
+    ) -> dict[str, Any]:
+        normalized = str(order_id or "").strip()
+        if not normalized or "/" in normalized:
+            raise ValueError("El identificador de la orden Point no es válido.")
+        payload = None
+        if amount is not None:
+            payment_id = str(transaction_id or "").strip()
+            if not payment_id:
+                raise ValueError("El reembolso parcial requiere el ID de la transacción de pago.")
+            payload = {
+                "transactions": [
+                    {
+                        "id": payment_id,
+                        "amount": self._amount(amount),
+                    }
+                ]
+            }
+        return self._request(
+            "POST",
+            f"/v1/orders/{normalized}/refund",
+            access_token=access_token,
+            payload=payload,
+            idempotency_key=idempotency_key,
+        )
