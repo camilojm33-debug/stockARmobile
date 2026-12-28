@@ -2013,6 +2013,8 @@ def api_mp_point_create():
                     "success": False,
                     "status": "uncertain",
                     "payment_id": payment.id,
+                    "status_url": url_for("sales.api_mp_point_status", draft_id=payment.id),
+                    "finalize_url": url_for("sales.api_mp_point_finalize", draft_id=payment.id),
                     "message": "Mercado Pago no confirmó la respuesta. No vuelvas a enviar el cobro; primero se debe conciliar.",
                 }), 502
 
