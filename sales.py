@@ -1939,7 +1939,7 @@ def api_mp_point_create():
 
         access_token = oauth.ensure_access_token(company_id=company_id)
         point = MercadoPagoPointService()
-        terminal_response = point.list_terminals(access_token=access_token, limit=50, offset=0)
+        terminal_response = point.list_all_terminals(access_token=access_token)
         terminal_rows = ((terminal_response.get("data") or {}).get("terminals") or [])
         terminal = next(
             (row for row in terminal_rows if isinstance(row, dict) and str(row.get("id") or "") == terminal_id),
