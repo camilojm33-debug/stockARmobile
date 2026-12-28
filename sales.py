@@ -2443,6 +2443,8 @@ def api_mp_qr_finalize():
         active_branch_id=active_branch_id,
         cash_session_branch_id=getattr(open_session, "branch_id", None),
     )
+    if is_point_payment and branch_error:
+        branch_error = branch_error.replace("QR", "Point")
     if branch_error:
         return reconciliation_attention(branch_error, code="branch_context_mismatch")
 
