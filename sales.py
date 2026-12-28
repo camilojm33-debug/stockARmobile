@@ -1792,7 +1792,7 @@ def api_mp_qr_create():
 @tenant_required
 def api_mp_point_create():
     """Create a Point PDV order from the server-calculated active POS cart."""
-    from app import Client, Payment, db, scope_query_to_company
+    from app import Client, db, scope_query_to_company
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
     from services.mercadopago_point_service import MercadoPagoPointService, MercadoPagoPointError
     from services.mercadopago_point_ledger_service import (
@@ -2299,7 +2299,7 @@ def api_mp_qr_finalize():
     from stockarmobile.branch_context import get_active_branch_id
     branch_error = _pos_qr_branch_context_error(
         snapshot,
-        company_id=getattr(current_user, "company_id", None),
+        company_id=company_id,
         active_branch_id=get_active_branch_id(),
         cash_session_branch_id=getattr(open_session, "branch_id", None),
     )
