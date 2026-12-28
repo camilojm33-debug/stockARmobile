@@ -126,6 +126,38 @@ class MercadoPagoPointService:
             params["pos_id"] = str(pos_id).strip()
         return self._request("GET", "/terminals/v1/list", access_token=access_token, params=params)
 
+    def list_all_terminals(
+        self,
+        *,
+        access_token: str,
+        store_id: str | None = None,
+        pos_id: str | None = None,
+        max_pages: int = 20,
+    ) -> dict[str, Any]:
+        terminals: list[dict[str, Any]] = []
+        offset = 0
+        total = None
+        for _ in range(max(1, min(int(max_pages), 100))):
+            page = self.list_terminals(
+                access_token=access_token,
+                limit=50,
+                offset=offset,
+                store_id=store_id,
+                pos_id=pos_id,
+            )
+            data = page.get("data") if isinstance(page.get("data"), dict) else {}
+            rows = data.get("terminals") if isinstance(data.get("terminals"), list) else []
+            terminals.extend(row for row in rows if isinstance(row, dict))
+            paging = page.get("paging") if isinstance(page.get("paging"), dict) else {}
+            total = int(paging.get("total") or len(terminals))
+            if not rows or len(terminals) >= total:
+                break
+            offset += len(rows)
+        return {
+            "data": {"terminals": terminals},
+            "paging": {"total": total if total is not None else len(terminals), "offset": 0, "limit": 50},
+        }
+
     def create_order(
         self,
         *,
