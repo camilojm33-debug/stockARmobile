@@ -114,3 +114,30 @@ def test_uncertain_attempt_blocks_second_order(point_ledger_tenant):
     )
     with pytest.raises(MercadoPagoPointLedgerError, match="No se enviará otra orden"):
         MercadoPagoPointLedgerService.reserve(**args)
+
+
+
+def test_idempotency_scope_includes_company_and_seller_user(point_ledger_tenant):
+    company, first_user = point_ledger_tenant
+    second_user = User(
+        username="point-ledger-admin-2",
+        email="point-ledger-admin-2@example.test",
+        company_id=company.id,
+        role="admin",
+        active=True,
+    )
+    second_user.set_password("Test-password-123!")
+    db.session.add(second_user)
+    db.session.commit()
+
+    common = dict(
+        company_id=company.id,
+        amount="200.00",
+        terminal_id="NEWLAND_N950__SERIAL1",
+        idempotency_key="same-browser-key",
+    )
+    first, _ = MercadoPagoPointLedgerService.reserve(user_id=first_user.id, **common)
+    second, _ = MercadoPagoPointLedgerService.reserve(user_id=second_user.id, **common)
+    assert first.payment_id != second.payment_id
+    assert first.user_id == first_user.id
+    assert second.user_id == second_user.id
