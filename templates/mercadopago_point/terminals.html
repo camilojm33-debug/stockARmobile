@@ -1,5 +1,24 @@
 {% extends "base_master.html" %}
-{% block title %}Terminales Mercado Pago Point - StockArMobile{% endblock %}
+{% block title %}Terminales Mercado Pago Point - StockArMobile<script>
+document.querySelectorAll('form[action="{{ url_for("mercadopago_point.select_terminal") }}"]').forEach((form) => {
+  const branchSelect = form.querySelector('select[name="branch_id"]');
+  const registerSelect = form.querySelector('select[name="cash_register_id"]');
+  if (!branchSelect || !registerSelect) return;
+  const filterRegisters = () => {
+    const branchId = branchSelect.value;
+    Array.from(registerSelect.options).forEach((option) => {
+      if (!option.value) return;
+      const visible = option.dataset.branch === branchId;
+      option.hidden = !visible;
+      option.disabled = !visible;
+      if (!visible && option.selected) registerSelect.value = '';
+    });
+  };
+  branchSelect.addEventListener('change', filterRegisters);
+  filterRegisters();
+});
+</script>
+{% endblock %}
 {% block content %}
 <div class="app-shell py-4">
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
@@ -40,7 +59,7 @@
             <select class="form-select" id="register-{{ loop.index }}" name="cash_register_id">
               <option value="">Caja sin registro individual</option>
               {% for register in registers %}
-                <option value="{{ register.id }}">{{ register.name }} — sucursal {{ register.branch_id }}</option>
+                <option value="{{ register.id }}" data-branch="{{ register.branch_id }}">{{ register.name }} — sucursal {{ register.branch_id }}</option>
               {% endfor %}
             </select>
           </div>
