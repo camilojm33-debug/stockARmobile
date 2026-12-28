@@ -27,7 +27,7 @@ class MercadoPagoPointService:
     MAX_EXPIRATION_SECONDS = 3 * 60 * 60
     EXTERNAL_REFERENCE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
     TERMINAL_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,64}__[A-Za-z0-9_-]{2,128}$")
-    ORDER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+    ORDER_ID_RE = re.compile(r"^ORD[A-Za-z0-9]{26}$")
     def __init__(self, *, session: requests.Session | None = None):
         self.session = session or requests.Session()
 
