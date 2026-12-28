@@ -1801,6 +1801,8 @@ def api_mp_point_create():
     )
 
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return _api_error("Los datos del cobro Point no son válidos.", status=400)
     company_id = int(getattr(g, "current_company_id", None) or getattr(current_user, "company_id", 0) or 0)
     user_id = int(current_user.id)
     if not company_id:
@@ -2161,8 +2163,13 @@ def api_mp_point_cancel():
     from services.mercadopago_point_service import MercadoPagoPointService
 
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return _api_error("Datos de cancelación inválidos.", status=400)
     company_id = int(getattr(g, "current_company_id", None) or getattr(current_user, "company_id", 0) or 0)
-    payment_id = int(payload.get("payment_id") or 0)
+    try:
+        payment_id = int(payload.get("payment_id") or 0)
+    except (TypeError, ValueError):
+        payment_id = 0
     if not payment_id:
         return _api_error("payment_id requerido", status=400)
     payment = Payment.query.filter_by(
