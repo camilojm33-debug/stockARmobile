@@ -7,10 +7,8 @@ la empresa propietaria de la operación.
 from __future__ import annotations
 
 import re
-import uuid
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
-from urllib.parse import urlencode
 
 import requests
 
@@ -25,8 +23,6 @@ class MercadoPagoPointService:
     MIN_EXPIRATION_SECONDS = 30
     MAX_EXPIRATION_SECONDS = 3 * 60 * 60
     EXTERNAL_REFERENCE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-    TERMINAL_MODES = {"PDV"}
-
     def __init__(self, *, session: requests.Session | None = None):
         self.session = session or requests.Session()
 
