@@ -66,6 +66,7 @@ class MercadoPagoPointLedgerService:
 
         local_payment_id, external_reference, key_hash = cls._identity(
             company_id=company_id,
+            user_id=user_id,
             idempotency_key=idempotency_key,
         )
         normalized_amount = Decimal(str(amount)).quantize(Decimal("0.01"))
