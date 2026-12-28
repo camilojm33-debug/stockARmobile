@@ -127,7 +127,7 @@ def test_create_order_rejects_missing_terminal_and_token():
 def test_request_error_marks_result_as_uncertain_and_does_not_retry():
     session = FakeSession(error=requests.Timeout("timeout"))
     service = MercadoPagoPointService(session=session)
-    with pytest.raises(MercadoPagoPointError, match="incierto"):
+    with pytest.raises(MercadoPagoPointError, match="incierto") as exc_info:
         service.create_order(
             access_token="token",
             terminal_id="NEWLAND_N950__SERIAL123",
@@ -137,12 +137,15 @@ def test_request_error_marks_result_as_uncertain_and_does_not_retry():
             idempotency_key="stable-key",
         )
     assert len(session.calls) == 1
+    assert exc_info.value.uncertain is True
 
 
 def test_provider_error_is_reported_without_token():
     session = FakeSession(FakeResponse(401, {"message": "invalid access token"}))
-    with pytest.raises(MercadoPagoPointError):
+    with pytest.raises(MercadoPagoPointError) as exc_info:
         MercadoPagoPointService(session=session).list_terminals(access_token="secret-token")
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.uncertain is False
 
 
 
@@ -243,3 +246,16 @@ def test_point_webhook_signature_rejects_stale_or_missing_secret():
         data_id="ORD-POINT-1",
         now=1700000000,
     )
+
+
+
+def test_server_error_is_marked_uncertain_but_client_error_is_deterministic():
+    server = FakeSession(FakeResponse(503, {"message": "temporary error"}))
+    with pytest.raises(MercadoPagoPointError) as server_error:
+        MercadoPagoPointService(session=server).list_terminals(access_token="token")
+    assert server_error.value.uncertain is True
+
+    client = FakeSession(FakeResponse(400, {"message": "invalid terminal"}))
+    with pytest.raises(MercadoPagoPointError) as client_error:
+        MercadoPagoPointService(session=client).list_terminals(access_token="token")
+    assert client_error.value.uncertain is False
