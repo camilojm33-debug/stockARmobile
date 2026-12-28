@@ -921,7 +921,7 @@ def checkout():
 @tenant_required
 def api_cart_pricing():
     """Return server-resolved prices for the current POS cart and selected client."""
-    from app import Client, db, scope_query_to_company
+    from app import Client, MercadoPagoConnection, db, scope_query_to_company
 
     payload = request.get_json(silent=True) or {}
     if not isinstance(payload, dict):
@@ -1811,10 +1811,10 @@ def api_mp_point_create():
     if (request.headers.get("X-Cart-Tenant") or "").strip() != _cart_tenant_key():
         return _api_error("Carrito fuera de contexto de empresa o usuario.", status=409)
 
-    terminal_id = str(payload.get("terminal_id") or payload.get("point_terminal_id") or "").strip()
+    requested_terminal_id = str(payload.get("terminal_id") or payload.get("point_terminal_id") or "").strip()
     idempotency_key = str(payload.get("idempotency_key") or "").strip()
-    if not terminal_id or not idempotency_key:
-        return _api_error("Seleccioná una terminal Point y enviá una clave de idempotencia.", status=400)
+    if not idempotency_key:
+        return _api_error("Falta la clave de idempotencia del cobro Point.", status=400)
 
     raw_items = payload.get("items") or []
     items = {}
@@ -1915,6 +1915,26 @@ def api_mp_point_create():
         )
 
         oauth = MercadoPagoOAuthService()
+        connection = MercadoPagoConnection.query.filter_by(company_id=company_id).first()
+        if connection is None or str(connection.status or "").lower() != "connected":
+            return _api_error("Conectá la cuenta de Mercado Pago de esta empresa antes de cobrar con Point.", status=409)
+        try:
+            connection_metadata = json.loads(connection.metadata_json or "{}")
+        except (TypeError, ValueError):
+            connection_metadata = {}
+        point_settings = connection_metadata.get("point") if isinstance(connection_metadata.get("point"), dict) else {}
+        terminal_bindings = point_settings.get("terminal_bindings") if isinstance(point_settings.get("terminal_bindings"), dict) else {}
+        cash_register_id = getattr(open_session, "cash_register_id", None)
+        binding_key = f"{int(branch_id or 0)}:{int(cash_register_id or 0)}"
+        terminal_binding = terminal_bindings.get(binding_key)
+        if terminal_binding is None and cash_register_id:
+            terminal_binding = terminal_bindings.get(f"{int(branch_id or 0)}:0")
+        if not isinstance(terminal_binding, dict):
+            return _api_error("No hay una terminal Point vinculada a la sucursal y caja abiertas. Configurala en Administración → Mercado Pago Point.", status=409)
+        terminal_id = str(terminal_binding.get("terminal_id") or "").strip()
+        if not terminal_id or (requested_terminal_id and requested_terminal_id != terminal_id):
+            return _api_error("La terminal enviada no coincide con la terminal vinculada a esta caja.", status=409)
+
         access_token = oauth.ensure_access_token(company_id=company_id)
         point = MercadoPagoPointService()
         terminal_response = point.list_terminals(access_token=access_token, limit=50, offset=0)
@@ -1923,8 +1943,13 @@ def api_mp_point_create():
             (row for row in terminal_rows if isinstance(row, dict) and str(row.get("id") or "") == terminal_id),
             None,
         )
-        if terminal is None or str(terminal.get("operating_mode") or "").upper() != "PDV":
-            return _api_error("La terminal seleccionada no pertenece a esta cuenta o no está configurada en modo PDV.", status=409)
+        if (
+            terminal is None
+            or str(terminal.get("operating_mode") or "").upper() != "PDV"
+            or str(terminal.get("store_id") or "") != str(terminal_binding.get("store_id") or "")
+            or str(terminal.get("pos_id") or "") != str(terminal_binding.get("pos_id") or "")
+        ):
+            return _api_error("La terminal vinculada ya no coincide con la cuenta o dejó de estar configurada en modo PDV.", status=409)
 
         payment, reservation = MercadoPagoPointLedgerService.reserve(
             company_id=company_id,
