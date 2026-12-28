@@ -36,3 +36,21 @@ def test_point_webhook_rejects_invalid_signature_before_database_lookup(app, mon
     )
     assert response.status_code == 401
     assert "Firma" in response.get_json()["error"]
+
+
+
+def test_existing_billing_webhook_dispatches_only_order_events_to_point(app, monkeypatch):
+    from flask import jsonify
+    import mercadopago_point
+
+    monkeypatch.setattr(
+        mercadopago_point,
+        "webhook",
+        lambda: (jsonify({"received": True, "point_dispatch": True}), 200),
+    )
+    response = app.test_client().post(
+        "/admin/webhooks/mercadopago",
+        json={"type": "order", "data": {"id": "ORD-POINT-2"}},
+    )
+    assert response.status_code == 200
+    assert response.get_json()["point_dispatch"] is True
