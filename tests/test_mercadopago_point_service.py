@@ -141,10 +141,12 @@ def test_request_error_marks_result_as_uncertain_and_does_not_retry():
 
 
 def test_provider_error_is_reported_without_token():
-    session = FakeSession(FakeResponse(401, {"message": "invalid access token"}))
+    session = FakeSession(FakeResponse(401, {"message": "invalid access token", "error": "unauthorized"}))
     with pytest.raises(MercadoPagoPointError) as exc_info:
         MercadoPagoPointService(session=session).list_terminals(access_token="secret-token")
     assert exc_info.value.status_code == 401
+    assert exc_info.value.error_code == "unauthorized"
+    assert "secret-token" not in str(exc_info.value)
     assert exc_info.value.uncertain is False
 
 

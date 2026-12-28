@@ -150,3 +150,21 @@ def test_existing_webhook_records_only_verified_point_order_and_is_idempotent(ap
     )
     assert second.status_code == 200
     assert second.get_json()["duplicate"] is True
+
+
+
+def test_point_account_and_terminal_management_requires_company_pin(app, monkeypatch):
+    import company_billing
+    import mercadopago_point
+
+    monkeypatch.setattr(mercadopago_point, "_company_id", lambda: 123)
+    monkeypatch.setattr(company_billing, "_is_pin_verified", lambda company_id: False)
+
+    with app.test_request_context("/admin/mercado-pago/"):
+        response = mercadopago_point._require_company_pin()
+        assert response.status_code == 302
+        assert response.location.endswith("/admin/company-settings?panel=mercado-pago")
+
+    monkeypatch.setattr(company_billing, "_is_pin_verified", lambda company_id: int(company_id) == 123)
+    with app.test_request_context("/admin/mercado-pago/"):
+        assert mercadopago_point._require_company_pin() is None
