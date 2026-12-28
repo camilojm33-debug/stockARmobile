@@ -178,6 +178,7 @@ def webhook():
     """Receive Point order events without changing the existing payment webhook."""
     import hashlib
     import json
+    from datetime import datetime, timezone
     from decimal import Decimal, InvalidOperation
 
     from app import MercadoPagoConnection, Payment, PaymentHistory, WebhookEvent, db
@@ -200,9 +201,12 @@ def webhook():
     ):
         return jsonify({"error": "Firma de notificación inválida."}), 401
 
+    external_reference = str(data.get("external_reference") or "").strip()
+    if not external_reference:
+        return jsonify({"error": "La notificación no contiene la referencia externa."}), 400
     payment = Payment.query.filter_by(
         provider="mercadopago_point",
-        reference=order_id,
+        external_reference=external_reference,
     ).first()
     if payment is None:
         # Unknown/late notifications are acknowledged but never create a payment.
@@ -222,10 +226,17 @@ def webhook():
         current_app.logger.exception("Point webhook order lookup failed: payment_id=%s", payment.id)
         return jsonify({"error": "No se pudo consultar la orden en Mercado Pago."}), 502
 
+    try:
+        stored_payment_payload = json.loads(payment.payload_json or "{}")
+    except (TypeError, ValueError):
+        stored_payment_payload = {}
+    stored_order = stored_payment_payload.get("provider_order") if isinstance(stored_payment_payload.get("provider_order"), dict) else {}
     if (
         str(order.get("type") or "").lower() != "point"
+        or str(order.get("id") or "") != order_id
         or str(order.get("user_id") or "") != str(connection.mp_user_id or "")
         or str(order.get("external_reference") or "") != str(payment.external_reference or "")
+        or (stored_order.get("id") and str(stored_order.get("id")) != order_id)
     ):
         current_app.logger.error("Point webhook account/reference mismatch: payment_id=%s order_id=%s", payment.id, order_id)
         return jsonify({"error": "La orden no coincide con la cuenta o el cobro local."}), 409
@@ -276,7 +287,7 @@ def webhook():
         if current_status != "approved" or new_status == "refunded":
             payment.status = new_status
         if new_status == "approved" and payment.paid_at is None:
-            payment.paid_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).replace(tzinfo=None)
+            payment.paid_at = datetime.now(timezone.utc).replace(tzinfo=None)
         stored = json.loads(payment.payload_json or "{}")
         stored["state"] = new_status
         stored["provider_order"] = order
