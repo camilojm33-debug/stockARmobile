@@ -19,8 +19,9 @@ OAUTH_SESSION_KEY = "mercadopago_point_oauth_pending"
 
 def _company_id():
     from app import get_current_company_id
+    from flask_login import current_user
 
-    return get_current_company_id()
+    return get_current_company_id(current_user)
 
 
 @bp.get("/")
@@ -263,6 +264,12 @@ def select_terminal():
     point_config = metadata.setdefault("point", {})
     bindings = point_config.setdefault("terminal_bindings", {})
     binding_key = f"{branch_id}:{register_id or 0}"
+    if any(
+        str(binding.get("terminal_id") or "") == terminal_id and key != binding_key
+        for key, binding in bindings.items()
+        if isinstance(binding, dict)
+    ):
+        abort(409, description="Esta terminal ya está vinculada a otra caja de StockArMobile.")
     bindings[binding_key] = {
         "terminal_id": terminal_id,
         "store_id": str(terminal.get("store_id") or ""),
