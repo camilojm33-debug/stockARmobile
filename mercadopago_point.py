@@ -389,10 +389,14 @@ def refund_order(payment_id):
     access_token = oauth.ensure_access_token(company_id=company_id)
     point = MercadoPagoPointService()
     remote_order = point.get_order(access_token=access_token, order_id=order_id)
+    stored_immutable = stored.get("immutable") if isinstance(stored.get("immutable"), dict) else {}
+    remote_config = remote_order.get("config") if isinstance(remote_order.get("config"), dict) else {}
+    remote_point_config = remote_config.get("point") if isinstance(remote_config.get("point"), dict) else {}
     if (
         str(remote_order.get("user_id") or "") != str(connection.mp_user_id or "")
         or str(remote_order.get("type") or "").lower() != "point"
         or str(remote_order.get("external_reference") or "") != str(payment.external_reference or "")
+        or (stored_immutable.get("terminal_id") and str(remote_point_config.get("terminal_id") or "") != str(stored_immutable.get("terminal_id")))
         or str(remote_order.get("status") or "").lower() != "processed"
     ):
         abort(409, description="La orden no pertenece a esta cuenta o no admite reembolsos.")
@@ -405,6 +409,7 @@ def refund_order(payment_id):
     try:
         requested_amount = Decimal(str(payload.get("amount"))).quantize(Decimal("0.01")) if payload.get("amount") not in (None, "") else None
         original_amount = Decimal(str(provider_payment.get("amount") or payment.amount)).quantize(Decimal("0.01"))
+        local_amount = Decimal(str(payment.amount)).quantize(Decimal("0.01"))
         refunds = (remote_order.get("transactions") or {}).get("refunds") or []
         refunded_amount = sum(
             (
@@ -417,6 +422,8 @@ def refund_order(payment_id):
     except (InvalidOperation, TypeError, ValueError):
         abort(409, description="No se pudo validar el importe disponible para reembolsar.")
 
+    if original_amount != local_amount or str(remote_order.get("currency") or "ARS").upper() != str(payment.currency or "ARS").upper():
+        abort(409, description="El importe o la moneda de la orden no coincide con el registro local.")
     remaining = original_amount - refunded_amount
     if remaining <= 0:
         abort(409, description="La orden ya fue reembolsada completamente.")
