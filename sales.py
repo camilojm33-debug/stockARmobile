@@ -2557,7 +2557,7 @@ def api_mp_qr_finalize():
     if not is_point_payment:
         payment.reference = f"sale_id:{sale_id}"
     payment.payload_json = json.dumps({**draft_payload, "sale_id": sale_id}, ensure_ascii=False)
-    record_audit(action="pos_point_finalize" if is_point_payment else "pos_qr_finalize", entity="sale", entity_id=sale_id, detail=f"POS finalizado con pago {payment.payment_id or payment.preference_id}")
+    record_audit(action="pos_point_finalize" if is_point_payment else "pos_qr_finalize", entity="sale", entity_id=sale_id, detail=f"POS {flow_label} finalizado con pago {payment.payment_id or payment.preference_id}")
     db.session.commit()
     if not is_point_payment:
         _set_pos_qr_draft(None)
