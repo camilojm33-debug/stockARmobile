@@ -29,6 +29,9 @@ const CHECKOUT_ONLINE_ONLY_PREFIXES = [
   '/ventas/api/checkout',
   '/ventas/api/mp-qr/create',
   '/ventas/api/mp-qr/finalize',
+  '/ventas/api/mp-point/create',
+  '/ventas/api/mp-point/finalize',
+  '/ventas/api/mp-point/cancel',
 ];
 const SYNCABLE_POST_PREFIXES = [
   '/ventas/edit/',
