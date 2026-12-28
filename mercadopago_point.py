@@ -277,8 +277,14 @@ def select_terminal():
         metadata = {}
     if not isinstance(metadata, dict):
         metadata = {}
-    point_config = metadata.setdefault("point", {})
-    bindings = point_config.setdefault("terminal_bindings", {})
+    point_config = metadata.get("point")
+    if not isinstance(point_config, dict):
+        point_config = {}
+        metadata["point"] = point_config
+    bindings = point_config.get("terminal_bindings")
+    if not isinstance(bindings, dict):
+        bindings = {}
+        point_config["terminal_bindings"] = bindings
     binding_key = f"{branch_id}:{register_id or 0}"
     if any(
         str(binding.get("terminal_id") or "") == terminal_id and key != binding_key
