@@ -497,7 +497,7 @@ def webhook():
         )
     except (TypeError, ValueError):
         signature_max_age = 300
-    point_webhook_secret = os.environ.get("MP_POINT_WEBHOOK_SECRET", "")
+    point_webhook_secret = os.environ.get("MP_WEBHOOK_SECRET") or os.environ.get("WEBHOOK_SECRET", "")
     if not order_id or not request_id or not MercadoPagoPointService.validate_webhook_signature(
         secret=point_webhook_secret,
         request_id=request_id,
