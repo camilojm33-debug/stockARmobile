@@ -31,7 +31,7 @@ class MercadoPagoPointLedgerService:
         if not raw_key or len(raw_key) > 128:
             raise ValueError("La clave de idempotencia del cobro Point no es válida.")
         digest = hashlib.sha256(f"{int(company_id)}:{int(user_id)}:{raw_key}".encode("utf-8")).hexdigest()
-        return f"point_req_{digest}", f"point_{digest[:48]}", hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+        return f"point_req_{digest}", f"point_{digest[:48]}", digest
 
     @classmethod
     def lookup(cls, *, company_id: int, user_id: int, idempotency_key: str):
