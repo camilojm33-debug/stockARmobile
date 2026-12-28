@@ -183,3 +183,23 @@ def test_partial_refund_without_transaction_id_is_rejected_before_network():
             amount="10.00",
         )
     assert session.calls == []
+
+
+
+def test_list_all_terminals_collects_all_pages():
+    class PagedSession:
+        def __init__(self):
+            self.calls = []
+            self.pages = [
+                FakeResponse(200, {"data": {"terminals": [{"id": "T1"}]}, "paging": {"total": 2, "offset": 0, "limit": 1}}),
+                FakeResponse(200, {"data": {"terminals": [{"id": "T2"}]}, "paging": {"total": 2, "offset": 1, "limit": 1}}),
+            ]
+
+        def request(self, *args, **kwargs):
+            self.calls.append((args, kwargs))
+            return self.pages.pop(0)
+
+    session = PagedSession()
+    result = MercadoPagoPointService(session=session).list_all_terminals(access_token="token")
+    assert [row["id"] for row in result["data"]["terminals"]] == ["T1", "T2"]
+    assert [call[1]["params"]["offset"] for call in session.calls] == [0, 1]
