@@ -42,6 +42,7 @@ def index():
 @tenant_required
 @company_admin_required
 def connect():
+    from flask_login import current_user
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
 
     service = MercadoPagoOAuthService()
@@ -56,7 +57,7 @@ def connect():
     session[OAUTH_SESSION_KEY] = {
         "state": state,
         "company_id": company_id,
-        "user_id": int(current_app.login_manager._login_view and __import__("flask_login").current_user.id),
+        "user_id": int(current_user.id),
     }
     redirect_uri = service.oauth_redirect_uri(service.default_oauth_redirect_uri())
     return redirect(service.build_authorization_url(state=state, redirect_uri=redirect_uri))
