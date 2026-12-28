@@ -24,10 +24,25 @@ def _company_id():
     return getattr(g, "current_company_id", None) or get_current_company_id(current_user)
 
 
+def _require_company_pin():
+    """Keep Point account and terminal administration inside the Mi Empresa PIN boundary."""
+    from company_billing import _is_pin_verified
+
+    company_id = _company_id()
+    if company_id and _is_pin_verified(int(company_id)):
+        return None
+    flash("Validá el PIN de Mi Empresa para administrar Mercado Pago Point.", "warning")
+    return redirect(url_for("company_billing.company_settings", panel="mercado-pago"))
+
+
 @bp.get("/")
 @tenant_required
 @company_admin_required
 def index():
+    pin_response = _require_company_pin()
+    if pin_response is not None:
+        return pin_response
+
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
 
     service = MercadoPagoOAuthService()
@@ -45,6 +60,10 @@ def index():
 @tenant_required
 @company_admin_required
 def connect():
+    pin_response = _require_company_pin()
+    if pin_response is not None:
+        return pin_response
+
     from flask_login import current_user
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
 
@@ -70,6 +89,10 @@ def connect():
 @tenant_required
 @company_admin_required
 def callback():
+    pin_response = _require_company_pin()
+    if pin_response is not None:
+        return pin_response
+
     from flask_login import current_user
     from app import db
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
@@ -146,6 +169,10 @@ def callback():
 @tenant_required
 @company_admin_required
 def disconnect():
+    pin_response = _require_company_pin()
+    if pin_response is not None:
+        return pin_response
+
     from app import Payment, db
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
 
@@ -179,6 +206,10 @@ def disconnect():
 @tenant_required
 @company_admin_required
 def terminals():
+    pin_response = _require_company_pin()
+    if pin_response is not None:
+        return pin_response
+
     from app import Branch, CashRegister
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
     from services.mercadopago_point_service import MercadoPagoPointService, MercadoPagoPointError
@@ -192,8 +223,23 @@ def terminals():
             pos_id=request.args.get("pos_id"),
         )
     except (RuntimeError, ValueError, MercadoPagoPointError) as exc:
-        current_app.logger.warning("Point terminal listing failed: company_id=%s error_type=%s", company_id, type(exc).__name__)
-        flash("No se pudieron consultar las terminales de esta cuenta de Mercado Pago.", "danger")
+        status_code = getattr(exc, "status_code", None)
+        provider_error_code = getattr(exc, "error_code", None)
+        current_app.logger.warning(
+            "Point terminal listing failed: company_id=%s error_type=%s http_status=%s provider_error_code=%s",
+            company_id,
+            type(exc).__name__,
+            status_code if status_code is not None else "n/a",
+            provider_error_code or "n/a",
+        )
+        if status_code is not None:
+            flash(
+                f"No se pudieron consultar las terminales. Mercado Pago respondió HTTP {status_code}. "
+                "Revisá la autorización Point de la cuenta.",
+                "danger",
+            )
+        else:
+            flash("No se pudieron consultar las terminales de esta cuenta de Mercado Pago.", "danger")
         return redirect(url_for("mercadopago_point.index"))
 
     data = response.get("data") if isinstance(response.get("data"), dict) else {}
@@ -234,6 +280,10 @@ def terminals():
 @tenant_required
 @company_admin_required
 def select_terminal():
+    pin_response = _require_company_pin()
+    if pin_response is not None:
+        return pin_response
+
     import json
     from app import Branch, CashRegister, db
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
@@ -312,6 +362,10 @@ def select_terminal():
 @tenant_required
 @company_admin_required
 def cancel_order(payment_id):
+    pin_response = _require_company_pin()
+    if pin_response is not None:
+        return pin_response
+
     import json
     from app import Payment, db
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
@@ -356,6 +410,10 @@ def cancel_order(payment_id):
 @tenant_required
 @company_admin_required
 def refund_order(payment_id):
+    pin_response = _require_company_pin()
+    if pin_response is not None:
+        return pin_response
+
     import hashlib
     import json
     from decimal import Decimal, InvalidOperation
