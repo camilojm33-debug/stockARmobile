@@ -1,7 +1,7 @@
 """Rutas tenant-scoped para conexión y descubrimiento de Mercado Pago Point.
 
-La creación de órdenes se habilitará cuando exista el ledger persistente Point.
-Este blueprint no modifica el webhook ni el checkout de suscripciones/QR.
+El cobro Point se integra al ledger local existente y al proceso POS de ventas.
+Este blueprint no modifica el checkout de suscripciones/QR.
 """
 from __future__ import annotations
 
