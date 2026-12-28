@@ -2000,6 +2000,7 @@ def api_mp_point_create():
                 )
             except (MercadoPagoPointError, ValueError) as exc:
                 if isinstance(exc, MercadoPagoPointError) and exc.uncertain:
+                    db.session.rollback()
                     MercadoPagoPointLedgerService.mark_uncertain(
                         payment_id=payment.payment_id,
                         company_id=company_id,
@@ -2037,6 +2038,7 @@ def api_mp_point_create():
                     "message": str(exc)[:240],
                 }), 422
             except Exception as exc:
+                db.session.rollback()
                 MercadoPagoPointLedgerService.mark_uncertain(
                     payment_id=payment.payment_id,
                     company_id=company_id,
