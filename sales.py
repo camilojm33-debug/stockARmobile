@@ -1286,8 +1286,8 @@ def api_mp_qr_create():
     if isinstance(open_session, tuple):
         return open_session
 
-    from stockarmobile.branch_context import get_active_branch_id_for_company, get_default_branch_id
-    active_branch_id = get_active_branch_id_for_company(company_id)
+    from stockarmobile.branch_context import get_active_branch_id, get_default_branch_id
+    active_branch_id = get_active_branch_id()
     cash_session_branch_id = getattr(open_session, "branch_id", None)
     if (
         active_branch_id is not None
@@ -1835,8 +1835,8 @@ def api_mp_point_create():
     if isinstance(open_session, tuple):
         return open_session
 
-    from stockarmobile.branch_context import get_active_branch_id, get_default_branch_id
-    active_branch_id = get_active_branch_id()
+    from stockarmobile.branch_context import get_active_branch_id_for_company, get_default_branch_id
+    active_branch_id = get_active_branch_id_for_company(company_id)
     cash_session_branch_id = getattr(open_session, "branch_id", None)
     if active_branch_id is not None and cash_session_branch_id is not None and int(active_branch_id) != int(cash_session_branch_id):
         return _api_error("La caja abierta no corresponde a la sucursal activa.", status=409)
