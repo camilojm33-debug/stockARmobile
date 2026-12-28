@@ -2235,6 +2235,7 @@ def api_mp_qr_finalize():
     active_company_id = int(getattr(g, "current_company_id", None) or getattr(current_user, "company_id", 0) or 0)
     payment = Payment.query.filter_by(id=draft_id).with_for_update().first_or_404()
     is_point_payment = payment.provider == "mercadopago_point"
+    flow_label = "Point" if is_point_payment else "QR"
     company_id = active_company_id if is_point_payment else int(getattr(current_user, "company_id", 0) or 0)
     if not company_id or int(payment.company_id or 0) != company_id:
         abort(404)
@@ -2243,14 +2244,15 @@ def api_mp_qr_finalize():
 
     def reconciliation_attention(message, *, code="reconciliation_attention"):
         current_app.logger.error(
-            "POS QR requiere conciliacion: payment_id=%s company_id=%s user_id=%s reason=%s",
+            "POS %s requiere conciliacion: payment_id=%s company_id=%s user_id=%s reason=%s",
+            flow_label,
             payment.id,
             company_id,
             current_user.id,
             message,
         )
         record_audit(
-            action="pos_qr_reconciliation_attention",
+            action="pos_point_reconciliation_attention" if is_point_payment else "pos_qr_reconciliation_attention",
             entity="payment",
             entity_id=payment.id,
             detail=str(message)[:1000],
@@ -2266,7 +2268,7 @@ def api_mp_qr_finalize():
         or int(payment.user_id) != int(current_user.id)
     ):
         return reconciliation_attention(
-            "El pago presencial no corresponde al usuario que intenta confirmarlo."
+            f"El pago {flow_label} no corresponde al usuario que intenta confirmarlo."
         )
 
     try:
@@ -2317,14 +2319,14 @@ def api_mp_qr_finalize():
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
     except (InvalidOperation, TypeError, ValueError):
-        return reconciliation_attention("No se pudo validar el importe aprobado del pago QR.")
+        return reconciliation_attention(f"No se pudo validar el importe aprobado del pago {flow_label}.")
     if not snapshot_amount.is_finite() or not approved_amount.is_finite() or snapshot_amount != approved_amount:
-        return reconciliation_attention("El importe aprobado no coincide con el importe del carrito QR.")
+        return reconciliation_attention(f"El importe aprobado no coincide con el importe del carrito {flow_label}.")
 
     snapshot_currency = str(snapshot.get("currency") or "").strip().upper()
     payment_currency = str(payment.currency or "").strip().upper()
     if not snapshot_currency or snapshot_currency != payment_currency:
-        return reconciliation_attention("La moneda del pago aprobado no coincide con el carrito QR.")
+        return reconciliation_attention(f"La moneda del pago aprobado no coincide con el carrito {flow_label}.")
 
     snapshot_branch_id = snapshot.get("branch_id")
     snapshot_cash_session_id = snapshot.get("cash_session_id")
@@ -2348,14 +2350,14 @@ def api_mp_qr_finalize():
             json.dumps(snapshot.get("items") or [], sort_keys=True).encode("utf-8")
         ).hexdigest()
         if stored_cart_hash not in {full_snapshot_hash, legacy_items_hash}:
-            return reconciliation_attention("El snapshot del carrito QR fue alterado o está incompleto.")
+            return reconciliation_attention(f"El snapshot del carrito {flow_label} fue alterado o está incompleto.")
 
     existing_sale_id = draft_payload.get("sale_id")
     if existing_sale_id:
         try:
             existing_sale_id = int(existing_sale_id)
         except (TypeError, ValueError):
-            return reconciliation_attention("El pago QR apunta a una venta inválida.")
+            return reconciliation_attention(f"El pago {flow_label} apunta a una venta inválida.")
         existing_sale = (
             scope_query_to_company(Sale.query, Sale)
             .filter(Sale.id == existing_sale_id)
@@ -2367,7 +2369,7 @@ def api_mp_qr_finalize():
             or int(existing_sale.company_id or 0) != int(company_id)
             or str(existing_sale.qr_reference or "") != str(expected_qr_reference)
         ):
-            return reconciliation_attention("No se pudo validar la venta ya asociada al pago QR.")
+            return reconciliation_attention(f"No se pudo validar la venta ya asociada al pago {flow_label}.")
         return jsonify({
             "sale_id": existing_sale.id,
             "redirect_url": url_for("sales.success", sale_id=existing_sale.id),
@@ -2415,7 +2417,7 @@ def api_mp_qr_finalize():
     open_session = _require_open_cash_session(json_response=True)
     if isinstance(open_session, tuple):
         return reconciliation_attention(
-            "No hay una caja abierta para finalizar el pago aprobado. Revisá el pago antes de continuar.",
+            f"No hay una caja abierta para finalizar el pago {flow_label} aprobado. Revisá el pago antes de continuar.",
             code="cash_session_required",
         )
     if snapshot_cash_session_id not in (None, ""):
@@ -2425,7 +2427,7 @@ def api_mp_qr_finalize():
             return reconciliation_attention("El pago QR tiene una caja de origen inválida.")
         if int(getattr(open_session, "id", 0) or 0) != origin_cash_session_id:
             return reconciliation_attention(
-                "Este pago presencial pertenece a otra caja. Revisá el pago antes de confirmar la venta.",
+                f"Este pago {flow_label} pertenece a otra caja. Revisá el pago antes de confirmar la venta.",
                 code="cash_session_mismatch",
             )
 
