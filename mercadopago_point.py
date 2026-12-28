@@ -428,14 +428,21 @@ def refund_order(payment_id):
             continue
         previous_response = previous.get("provider_response") if isinstance(previous.get("provider_response"), dict) else {}
         previous_refund_id = str(previous_response.get("id") or "")
-        matched = bool(previous_refund_id and any(str(row.get("id") or "") == previous_refund_id for row in refund_rows))
+        matched = bool(previous_refund_id and any(
+            str(row.get("id") or "") == previous_refund_id
+            and str(row.get("status") or "").lower() == "processed"
+            for row in refund_rows
+        ))
         if previous.get("amount") == "FULL" and str(remote_order.get("status") or "").lower() == "refunded":
-            matched = True
+            matched = bool(refund_rows) and all(
+                str(row.get("status") or "").lower() == "processed" for row in refund_rows
+            )
         if not matched and previous.get("amount") not in (None, "FULL"):
             try:
                 previous_amount = Decimal(str(previous.get("amount"))).quantize(Decimal("0.01"))
                 matched = any(
                     Decimal(str(row.get("amount") or "0")).quantize(Decimal("0.01")) == previous_amount
+                    and str(row.get("status") or "").lower() == "processed"
                     for row in refund_rows
                 )
             except (InvalidOperation, TypeError, ValueError):
@@ -496,14 +503,24 @@ def refund_order(payment_id):
         stored = json.loads(payment.payload_json or "{}")
     except (TypeError, ValueError):
         stored = {}
+    confirmed_refunds = [
+        item for item in ((confirmed.get("transactions") or {}).get("refunds") or [])
+        if isinstance(item, dict)
+    ]
+    order_refunded = str(confirmed.get("status") or "").lower() == "refunded"
+    refunds_processed = bool(confirmed_refunds) and all(
+        str(item.get("status") or "").lower() == "processed" for item in confirmed_refunds
+    )
     for item in stored.get("refund_attempts", []):
         if isinstance(item, dict) and item.get("key_hash") == key_hash:
-            item["state"] = "submitted"
+            item["state"] = "confirmed" if (refunds_processed or (order_refunded and refunds_processed)) else "submitted"
             item["provider_response"] = result
     stored["provider_order"] = confirmed
-    if str(confirmed.get("status") or "").lower() == "refunded":
+    if order_refunded and refunds_processed:
         payment.status = "refunded"
         stored["state"] = "refunded"
+    else:
+        stored["state"] = "refund_pending" if str(result.get("status") or "").lower() in {"processing", "pending"} or order_refunded else "partially_refunded"
     payment.payload_json = json.dumps(stored, ensure_ascii=False)
     db.session.add(PaymentHistory(
         payment_id=payment.id,
