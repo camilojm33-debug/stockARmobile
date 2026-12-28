@@ -344,6 +344,7 @@
                 <option value="TARJETA">Tarjeta</option>
                 <option value="TRANSFERENCIA">Transferencia</option>
                 <option value="QR Mercado Pago">QR Mercado Pago</option>
+                <option value="Mercado Pago Point">Mercado Pago Point (POS)</option>
               </select>
             </div>
             <div class="col-md-6">
@@ -394,6 +395,26 @@
                   </div>
                   <div class="small text-muted mt-2" id="mp-qr-panel-operation"></div>
                   <div class="small text-muted" id="mp-qr-panel-datetime"></div>
+                </div>
+              </div>
+            </div>
+            <div class="col-12 d-none" id="checkout-point-panel">
+              <div class="card border-success shadow-sm">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                  <div>
+                    <div class="small text-muted">Mercado Pago Point · Cobro presencial</div>
+                    <div class="fw-semibold" id="mp-point-panel-title">Listo para enviar el cobro</div>
+                  </div>
+                  <span class="badge text-bg-secondary" id="mp-point-panel-badge">Sin iniciar</span>
+                </div>
+                <div class="card-body text-center">
+                  <div class="mb-2 fw-semibold" id="mp-point-panel-amount">Total a cobrar: $0.00</div>
+                  <div class="small text-muted" id="mp-point-panel-status">La terminal asignada a la sucursal y caja activa recibirá el importe automáticamente.</div>
+                  <div class="small text-muted mt-2" id="mp-point-panel-operation"></div>
+                  <div class="d-flex flex-wrap justify-content-center gap-2 mt-3">
+                    <button id="mp-point-cancel-button" class="btn btn-outline-danger d-none" type="button" onclick="cancelMercadoPagoPointCheckout()">Cancelar cobro Point</button>
+                    <a class="btn btn-link" href="{{ url_for('mercadopago_point.index') }}" target="_blank" rel="noopener noreferrer">Configurar Mercado Pago Point</a>
+                  </div>
                 </div>
               </div>
             </div>
