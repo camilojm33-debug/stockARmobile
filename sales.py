@@ -1788,6 +1788,266 @@ def api_mp_qr_create():
         )
 
 
+@bp.route("/api/mp-point/create", methods=["POST"])
+@tenant_required
+def api_mp_point_create():
+    """Create a Point PDV order from the server-calculated active POS cart."""
+    from app import Client, Payment, db, scope_query_to_company
+    from services.mercadopago_oauth_service import MercadoPagoOAuthService
+    from services.mercadopago_point_service import MercadoPagoPointService, MercadoPagoPointError
+    from services.mercadopago_point_ledger_service import (
+        MercadoPagoPointLedgerError,
+        MercadoPagoPointLedgerService,
+    )
+
+    payload = request.get_json(silent=True) or {}
+    company_id = int(getattr(g, "current_company_id", None) or getattr(current_user, "company_id", 0) or 0)
+    user_id = int(current_user.id)
+    if not company_id:
+        return _api_error("No hay una empresa activa para cobrar con Point.", status=403)
+    if payload.get("quote_id") or payload.get("quoteId"):
+        return _api_error("El cobro Point de presupuestos se habilitará en una etapa posterior. Cobrá el carrito normal por ahora.", status=400)
+
+    if (request.headers.get("X-Cart-Tenant") or "").strip() != _cart_tenant_key():
+        return _api_error("Carrito fuera de contexto de empresa o usuario.", status=409)
+
+    terminal_id = str(payload.get("terminal_id") or payload.get("point_terminal_id") or "").strip()
+    idempotency_key = str(payload.get("idempotency_key") or "").strip()
+    if not terminal_id or not idempotency_key:
+        return _api_error("Seleccioná una terminal Point y enviá una clave de idempotencia.", status=400)
+
+    raw_items = payload.get("items") or []
+    items = {}
+    try:
+        for item in raw_items:
+            product_id = int(item.get("productId") or item.get("product_id") or 0)
+            quantity = _to_float(item.get("quantity") or 0)
+            if product_id > 0 and quantity > 0:
+                items[str(product_id)] = quantity
+    except (TypeError, ValueError):
+        return _api_error("Datos de carrito inválidos.", status=400)
+    if not items:
+        return _api_error("El carrito está vacío.", status=400)
+
+    open_session = _require_open_cash_session(json_response=True)
+    if isinstance(open_session, tuple):
+        return open_session
+
+    from stockarmobile.branch_context import get_active_branch_id, get_default_branch_id
+    active_branch_id = get_active_branch_id()
+    cash_session_branch_id = getattr(open_session, "branch_id", None)
+    if active_branch_id is not None and cash_session_branch_id is not None and int(active_branch_id) != int(cash_session_branch_id):
+        return _api_error("La caja abierta no corresponde a la sucursal activa.", status=409)
+    branch_id = cash_session_branch_id or active_branch_id or get_default_branch_id(company_id)
+
+    try:
+        selected_client = None
+        raw_client_id = payload.get("client_id") or payload.get("cliente_id")
+        if raw_client_id not in (None, ""):
+            try:
+                client_id = int(raw_client_id)
+            except (TypeError, ValueError):
+                return _api_error("Cliente inválido para esta empresa.", status=400)
+            selected_client = scope_query_to_company(
+                Client.query.filter_by(id=client_id, active=True), Client
+            ).first()
+            if selected_client is None:
+                return _api_error("El cliente seleccionado no pertenece a tu empresa.", status=400)
+
+        lines = _calculate_lines(
+            items,
+            lock_for_update=True,
+            discount_overrides=(payload.get("line_discounts") or payload.get("line_discount_overrides") or {}),
+        )
+        if selected_client is not None:
+            from services.wholesale_pricing_service import apply_wholesale_prices
+            lines = apply_wholesale_prices(lines, company_id=company_id, client=selected_client)
+
+        from services.sales.discount_service import DiscountService
+        from services.promotion_service import PromotionEngine
+        retail_lines = [line for line in lines if line.get("price_source") != "mayorista"]
+        promotion_names = []
+        if retail_lines:
+            enriched, _ = PromotionEngine.apply_to_lines(company_id=company_id, lines=retail_lines)
+            for original, candidate in zip(retail_lines, enriched):
+                chosen_discount, promotion_wins = DiscountService.prefer_promotion_discount(
+                    original["discount"], candidate["discount"]
+                )
+                original["discount"] = chosen_discount
+                if promotion_wins and candidate.get("promotion") is not None:
+                    promotion = candidate["promotion"]
+                    original["promotion"] = promotion
+                    if promotion.promotion_name and promotion.promotion_name not in promotion_names:
+                        promotion_names.append(promotion.promotion_name)
+
+        sale_totals = PricingService.calculate(
+            [{"price": line["price"], "quantity": line["quantity"], "line_discount": line["discount"]} for line in lines],
+            payload,
+        )
+        final_total = sale_totals["total"]
+        if final_total <= 0:
+            return _api_error("El total de la venta debe ser mayor que cero.", status=400)
+
+        snapshot_items = [
+            {
+                "productId": int(line["product"].id),
+                "name": str(line["product"].name or ""),
+                "price": float(line["price"]),
+                "quantity": float(line["quantity"]),
+                "discount": float(line["discount"] or 0),
+                "price_source": line.get("price_source", "minorista"),
+                "price_list_id": line.get("price_list_id"),
+                "wholesale_discount_percent": line.get("wholesale_discount_percent"),
+                "wholesale_reference_price": line.get("wholesale_reference_price"),
+                "barcode": str(line["product"].barcode or ""),
+            }
+            for line in lines
+        ]
+        snapshot = _pos_qr_snapshot(
+            snapshot_items,
+            payload,
+            total_amount=final_total,
+            currency="ARS",
+            branch_id=branch_id,
+            cash_session_id=getattr(open_session, "id", None),
+            pricing_result=sale_totals,
+            promotion_names=promotion_names,
+        )
+
+        oauth = MercadoPagoOAuthService()
+        access_token = oauth.ensure_access_token(company_id=company_id)
+        point = MercadoPagoPointService()
+        terminal_response = point.list_terminals(access_token=access_token, limit=50, offset=0)
+        terminal_rows = ((terminal_response.get("data") or {}).get("terminals") or [])
+        terminal = next(
+            (row for row in terminal_rows if isinstance(row, dict) and str(row.get("id") or "") == terminal_id),
+            None,
+        )
+        if terminal is None or str(terminal.get("operating_mode") or "").upper() != "PDV":
+            return _api_error("La terminal seleccionada no pertenece a esta cuenta o no está configurada en modo PDV.", status=409)
+
+        payment, reservation = MercadoPagoPointLedgerService.reserve(
+            company_id=company_id,
+            user_id=user_id,
+            amount=final_total,
+            terminal_id=terminal_id,
+            idempotency_key=idempotency_key,
+            branch_id=branch_id,
+            cash_session_id=getattr(open_session, "id", None),
+            sale_snapshot=snapshot,
+        )
+        try:
+            stored_payload = json.loads(payment.payload_json or "{}")
+        except (TypeError, ValueError):
+            stored_payload = {}
+        stored_payload["snapshot"] = snapshot
+        stored_payload["point_external_reference"] = payment.external_reference
+        stored_payload["point_reference_fields"] = {
+            "payment_id": str(payment.id),
+            "company_id": str(company_id),
+            "user_id": str(user_id),
+            "branch_id": str(branch_id or ""),
+            "cash_session_id": str(getattr(open_session, "id", "") or ""),
+            "cart_hash": str(snapshot.get("cart_hash") or ""),
+        }
+        payment.payload_json = json.dumps(stored_payload, ensure_ascii=False)
+        db.session.commit()
+
+        if reservation == "existing_order":
+            order_id = str(payment.reference or (stored_payload.get("provider_order") or {}).get("id") or "")
+            if not order_id:
+                return _api_error("El intento Point existente requiere conciliación; no se creó otro cobro.", status=409)
+            order = point.get_order(access_token=access_token, order_id=order_id)
+        else:
+            try:
+                order = point.create_order(
+                    access_token=access_token,
+                    terminal_id=terminal_id,
+                    amount=final_total,
+                    external_reference=payment.external_reference,
+                    description="StockArMobile - Venta en punto de venta",
+                    idempotency_key=payment.payment_id,
+                )
+                MercadoPagoPointLedgerService.mark_order_created(
+                    payment_id=payment.payment_id,
+                    company_id=company_id,
+                    order=order,
+                )
+            except Exception as exc:
+                MercadoPagoPointLedgerService.mark_uncertain(
+                    payment_id=payment.payment_id,
+                    company_id=company_id,
+                    reason=type(exc).__name__,
+                )
+                current_app.logger.exception(
+                    "Point order creation uncertain: payment_id=%s company_id=%s",
+                    payment.id,
+                    company_id,
+                )
+                return jsonify({
+                    "success": False,
+                    "status": "uncertain",
+                    "payment_id": payment.id,
+                    "message": "Mercado Pago no confirmó la respuesta. No vuelvas a enviar el cobro; primero se debe conciliar.",
+                }), 502
+
+        return jsonify({
+            "success": True,
+            "status": str(order.get("status") or payment.status or "pending"),
+            "payment_id": payment.id,
+            "order_id": str(order.get("id") or payment.reference or ""),
+            "amount": float(payment.amount or 0),
+            "currency": payment.currency or "ARS",
+            "status_url": url_for("sales.api_mp_point_status", draft_id=payment.id),
+            "finalize_url": url_for("sales.api_mp_point_finalize", draft_id=payment.id),
+        })
+    except (MercadoPagoPointLedgerError, MercadoPagoPointError, ValueError, RuntimeError) as exc:
+        db.session.rollback()
+        current_app.logger.warning(
+            "Point POS create rejected: company_id=%s user_id=%s error_type=%s",
+            company_id,
+            user_id,
+            type(exc).__name__,
+        )
+        return _api_error(str(exc), status=409)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Unexpected Point POS create error: company_id=%s user_id=%s", company_id, user_id)
+        return _api_error("No se pudo iniciar el cobro con Mercado Pago Point.", status=500)
+
+
+@bp.route("/api/mp-point/status", methods=["GET"])
+@tenant_required
+def api_mp_point_status():
+    from app import Payment
+
+    company_id = int(getattr(g, "current_company_id", None) or getattr(current_user, "company_id", 0) or 0)
+    draft_id = request.args.get("draft_id", type=int)
+    if not draft_id:
+        return jsonify({"error": "draft_id requerido"}), 400
+    payment = Payment.query.filter_by(
+        id=draft_id,
+        company_id=company_id,
+        provider="mercadopago_point",
+    ).first_or_404()
+    try:
+        stored = json.loads(payment.payload_json or "{}")
+    except (TypeError, ValueError):
+        stored = {}
+    status = str(payment.status or "pending").lower()
+    order = stored.get("provider_order") if isinstance(stored.get("provider_order"), dict) else {}
+    return jsonify({
+        "payment_id": payment.id,
+        "status": status,
+        "status_label": "Pago recibido" if status == "approved" else "Esperando pago en Point" if status in {"pending", "processing", "action_required", "uncertain"} else status.title(),
+        "amount": float(payment.amount or 0),
+        "currency": payment.currency or "ARS",
+        "order_id": str(order.get("id") or payment.reference or ""),
+        "can_process_sale": status == "approved",
+        "finalize_url": url_for("sales.api_mp_point_finalize", draft_id=payment.id),
+    })
+
+
 @bp.route("/api/mp-qr/status", methods=["GET"])
 @tenant_required
 def api_mp_qr_status():
