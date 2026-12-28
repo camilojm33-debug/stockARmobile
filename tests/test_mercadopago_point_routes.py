@@ -27,7 +27,7 @@ def test_point_webhook_rejects_invalid_signature_before_database_lookup(app, mon
     monkeypatch.setattr(
         MercadoPagoPointService,
         "validate_webhook_signature",
-        lambda self, **kwargs: False,
+        lambda **kwargs: False,
     )
     response = app.test_client().post(
         "/admin/mercado-pago/webhook?data.id=ORD-POINT-1",
