@@ -26,11 +26,11 @@ class MercadoPagoPointLedgerService:
         return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
 
     @classmethod
-    def _identity(cls, *, company_id: int, idempotency_key: str) -> tuple[str, str, str]:
+    def _identity(cls, *, company_id: int, user_id: int, idempotency_key: str) -> tuple[str, str, str]:
         raw_key = str(idempotency_key or "").strip()
         if not raw_key or len(raw_key) > 128:
             raise ValueError("La clave de idempotencia del cobro Point no es válida.")
-        digest = hashlib.sha256(f"{int(company_id)}:{raw_key}".encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(f"{int(company_id)}:{int(user_id)}:{raw_key}".encode("utf-8")).hexdigest()
         return f"point_req_{digest}", f"point_{digest[:48]}", hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
     @classmethod
@@ -39,6 +39,7 @@ class MercadoPagoPointLedgerService:
 
         local_payment_id, _external_reference, _key_hash = cls._identity(
             company_id=company_id,
+            user_id=user_id,
             idempotency_key=idempotency_key,
         )
         return Payment.query.filter_by(
@@ -76,6 +77,7 @@ class MercadoPagoPointLedgerService:
 
         immutable = {
             "company_id": int(company_id),
+            "user_id": int(user_id),
             "terminal_id": terminal,
             "amount": format(normalized_amount, ".2f"),
             "currency": "ARS",
@@ -95,6 +97,7 @@ class MercadoPagoPointLedgerService:
         existing = Payment.query.filter_by(
             payment_id=local_payment_id,
             company_id=int(company_id),
+            user_id=int(user_id),
             provider=cls.PROVIDER,
         ).with_for_update().first()
         if existing is not None:
@@ -122,6 +125,7 @@ class MercadoPagoPointLedgerService:
             concurrent = Payment.query.filter_by(
                 payment_id=local_payment_id,
                 company_id=int(company_id),
+                user_id=int(user_id),
                 provider=cls.PROVIDER,
             ).first()
             if concurrent is None:
