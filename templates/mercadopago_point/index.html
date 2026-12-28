@@ -1,0 +1,55 @@
+{% extends "base_master.html" %}
+{% block title %}Mercado Pago Point - StockArMobile{% endblock %}
+{% block content %}
+<div class="app-shell py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+      <h1 class="h3 mb-1">Mercado Pago Point</h1>
+      <p class="text-muted mb-0">Conectá la cuenta de tu comercio y consultá las terminales configuradas en modo PDV.</p>
+    </div>
+    <a class="btn btn-outline-secondary" href="{{ url_for('sales.new_sale') }}">Volver al PDV</a>
+  </div>
+
+  {% if not oauth_ready %}
+  <div class="alert alert-warning">
+    La conexión OAuth todavía no está configurada. Faltan variables de aplicación: {{ missing_oauth_config|join(', ') }}.
+    No se muestran ni se modifican secretos desde esta pantalla.
+  </div>
+  {% endif %}
+
+  <div class="card shadow-sm border-0 mb-3">
+    <div class="card-body p-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div>
+          <h2 class="h5 mb-1">Cuenta de cobro del comercio</h2>
+          {% if connection.connected %}
+            <span class="badge text-bg-success">Conectada</span>
+            <div class="mt-2">{{ connection.account_name or 'Cuenta Mercado Pago' }}</div>
+            <small class="text-muted">{{ connection.account_email or '' }} · ID {{ connection.mp_user_id or '' }}</small>
+          {% else %}
+            <span class="badge text-bg-secondary">No conectada</span>
+            <p class="text-muted mb-0 mt-2">Cada empresa conecta su propia cuenta. Los cobros se acreditarán directamente en esa cuenta.</p>
+          {% endif %}
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+          {% if connection.connected %}
+            <a class="btn btn-primary" href="{{ url_for('mercadopago_point.terminals') }}">Consultar terminales PDV</a>
+            <form method="post" action="{{ url_for('mercadopago_point.disconnect') }}" onsubmit="return confirm('¿Desconectar la cuenta de Mercado Pago de esta empresa?');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-outline-danger" type="submit">Desconectar</button>
+            </form>
+          {% else %}
+            <a class="btn btn-primary {% if not oauth_ready %}disabled{% endif %}" href="{{ url_for('mercadopago_point.connect') }}">Conectar mi Mercado Pago</a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="alert alert-info">
+    <strong>Etapa inicial:</strong> esta pantalla conecta la cuenta y descubre terminales Point en modo PDV.
+    El envío de cobros se habilitará cuando estén implementados y validados el registro persistente de órdenes, la idempotencia local y la confirmación por webhook.
+    El QR de Mercado Pago y los pagos de suscripciones continúan funcionando por sus circuitos actuales.
+  </div>
+</div>
+{% endblock %}
