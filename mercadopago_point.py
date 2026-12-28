@@ -303,6 +303,152 @@ def cancel_order(payment_id):
     return redirect(url_for("mercadopago_point.index"))
 
 
+@bp.post("/orders/<int:payment_id>/refund")
+@tenant_required
+@company_admin_required
+def refund_order(payment_id):
+    import hashlib
+    import json
+    from decimal import Decimal, InvalidOperation
+
+    from app import MercadoPagoConnection, Payment, PaymentHistory, db
+    from services.mercadopago_oauth_service import MercadoPagoOAuthService
+    from services.mercadopago_point_service import MercadoPagoPointService
+
+    company_id = int(_company_id())
+    payload = request.get_json(silent=True) or {}
+    idempotency_key = str(payload.get("idempotency_key") or "").strip()
+    if not idempotency_key or len(idempotency_key) > 128:
+        abort(400, description="Se requiere una clave de idempotencia para el reembolso.")
+    key_hash = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    payment = Payment.query.filter_by(
+        id=payment_id,
+        company_id=company_id,
+        provider="mercadopago_point",
+    ).with_for_update().first_or_404()
+    if str(payment.status or "").lower() not in {"approved", "refunded"}:
+        abort(409, description="Solo se pueden reembolsar cobros Point aprobados.")
+    try:
+        stored = json.loads(payment.payload_json or "{}")
+    except (TypeError, ValueError):
+        stored = {}
+    order = stored.get("provider_order") if isinstance(stored.get("provider_order"), dict) else {}
+    order_id = str(order.get("id") or "").strip()
+    if not order_id:
+        abort(409, description="No se encontró la orden Point para reembolsar.")
+
+    attempts = stored.setdefault("refund_attempts", [])
+    if any(item.get("key_hash") == key_hash for item in attempts if isinstance(item, dict)):
+        abort(409, description="Esta clave de reembolso ya fue utilizada. Consultá el estado antes de volver a intentar.")
+
+    connection = MercadoPagoConnection.query.filter_by(company_id=company_id).first()
+    if connection is None or not connection.mp_user_id:
+        abort(409, description="No se pudo validar la cuenta receptora del cobro.")
+    oauth = MercadoPagoOAuthService()
+    access_token = oauth.ensure_access_token(company_id=company_id)
+    point = MercadoPagoPointService()
+    remote_order = point.get_order(access_token=access_token, order_id=order_id)
+    if (
+        str(remote_order.get("user_id") or "") != str(connection.mp_user_id or "")
+        or str(remote_order.get("type") or "").lower() != "point"
+        or str(remote_order.get("external_reference") or "") != str(payment.external_reference or "")
+        or str(remote_order.get("status") or "").lower() != "processed"
+    ):
+        abort(409, description="La orden no pertenece a esta cuenta o no admite reembolsos.")
+
+    payments = (remote_order.get("transactions") or {}).get("payments") or []
+    if not payments:
+        abort(409, description="La orden no contiene una transacción reembolsable.")
+    provider_payment = payments[0]
+    transaction_id = str(provider_payment.get("id") or "").strip()
+    try:
+        requested_amount = Decimal(str(payload.get("amount"))).quantize(Decimal("0.01")) if payload.get("amount") not in (None, "") else None
+        original_amount = Decimal(str(provider_payment.get("amount") or payment.amount)).quantize(Decimal("0.01"))
+        refunds = (remote_order.get("transactions") or {}).get("refunds") or []
+        refunded_amount = sum(
+            (
+                Decimal(str(refund.get("amount") or "0")).quantize(Decimal("0.01"))
+                for refund in refunds
+                if str(refund.get("status") or "").lower() in {"processed", "processing"}
+            ),
+            Decimal("0.00"),
+        )
+    except (InvalidOperation, TypeError, ValueError):
+        abort(409, description="No se pudo validar el importe disponible para reembolsar.")
+
+    remaining = original_amount - refunded_amount
+    if remaining <= 0:
+        abort(409, description="La orden ya fue reembolsada completamente.")
+    if requested_amount is not None and (not requested_amount.is_finite() or requested_amount <= 0 or requested_amount > remaining):
+        abort(400, description="El importe parcial debe ser mayor que cero y no superar el saldo reembolsable.")
+    if requested_amount is None and refunded_amount > 0:
+        abort(409, description="La orden ya tiene reembolsos parciales. Indicá el importe restante para completar la devolución.")
+
+    attempt = {
+        "key_hash": key_hash,
+        "amount": format(requested_amount, ".2f") if requested_amount is not None else "FULL",
+        "state": "processing",
+    }
+    attempts.append(attempt)
+    stored["refund_attempts"] = attempts
+    payment.payload_json = json.dumps(stored, ensure_ascii=False)
+    db.session.commit()
+
+    try:
+        result = point.refund_order(
+            access_token=access_token,
+            order_id=order_id,
+            idempotency_key=f"point-refund-{payment.id}-{key_hash[:48]}",
+            transaction_id=transaction_id if requested_amount is not None else None,
+            amount=requested_amount,
+        )
+        confirmed = point.get_order(access_token=access_token, order_id=order_id)
+    except Exception as exc:
+        try:
+            stored = json.loads(payment.payload_json or "{}")
+        except (TypeError, ValueError):
+            stored = {}
+        for item in stored.get("refund_attempts", []):
+            if isinstance(item, dict) and item.get("key_hash") == key_hash:
+                item["state"] = "uncertain"
+                item["error_type"] = type(exc).__name__
+        payment.payload_json = json.dumps(stored, ensure_ascii=False)
+        db.session.commit()
+        current_app.logger.exception("Point refund result uncertain: payment_id=%s", payment.id)
+        return jsonify({"success": False, "status": "uncertain", "message": "El reembolso quedó pendiente de conciliación. No lo repitas con otra clave."}), 502
+
+    try:
+        stored = json.loads(payment.payload_json or "{}")
+    except (TypeError, ValueError):
+        stored = {}
+    for item in stored.get("refund_attempts", []):
+        if isinstance(item, dict) and item.get("key_hash") == key_hash:
+            item["state"] = "submitted"
+            item["provider_response"] = result
+    stored["provider_order"] = confirmed
+    if str(confirmed.get("status") or "").lower() == "refunded":
+        payment.status = "refunded"
+        stored["state"] = "refunded"
+    payment.payload_json = json.dumps(stored, ensure_ascii=False)
+    db.session.add(PaymentHistory(
+        payment_id=payment.id,
+        company_id=payment.company_id,
+        event="point_order_refund",
+        detail=f"Reembolso Point solicitado para order {order_id}",
+        source="mercadopago_point",
+        event_id=f"point_refund_{payment.id}_{key_hash[:48]}",
+        payload_json=json.dumps(result, ensure_ascii=False),
+        status=str(confirmed.get("status") or "processed"),
+    ))
+    db.session.commit()
+    return jsonify({
+        "success": True,
+        "status": str(confirmed.get("status") or result.get("status") or "processing"),
+        "order_id": order_id,
+        "refunds": (confirmed.get("transactions") or {}).get("refunds") or [],
+    }), 200
+
+
 @bp.post("/webhook")
 @csrf.exempt
 def webhook():
