@@ -202,12 +202,12 @@ def webhook():
         return jsonify({"error": "Firma de notificación inválida."}), 401
 
     external_reference = str(data.get("external_reference") or "").strip()
-    if not external_reference:
-        return jsonify({"error": "La notificación no contiene la referencia externa."}), 400
-    payment = Payment.query.filter_by(
-        provider="mercadopago_point",
-        external_reference=external_reference,
-    ).first()
+    payment_query = Payment.query.filter_by(provider="mercadopago_point")
+    if external_reference:
+        payment = payment_query.filter_by(external_reference=external_reference).first()
+    else:
+        # Some Point events (notably action_required) contain only the order ID.
+        payment = payment_query.filter_by(reference=order_id).first()
     if payment is None:
         # Unknown/late notifications are acknowledged but never create a payment.
         current_app.logger.warning("Point webhook references unknown local order_id=%s", order_id)
@@ -284,7 +284,14 @@ def webhook():
         db.session.add(event)
 
         current_status = str(payment.status or "").lower()
-        if current_status != "approved" or new_status == "refunded":
+        terminal_states = {"approved", "rejected", "cancelled", "expired", "refunded"}
+        if current_status == "refunded":
+            pass
+        elif current_status == "approved" and new_status != "refunded":
+            pass
+        elif current_status in {"rejected", "cancelled", "expired"} and new_status in {"pending", "action_required"}:
+            pass
+        else:
             payment.status = new_status
         if new_status == "approved" and payment.paid_at is None:
             payment.paid_at = datetime.now(timezone.utc).replace(tzinfo=None)
