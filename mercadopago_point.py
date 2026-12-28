@@ -115,8 +115,17 @@ def callback():
 @tenant_required
 @company_admin_required
 def disconnect():
-    from app import db
+    from app import Payment, db
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
+
+    unresolved = Payment.query.filter(
+        Payment.company_id == int(_company_id()),
+        Payment.provider == "mercadopago_point",
+        Payment.status.in_(["processing", "uncertain", "pending", "action_required"]),
+    ).count()
+    if unresolved:
+        flash("No se puede desconectar Mercado Pago mientras existan cobros Point pendientes de conciliación o cancelación.", "warning")
+        return redirect(url_for("mercadopago_point.index"))
 
     try:
         MercadoPagoOAuthService().disconnect(company_id=int(_company_id()))
@@ -248,6 +257,50 @@ def select_terminal():
     db.session.commit()
     flash(f"Terminal Point vinculada a {branch.name}" + (f" / {register.name}." if register else "."), "success")
     return redirect(url_for("mercadopago_point.terminals"))
+
+
+@bp.post("/orders/<int:payment_id>/cancel")
+@tenant_required
+@company_admin_required
+def cancel_order(payment_id):
+    import json
+    from app import Payment, db
+    from services.mercadopago_oauth_service import MercadoPagoOAuthService
+    from services.mercadopago_point_service import MercadoPagoPointService
+
+    company_id = int(_company_id())
+    payment = Payment.query.filter_by(
+        id=payment_id,
+        company_id=company_id,
+        provider="mercadopago_point",
+    ).with_for_update().first_or_404()
+    if str(payment.status or "").lower() not in {"pending", "action_required"}:
+        abort(409, description="Solo se pueden cancelar cobros Point todavía no pagados.")
+    try:
+        stored = json.loads(payment.payload_json or "{}")
+    except (TypeError, ValueError):
+        stored = {}
+    order = stored.get("provider_order") if isinstance(stored.get("provider_order"), dict) else {}
+    order_id = str(order.get("id") or payment.reference or "").strip()
+    if not order_id:
+        abort(409, description="El intento no tiene una orden confirmada. Primero debe conciliarse con Mercado Pago.")
+    access_token = MercadoPagoOAuthService().ensure_access_token(company_id=company_id)
+    point = MercadoPagoPointService()
+    point.cancel_order(
+        access_token=access_token,
+        order_id=order_id,
+        idempotency_key=f"point-cancel-{payment.id}",
+    )
+    confirmed = point.get_order(access_token=access_token, order_id=order_id)
+    if str(confirmed.get("status") or "").lower() != "canceled":
+        abort(409, description="Mercado Pago todavía no confirmó la cancelación.")
+    payment.status = "cancelled"
+    stored["state"] = "cancelled"
+    stored["provider_order"] = confirmed
+    payment.payload_json = json.dumps(stored, ensure_ascii=False)
+    db.session.commit()
+    flash("Cobro Point cancelado correctamente.", "success")
+    return redirect(url_for("mercadopago_point.index"))
 
 
 @bp.post("/webhook")
