@@ -10,6 +10,7 @@ import secrets
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 
 from stockarmobile.decorators import company_admin_required, tenant_required
+from stockarmobile.extensions import csrf
 
 bp = Blueprint("mercadopago_point", __name__)
 OAUTH_SESSION_KEY = "mercadopago_point_oauth_pending"
@@ -168,3 +169,132 @@ def terminals():
         "excluded_non_pdv": len(rows) - len(terminals_pdv),
         "paging": response.get("paging") if isinstance(response.get("paging"), dict) else {},
     })
+
+
+
+@bp.post("/webhook")
+@csrf.exempt
+def webhook():
+    """Receive Point order events without changing the existing payment webhook."""
+    import hashlib
+    import json
+    from decimal import Decimal, InvalidOperation
+
+    from app import MercadoPagoConnection, Payment, PaymentHistory, WebhookEvent, db
+    from services.mercadopago_oauth_service import MercadoPagoOAuthService
+    from services.mercadopago_point_service import MercadoPagoPointService
+    from services.mercadopago_service import MercadoPagoService
+
+    payload = request.get_json(silent=True) or {}
+    if str(payload.get("type") or "").lower() != "order":
+        return jsonify({"received": True, "ignored": True}), 200
+
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    order_id = str(request.args.get("data.id") or data.get("id") or "").strip()
+    request_id = str(request.headers.get("x-request-id") or "").strip()
+    signature = str(request.headers.get("x-signature") or "").strip()
+    if not order_id or not request_id or not MercadoPagoService().validate_webhook_signature(
+        request_id=request_id,
+        x_signature=signature,
+        data_id=order_id,
+    ):
+        return jsonify({"error": "Firma de notificación inválida."}), 401
+
+    payment = Payment.query.filter_by(
+        provider="mercadopago_point",
+        reference=order_id,
+    ).first()
+    if payment is None:
+        # Unknown/late notifications are acknowledged but never create a payment.
+        current_app.logger.warning("Point webhook references unknown local order_id=%s", order_id)
+        return jsonify({"received": True, "matched": False}), 200
+
+    connection = MercadoPagoConnection.query.filter_by(company_id=payment.company_id).first()
+    if connection is None or not connection.mp_user_id:
+        current_app.logger.error("Point webhook has no seller connection: payment_id=%s", payment.id)
+        return jsonify({"error": "No se pudo validar la cuenta receptora."}), 409
+
+    try:
+        access_token = MercadoPagoOAuthService().ensure_access_token(company_id=int(payment.company_id))
+        order = MercadoPagoPointService().get_order(access_token=access_token, order_id=order_id)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Point webhook order lookup failed: payment_id=%s", payment.id)
+        return jsonify({"error": "No se pudo consultar la orden en Mercado Pago."}), 502
+
+    if (
+        str(order.get("type") or "").lower() != "point"
+        or str(order.get("user_id") or "") != str(connection.mp_user_id or "")
+        or str(order.get("external_reference") or "") != str(payment.external_reference or "")
+    ):
+        current_app.logger.error("Point webhook account/reference mismatch: payment_id=%s order_id=%s", payment.id, order_id)
+        return jsonify({"error": "La orden no coincide con la cuenta o el cobro local."}), 409
+
+    try:
+        local_amount = Decimal(str(payment.amount)).quantize(Decimal("0.01"))
+        remote_amount = Decimal(str((order.get("transactions") or {}).get("payments", [{}])[0].get("amount"))).quantize(Decimal("0.01"))
+    except (InvalidOperation, TypeError, ValueError, IndexError):
+        return jsonify({"error": "No se pudo validar el importe de la orden."}), 409
+    if not local_amount.is_finite() or not remote_amount.is_finite() or local_amount != remote_amount:
+        return jsonify({"error": "El importe de la orden no coincide con el cobro local."}), 409
+    if str(order.get("currency") or "ARS").upper() != str(payment.currency or "ARS").upper():
+        return jsonify({"error": "La moneda de la orden no coincide con el cobro local."}), 409
+
+    order_status = str(order.get("status") or "").lower()
+    payments = (order.get("transactions") or {}).get("payments") or []
+    payment_status = str((payments[0] if payments else {}).get("status") or "").lower()
+    payment_detail = str((payments[0] if payments else {}).get("status_detail") or "").lower()
+    if order_status == "processed" and payment_status == "processed" and payment_detail == "accredited":
+        new_status = "approved"
+    else:
+        new_status = {
+            "failed": "rejected",
+            "canceled": "cancelled",
+            "expired": "expired",
+            "action_required": "action_required",
+            "refunded": "refunded",
+        }.get(order_status, "pending")
+
+    updated_at = str(order.get("last_updated_date") or payload.get("date_created") or "")
+    event_key = "mp_point_order_" + hashlib.sha256(
+        f"{order_id}:{order_status}:{updated_at}".encode("utf-8")
+    ).hexdigest()
+    if WebhookEvent.query.filter_by(event_key=event_key).first():
+        return jsonify({"received": True, "duplicate": True}), 200
+
+    try:
+        event = WebhookEvent(
+            provider="mercadopago_point",
+            event_key=event_key,
+            event_type=str(payload.get("action") or f"order.{order_status}")[:80],
+            status="processed",
+            payload_json=json.dumps(payload, ensure_ascii=False),
+        )
+        db.session.add(event)
+
+        current_status = str(payment.status or "").lower()
+        if current_status != "approved" or new_status == "refunded":
+            payment.status = new_status
+        if new_status == "approved" and payment.paid_at is None:
+            payment.paid_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).replace(tzinfo=None)
+        stored = json.loads(payment.payload_json or "{}")
+        stored["state"] = new_status
+        stored["provider_order"] = order
+        payment.payload_json = json.dumps(stored, ensure_ascii=False)
+        db.session.add(PaymentHistory(
+            payment_id=payment.id,
+            company_id=payment.company_id,
+            event=f"point_order_{order_status}"[:80],
+            detail=f"Mercado Pago Point order {order_id}: {order_status}/{payment_detail}"[:1000],
+            source="mercadopago_point",
+            event_id=event_key,
+            payload_json=json.dumps(payload, ensure_ascii=False),
+            status=new_status,
+        ))
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Point webhook persistence failed: payment_id=%s", payment.id)
+        return jsonify({"error": "No se pudo registrar la notificación Point."}), 500
+
+    return jsonify({"received": True, "status": new_status}), 200
