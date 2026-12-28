@@ -473,13 +473,13 @@ def webhook():
     """Receive Point order events without changing the existing payment webhook."""
     import hashlib
     import json
+    import os
     from datetime import datetime, timezone
     from decimal import Decimal, InvalidOperation
 
     from app import MercadoPagoConnection, Payment, PaymentHistory, WebhookEvent, db
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
     from services.mercadopago_point_service import MercadoPagoPointService
-    from services.mercadopago_service import MercadoPagoService
 
     payload = request.get_json(silent=True) or {}
     if str(payload.get("type") or "").lower() != "order":
@@ -489,10 +489,21 @@ def webhook():
     order_id = str(request.args.get("data.id") or data.get("id") or "").strip()
     request_id = str(request.headers.get("x-request-id") or "").strip()
     signature = str(request.headers.get("x-signature") or "").strip()
-    if not order_id or not request_id or not MercadoPagoService().validate_webhook_signature(
+    try:
+        signature_max_age = float(
+            os.environ.get("MP_POINT_WEBHOOK_MAX_AGE_SECONDS")
+            or os.environ.get("MP_WEBHOOK_MAX_AGE_SECONDS")
+            or 300
+        )
+    except (TypeError, ValueError):
+        signature_max_age = 300
+    point_webhook_secret = os.environ.get("MP_POINT_WEBHOOK_SECRET", "")
+    if not order_id or not request_id or not MercadoPagoPointService.validate_webhook_signature(
+        secret=point_webhook_secret,
         request_id=request_id,
         x_signature=signature,
         data_id=order_id,
+        max_age_seconds=signature_max_age,
     ):
         return jsonify({"error": "Firma de notificación inválida."}), 401
 
