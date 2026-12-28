@@ -32,6 +32,15 @@ document.querySelectorAll('form[action="{{ url_for("mercadopago_point.select_ter
   {% if not terminals %}
     <div class="alert alert-warning">No se encontraron terminales configuradas en modo PDV para esta cuenta. Revisá la asociación de sucursal/caja y el modo de operación en Mercado Pago.</div>
   {% endif %}
+  {% if terminals_other_modes %}
+    <div class="alert alert-info">
+      <strong>Terminales fuera del modo PDV:</strong>
+      {% for terminal in terminals_other_modes %}
+        <span class="d-inline-block me-2">{{ terminal.id }} ({{ terminal.operating_mode or 'sin modo' }})</span>
+      {% endfor %}
+      Para cobrar desde StockArMobile, configurá esas terminales en modo PDV desde Mercado Pago.
+    </div>
+  {% endif %}
 
   {% for terminal in terminals %}
     <div class="card shadow-sm border-0 mb-3">
