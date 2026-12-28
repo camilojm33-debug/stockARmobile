@@ -133,13 +133,18 @@ def disconnect():
     from app import Payment, db
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
 
-    unresolved = Payment.query.filter(
+    from datetime import datetime, timedelta
+    recent_cutoff = datetime.utcnow() - timedelta(days=90)
+    protected = Payment.query.filter(
         Payment.company_id == int(_company_id()),
         Payment.provider == "mercadopago_point",
-        Payment.status.in_(["processing", "uncertain", "pending", "action_required"]),
+        db.or_(
+            Payment.status.in_(["processing", "uncertain", "pending", "action_required"]),
+            db.and_(Payment.status == "approved", Payment.created_at >= recent_cutoff),
+        ),
     ).count()
-    if unresolved:
-        flash("No se puede desconectar Mercado Pago mientras existan cobros Point pendientes de conciliación o cancelación.", "warning")
+    if protected:
+        flash("No se puede desconectar esta cuenta mientras existan cobros Point pendientes o pagos dentro del período de reembolso de 90 días.", "warning")
         return redirect(url_for("mercadopago_point.index"))
 
     try:
