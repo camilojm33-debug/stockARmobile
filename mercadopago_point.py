@@ -578,9 +578,7 @@ def refund_order(payment_id):
     }), 200
 
 
-@bp.post("/webhook")
-@csrf.exempt
-def webhook():
+def process_point_order_webhook():
     """Receive Point order events without changing the existing payment webhook."""
     import hashlib
     import json
