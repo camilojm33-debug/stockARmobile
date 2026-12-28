@@ -2156,7 +2156,7 @@ def api_mp_point_cancel():
             or str(remote_before.get("user_id") or "") != str(connection.mp_user_id or "")
             or str(remote_before.get("external_reference") or "") != str(payment.external_reference or "")
             or (immutable.get("terminal_id") and str(remote_point_config.get("terminal_id") or "") != str(immutable.get("terminal_id")))
-            or str(remote_before.get("status") or "").lower() not in {"created", "pending", "action_required"}
+            or str(remote_before.get("status") or "").lower() not in {"created", "at_terminal", "pending", "action_required"}
         ):
             return _api_error("La orden no pertenece a esta cuenta o ya no admite cancelación.", status=409)
         point.cancel_order(
