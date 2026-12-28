@@ -3663,6 +3663,18 @@ def handle_csrf_error(error):
             payload.get("mp_pos_id") or payload.get("pos_id"),
             payload.get("qr_id") or payload.get("mp_qr_id"),
         )
+    if (request.path or "").startswith("/ventas/api/mp-point/"):
+        app.logger.warning(
+            "MP Point CSRF rejected before endpoint: method=%s path=%s endpoint=%s csrf_header_present=%s company_id=%s user_id=%s request_id=%s error=%s",
+            request.method,
+            request.path,
+            request.endpoint or "",
+            bool(request.headers.get(HEADER_CSRF_TOKEN)),
+            getattr(current_user, "company_id", None) if current_user.is_authenticated else None,
+            getattr(current_user, "id", None) if current_user.is_authenticated else None,
+            request.headers.get(HEADER_REQUEST_ID) or request.headers.get(HEADER_CORRELATION_ID) or "",
+            error.description,
+        )
     if (request.path or "").startswith("/ventas/api/mp-qr/"):
         app.logger.warning(
             "MP QR CSRF rejected before endpoint: method=%s path=%s endpoint=%s csrf_header_present=%s company_id=%s user_id=%s request_id=%s error=%s",
