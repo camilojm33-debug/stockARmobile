@@ -11,7 +11,6 @@ import secrets
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 
 from stockarmobile.decorators import company_admin_required, tenant_required
-from stockarmobile.extensions import csrf
 
 bp = Blueprint("mercadopago_point", __name__)
 OAUTH_SESSION_KEY = "mercadopago_point_oauth_pending"
