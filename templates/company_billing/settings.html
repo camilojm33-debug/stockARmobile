@@ -444,6 +444,15 @@
       <div class="alert alert-info mt-4 mb-0">
         Las ventas por QR usarán automáticamente esta cuenta conectada. Las suscripciones siguen cobrando por la cuenta global de StockArmobile.
       </div>
+      <div class="border rounded-3 p-3 mt-3 d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div>
+          <div class="fw-bold"><i class="bi bi-credit-card-2-front me-1"></i>Point Smart · POS integrado</div>
+          <p class="small text-muted mb-0">Consultá las terminales de esta cuenta y vinculá cada Point a una sucursal y caja de StockArMobile.</p>
+        </div>
+        <a class="btn btn-primary" href="{{ url_for('mercadopago_point.index') }}">
+          <i class="bi bi-terminal me-1"></i>Administrar Point Smart
+        </a>
+      </div>
     </div>
   </div>
   {% elif panel == 'employees' %}
