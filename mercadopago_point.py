@@ -589,6 +589,7 @@ def webhook():
     from decimal import Decimal, InvalidOperation
 
     from app import MercadoPagoConnection, Payment, PaymentHistory, WebhookEvent, db
+    from sqlalchemy.exc import IntegrityError
     from services.mercadopago_oauth_service import MercadoPagoOAuthService
     from services.mercadopago_point_service import MercadoPagoPointService
 
@@ -734,6 +735,12 @@ def webhook():
             status=new_status,
         ))
         db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        if WebhookEvent.query.filter_by(event_key=event_key).first():
+            return jsonify({"received": True, "duplicate": True}), 200
+        current_app.logger.exception("Point webhook integrity failure: payment_id=%s", payment.id)
+        return jsonify({"error": "No se pudo registrar la notificación Point."}), 500
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Point webhook persistence failed: payment_id=%s", payment.id)
