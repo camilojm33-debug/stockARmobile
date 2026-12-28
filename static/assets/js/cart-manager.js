@@ -1834,6 +1834,8 @@ async function processMercadoPagoPointCheckout() {
     if (!response.ok) {
       if (result.payment_id) {
         mpPointDraftState.paymentId = result.payment_id;
+        mpPointDraftState.statusUrl = result.status_url || null;
+        mpPointDraftState.finalizeUrl = result.finalize_url || null;
         mpPointDraftState.uncertain = true;
         mpPointDraftState.status = 'uncertain';
       }
