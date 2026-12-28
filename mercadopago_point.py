@@ -524,7 +524,6 @@ def refund_order(payment_id):
     attempt_refund_count = len(refunds)
     new_refunds = confirmed_refunds[attempt_refund_count:]
     result_refund_id = str(result.get("id") or "")
-    requested_value = format(requested_amount, ".2f") if requested_amount is not None else "FULL"
     refund_confirmed = bool(result_refund_id and any(
         str(item.get("id") or "") == result_refund_id
         and str(item.get("status") or "").lower() == "processed"
