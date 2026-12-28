@@ -99,6 +99,21 @@ def callback():
         if not access_token:
             raise RuntimeError("OAuth response did not include an access token")
         profile = service.fetch_user_profile(access_token=access_token)
+        from app import MercadoPagoConnection, Payment
+        existing_connection = MercadoPagoConnection.query.filter_by(company_id=int(_company_id())).first()
+        previous_seller_id = str(getattr(existing_connection, "mp_user_id", "") or "")
+        new_seller_id = str(profile.get("id") or "")
+        if previous_seller_id and new_seller_id and previous_seller_id != new_seller_id:
+            from datetime import datetime, timedelta
+            recent_cutoff = datetime.utcnow() - timedelta(days=90)
+            protected_orders = Payment.query.filter(
+                Payment.company_id == int(_company_id()),
+                Payment.provider == "mercadopago_point",
+                Payment.status.in_(["processing", "uncertain", "pending", "action_required", "approved"]),
+                Payment.created_at >= recent_cutoff,
+            ).count()
+            if protected_orders:
+                raise RuntimeError("No se puede cambiar la cuenta Point mientras existan órdenes pendientes o pagos dentro del período de reembolso.")
         service.save_connection(company_id=int(_company_id()), token_payload=token_payload, profile=profile)
         db.session.commit()
     except Exception:
