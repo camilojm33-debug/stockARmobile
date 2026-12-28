@@ -44,8 +44,6 @@ services:
         value: https://www.stockarmobile.com/admin/mercado-pago/callback
       - key: MP_WEBHOOK_SECRET
         sync: false
-      - key: MP_POINT_WEBHOOK_SECRET
-        sync: false
       - key: APP_URL
         value: https://www.stockarmobile.com
       - key: LANDING_DEMO_VIDEO_URL
