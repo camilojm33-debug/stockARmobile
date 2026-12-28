@@ -175,10 +175,13 @@ class MercadoPagoPointLedgerService:
             payload = json.loads(row.payload_json or "{}")
         except (TypeError, ValueError):
             payload = {}
-        payload["state"] = "uncertain"
-        payload["last_error_type"] = str(reason or "provider_error")[:80]
-        if str(row.status or "").lower() not in {"approved", "refunded", "rejected", "cancelled", "expired"}:
+        current_status = str(row.status or "").lower()
+        if current_status not in {"approved", "refunded", "rejected", "cancelled", "expired"}:
             row.status = "uncertain"
+            payload["state"] = "uncertain"
+        else:
+            payload["state"] = current_status
+        payload["last_error_type"] = str(reason or "provider_error")[:80]
         row.payload_json = cls._canonical_json(payload)
         db.session.commit()
         return row
