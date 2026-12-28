@@ -28,7 +28,7 @@ La nueva integración utiliza la Orders API de Point (`POST /v1/orders`, `GET /t
 2. No se encontró implementación de Point Orders API ni modelo persistente de órdenes Point.
 3. El QR del PDV existente es Checkout Pro (`/checkout/preferences`), no cobro en terminal Point.
 4. La conexión OAuth es única por empresa; el nuevo flujo debe validar terminal y orden bajo la misma empresa y seller account.
-5. El webhook actual procesa pagos/preapproval; Point emite eventos `type=order` con estados de orden. Se requiere una ruta/servicio separado o una ampliación estrictamente aditiva, sin cambiar la semántica del webhook actual.
+5. El webhook actual procesa pagos/preapproval; Point emite eventos `type=order` con estados de orden. La ruta existente ahora despacha solamente esos eventos al handler Point; el resto sigue exactamente por `WebhookService`.
 6. El flujo de cobro necesita un ledger local durable antes del POST externo. Los timeouts ambiguos deben bloquear un segundo intento y reconciliar consultando la orden; no basta con el header de idempotencia remoto.
 7. La base Alembic tiene antecedentes de migraciones protegidas y una cadena productiva sensible. No aplicar migraciones a producción hasta inspeccionar head, baseline y compatibilidad SQLite/PostgreSQL.
 8. La documentación de seguridad existente señala un riesgo histórico de pérdida de ledger tras restauración de backup para QR. Point deberá tratarse con controles equivalentes o superiores, incluyendo revisión del alcance de backups/restores antes de declararlo listo.
@@ -49,7 +49,7 @@ Pruebas unitarias de contrato del cliente agregadas en `tests/test_mercadopago_p
 1. Persistencia idempotente de órdenes Point (empresa, sucursal, caja, venta, terminal, amount, referencia, idempotency key, provider order ID, status, eventos).
 2. Configuración/vinculación de terminales por empresa/sucursal/caja con validación contra terminales que devuelve Mercado Pago y modo PDV.
 3. Endpoints tenant-scoped y UI de conexión/selección/cobro sin modificar el QR existente.
-4. Webhook de órdenes Point independiente, firma verificada con el secreto de la aplicación principal, deduplicación y conciliación consultando la orden con el token de la empresa.
+4. Webhook de órdenes Point independiente, firma verificada con el secreto de Webhooks ya configurado para la aplicación (la clave existente `MP_WEBHOOK_SECRET` / `WEBHOOK_SECRET`), deduplicación y conciliación consultando la orden con el token de la empresa.
 5. Integración transaccional con venta/caja/inventario: confirmar solo ante `processed` y pago acreditado; manejar `action_required`, `failed`, `canceled`, `expired`, `refunded`.
 6. Pruebas de aislamiento entre empresas/sucursales, idempotencia, reintentos, timeouts, eventos duplicados, fallos y regresiones del checkout/QR/suscripciones.
 7. CI completa, revisión de migración en PostgreSQL y SQLite, revisión de seguridad y despliegue gradual.
