@@ -168,3 +168,36 @@ def test_point_account_and_terminal_management_requires_company_pin(app, monkeyp
     monkeypatch.setattr(company_billing, "_is_pin_verified", lambda company_id: int(company_id) == 123)
     with app.test_request_context("/admin/mercado-pago/"):
         assert mercadopago_point._require_company_pin() is None
+
+def test_point_oauth_requests_all_required_scopes_by_default(app, monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+
+    from services.mercadopago_oauth_service import MercadoPagoOAuthService
+
+    monkeypatch.setenv("MP_CLIENT_ID", "test-client-id")
+    monkeypatch.delenv("MP_OAUTH_SCOPE", raising=False)
+
+    authorization_url = MercadoPagoOAuthService().build_authorization_url(
+        state="state-test",
+        redirect_uri="https://example.test/admin/mercado-pago/callback",
+    )
+    scope = parse_qs(urlparse(authorization_url).query)["scope"][0]
+
+    assert set(scope.split()) == {"offline_access", "read", "write"}
+
+
+def test_point_oauth_custom_scope_cannot_remove_required_point_permissions(app, monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+
+    from services.mercadopago_oauth_service import MercadoPagoOAuthService
+
+    monkeypatch.setenv("MP_CLIENT_ID", "test-client-id")
+    monkeypatch.setenv("MP_OAUTH_SCOPE", "read")
+
+    authorization_url = MercadoPagoOAuthService().build_authorization_url(
+        state="state-test",
+        redirect_uri="https://example.test/admin/mercado-pago/callback",
+    )
+    scope = parse_qs(urlparse(authorization_url).query)["scope"][0]
+
+    assert set(scope.split()) == {"offline_access", "read", "write"}

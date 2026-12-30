@@ -66,10 +66,18 @@ class MercadoPagoOAuthService:
         return f"{app_url}/admin/mercado-pago/callback"
 
     def build_authorization_url(self, *, state: str, redirect_uri: str) -> str:
-        raw_scope = (os.environ.get("MP_OAUTH_SCOPE") or "offline_access").strip()
-        scopes = [scope for scope in raw_scope.split() if scope]
-        if "offline_access" not in scopes:
-            scopes.append("offline_access")
+        # Point terminal discovery requires read access and Point Orders require write.
+        # Always request both, plus offline_access for long-lived OAuth refresh tokens.
+        # MP_OAUTH_SCOPE may add supported scopes but cannot remove these Point requirements.
+        allowed_scopes = {"offline_access", "read", "write"}
+        raw_scope = (os.environ.get("MP_OAUTH_SCOPE") or "").strip()
+        scopes = []
+        for scope in raw_scope.split():
+            if scope in allowed_scopes and scope not in scopes:
+                scopes.append(scope)
+        for required_scope in ("offline_access", "read", "write"):
+            if required_scope not in scopes:
+                scopes.append(required_scope)
         params = {
             "client_id": self._client_id(),
             "response_type": "code",
@@ -151,10 +159,15 @@ class MercadoPagoOAuthService:
             )
             raise RuntimeError(f"Mercado Pago OAuth error {response.status_code}: {self._safe_error_excerpt(response.text)}")
         token_payload = response.json()
+        granted_scopes = " ".join(sorted({
+            scope for scope in str(token_payload.get("scope") or "").split()
+            if scope in {"offline_access", "read", "write"}
+        }))
         self._logger().info(
-            "Mercado Pago OAuth token response received: http_status=%s keys=%s",
+            "Mercado Pago OAuth token response received: http_status=%s keys=%s granted_scopes=%s",
             response.status_code,
             sorted(token_payload.keys()),
+            granted_scopes or "not_returned",
         )
         return token_payload
 
