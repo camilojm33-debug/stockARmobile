@@ -39,7 +39,8 @@ class MercadoPagoPointService:
     MIN_EXPIRATION_SECONDS = 30
     MAX_EXPIRATION_SECONDS = 3 * 60 * 60
     EXTERNAL_REFERENCE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-    TERMINAL_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,64}__[A-Za-z0-9_-]{2,128}$")
+    # Mercado Pago devuelve IDs con doble separador para algunos modelos y un solo separador para otros (por ejemplo PAX_A910_SMARTPOS...).
+    TERMINAL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{2,191}$")
     ORDER_ID_RE = re.compile(r"^ORD[A-Za-z0-9]{26}$")
     def __init__(self, *, session: requests.Session | None = None):
         self.session = session or requests.Session()
