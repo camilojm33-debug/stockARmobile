@@ -287,6 +287,106 @@ def terminals():
     )
 
 
+@bp.post("/terminals/configure-pdv")
+@tenant_required
+@company_admin_required
+def configure_terminal_pdv():
+    """Configura en PDV una terminal que ya pertenece a la cuenta MP de esta empresa."""
+    pin_response = _require_company_pin()
+    if pin_response is not None:
+        return pin_response
+
+    from services.mercadopago_oauth_service import MercadoPagoOAuthService
+    from services.mercadopago_point_service import MercadoPagoPointError, MercadoPagoPointService
+
+    company_id = int(_company_id())
+    terminal_id = str(request.form.get("terminal_id") or "").strip()
+    if not terminal_id:
+        abort(400, description="Seleccioná una terminal Point.")
+
+    oauth = MercadoPagoOAuthService()
+    point = MercadoPagoPointService()
+    try:
+        access_token = oauth.ensure_access_token(company_id=company_id)
+        listing = point.list_all_terminals(access_token=access_token)
+        rows = ((listing.get("data") or {}).get("terminals") or [])
+        terminal = next(
+            (row for row in rows if isinstance(row, dict) and str(row.get("id") or "") == terminal_id),
+            None,
+        )
+        if terminal is None:
+            abort(404, description="La terminal ya no aparece en la cuenta de Mercado Pago conectada. Actualizá el listado.")
+        current_mode = str(terminal.get("operating_mode") or "").strip().upper()
+        if current_mode == "PDV":
+            flash("Esta terminal ya está configurada en modo PDV.", "success")
+            return redirect(url_for("mercadopago_point.terminals"))
+        if current_mode not in {"STANDALONE", "UNDEFINED"}:
+            flash(
+                f"La terminal está en modo {current_mode or 'desconocido'}. No la cambiamos automáticamente para no alterar una configuración integrada existente.",
+                "warning",
+            )
+            return redirect(url_for("mercadopago_point.terminals"))
+
+        store_id = str(terminal.get("store_id") or "").strip()
+        pos_id = str(terminal.get("pos_id") or "").strip()
+        if not store_id or not pos_id:
+            flash(
+                "Antes de activar el modo PDV, asociá esta terminal a una sucursal y una caja de Mercado Pago desde la app de Mercado Pago: encendé el Point, escaneá el QR y elegí la sucursal y caja correspondientes.",
+                "warning",
+            )
+            return redirect(url_for("mercadopago_point.terminals"))
+
+        result = point.set_terminal_operating_mode(
+            access_token=access_token,
+            terminal_id=terminal_id,
+            operating_mode="PDV",
+        )
+        configured = next(
+            (
+                row for row in (result.get("terminals") or [])
+                if isinstance(row, dict) and str(row.get("id") or "") == terminal_id
+            ),
+            None,
+        )
+        if configured and str(configured.get("operating_mode") or "").upper() == "PDV":
+            flash(
+                "Mercado Pago confirmó el modo PDV. Reiniciá la terminal Point para aplicar el cambio y luego actualizá el listado.",
+                "success",
+            )
+        else:
+            refreshed = point.list_all_terminals(access_token=access_token)
+            refreshed_rows = ((refreshed.get("data") or {}).get("terminals") or [])
+            refreshed_terminal = next(
+                (row for row in refreshed_rows if isinstance(row, dict) and str(row.get("id") or "") == terminal_id),
+                None,
+            )
+            if refreshed_terminal and str(refreshed_terminal.get("operating_mode") or "").upper() == "PDV":
+                flash(
+                    "Mercado Pago confirmó el modo PDV. Reiniciá la terminal Point para aplicar el cambio y luego actualizá el listado.",
+                    "success",
+                )
+            else:
+                flash(
+                    "Mercado Pago recibió la solicitud de configuración, pero el listado todavía no confirma el modo PDV. Reiniciá la terminal y volvé a actualizar.",
+                    "warning",
+                )
+    except (RuntimeError, ValueError, MercadoPagoPointError) as exc:
+        current_app.logger.warning(
+            "Point terminal mode setup failed: company_id=%s terminal_id_suffix=%s error_type=%s http_status=%s provider_error_code=%s",
+            company_id,
+            terminal_id[-8:],
+            type(exc).__name__,
+            getattr(exc, "status_code", None) if getattr(exc, "status_code", None) is not None else "n/a",
+            getattr(exc, "error_code", None) or "n/a",
+        )
+        message = str(exc)
+        if isinstance(exc, MercadoPagoPointError) and exc.status_code:
+            message = f"Mercado Pago rechazó la configuración de la terminal (HTTP {exc.status_code})."
+        flash(message or "No se pudo configurar la terminal Point en modo PDV.", "danger")
+
+    return redirect(url_for("mercadopago_point.terminals"))
+
+
 @bp.post("/terminals/select")
 @tenant_required
 @company_admin_required

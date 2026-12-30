@@ -261,3 +261,82 @@ def test_server_error_is_marked_uncertain_but_client_error_is_deterministic():
     with pytest.raises(MercadoPagoPointError) as client_error:
         MercadoPagoPointService(session=client).list_terminals(access_token="token")
     assert client_error.value.uncertain is False
+
+
+
+def test_set_terminal_operating_mode_uses_mercado_pago_setup_patch():
+    session = FakeSession(FakeResponse(200, {
+        "terminals": [{
+            "id": "NEWLAND_N950__SERIAL123",
+            "operating_mode": "PDV",
+        }]
+    }))
+    result = MercadoPagoPointService(session=session).set_terminal_operating_mode(
+        access_token="merchant-token",
+        terminal_id="NEWLAND_N950__SERIAL123",
+        operating_mode="PDV",
+    )
+    args, kwargs = session.calls[0]
+    assert args[0] == "PATCH"
+    assert args[1].endswith("/terminals/v1/setup")
+    assert kwargs["headers"]["Authorization"] == "Bearer merchant-token"
+    assert kwargs["json"] == {
+        "terminals": [{
+            "id": "NEWLAND_N950__SERIAL123",
+            "operating_mode": "PDV",
+        }]
+    }
+    assert result["terminals"][0]["operating_mode"] == "PDV"
+
+
+@pytest.mark.parametrize("mode", ["STANDALONE", "INVALID", "", None])
+def test_set_terminal_operating_mode_rejects_unsupported_modes_before_network(mode):
+    session = FakeSession()
+    with pytest.raises(ValueError, match="PDV o SELF_SERVICE"):
+        MercadoPagoPointService(session=session).set_terminal_operating_mode(
+            access_token="merchant-token",
+            terminal_id="NEWLAND_N950__SERIAL123",
+            operating_mode=mode,
+        )
+    assert session.calls == []
+
+
+def test_set_terminal_operating_mode_rejects_invalid_terminal_id_before_network():
+    session = FakeSession()
+    with pytest.raises(ValueError, match="identificador válido"):
+        MercadoPagoPointService(session=session).set_terminal_operating_mode(
+            access_token="merchant-token",
+            terminal_id="../another-terminal",
+            operating_mode="PDV",
+        )
+    assert session.calls == []
+
+
+
+def test_terminal_operating_mode_accepts_pax_identifier_returned_by_mercado_pago():
+    terminal_id = "PAX_A910_SMARTPOS1493393770"
+    session = FakeSession(FakeResponse(200, {
+        "terminals": [{"id": terminal_id, "operating_mode": "PDV"}]
+    }))
+    result = MercadoPagoPointService(session=session).set_terminal_operating_mode(
+        access_token="merchant-token",
+        terminal_id=terminal_id,
+        operating_mode="PDV",
+    )
+    assert result["terminals"][0]["id"] == terminal_id
+    assert session.calls[0][0][0] == "PATCH"
+    assert session.calls[0][1]["json"]["terminals"][0]["id"] == terminal_id
+
+
+def test_create_order_accepts_pax_identifier_returned_by_mercado_pago():
+    terminal_id = "PAX_A910_SMARTPOS1493393770"
+    session = FakeSession()
+    MercadoPagoPointService(session=session).create_order(
+        access_token="merchant-token",
+        terminal_id=terminal_id,
+        amount="10.00",
+        external_reference="sale_pax_1",
+        description="Venta Point PAX",
+        idempotency_key="point-pax-order-1",
+    )
+    assert session.calls[0][1]["json"]["config"]["point"]["terminal_id"] == terminal_id

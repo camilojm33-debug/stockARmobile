@@ -56,11 +56,39 @@
 
   {% if terminals_other_modes %}
     <div class="alert alert-warning border-0 shadow-sm">
-      <div class="fw-bold mb-1"><i class="bi bi-arrow-repeat me-1"></i>Hay terminales fuera del modo PDV</div>
+      <div class="fw-bold mb-2"><i class="bi bi-arrow-repeat me-1"></i>Terminales disponibles para integrar</div>
+      <div class="small mb-3">StockArMobile consulta tu cuenta de Mercado Pago y permite configurar cada terminal compatible, sin limitarse a un modelo específico.</div>
       {% for terminal in terminals_other_modes %}
-        <div class="small">{{ terminal.id }} · Modo actual: {{ terminal.operating_mode or 'No informado' }}</div>
+        <div class="bg-white border rounded-3 p-3 mb-2">
+          <div class="d-flex flex-wrap align-items-start justify-content-between gap-2">
+            <div>
+              <div class="fw-bold text-dark">{{ terminal.id }}</div>
+              <div class="small text-muted mt-1">
+                Modo: <strong>{{ terminal.operating_mode or 'No informado' }}</strong>
+                · Sucursal MP: {{ terminal.store_id or 'Sin asociar' }}
+                · Caja MP: {{ terminal.pos_id or 'Sin asociar' }}
+              </div>
+            </div>
+            {% if terminal.operating_mode in ['STANDALONE', 'UNDEFINED'] and terminal.store_id and terminal.pos_id %}
+              <form method="post" action="{{ url_for('mercadopago_point.configure_terminal_pdv') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="terminal_id" value="{{ terminal.id }}">
+                <button class="btn btn-primary btn-sm" type="submit">
+                  <i class="bi bi-gear me-1"></i>Configurar en modo PDV
+                </button>
+              </form>
+            {% elif terminal.operating_mode in ['STANDALONE', 'UNDEFINED'] %}
+              <span class="badge text-bg-warning">Falta asociar sucursal y caja en Mercado Pago</span>
+            {% else %}
+              <span class="badge text-bg-secondary">Revisar configuración existente</span>
+            {% endif %}
+          </div>
+          {% if terminal.operating_mode in ['STANDALONE', 'UNDEFINED'] and (not terminal.store_id or not terminal.pos_id) %}
+            <div class="small text-muted mt-2">Encendé el Point, escaneá el QR desde la app de Mercado Pago y elegí la sucursal y una caja. Después volvé a actualizar este listado.</div>
+          {% endif %}
+        </div>
       {% endfor %}
-      <div class="small mt-2">Configurá esos dispositivos en modo PDV desde Mercado Pago para que puedan recibir órdenes enviadas por StockArMobile.</div>
+      <div class="small mt-2">Mercado Pago permite una terminal por caja. Para integrar más dispositivos, cada uno debe tener su propia caja.</div>
     </div>
   {% endif %}
 

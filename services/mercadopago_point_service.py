@@ -39,7 +39,8 @@ class MercadoPagoPointService:
     MIN_EXPIRATION_SECONDS = 30
     MAX_EXPIRATION_SECONDS = 3 * 60 * 60
     EXTERNAL_REFERENCE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-    TERMINAL_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,64}__[A-Za-z0-9_-]{2,128}$")
+    # Mercado Pago devuelve IDs con doble separador para algunos modelos y un solo separador para otros (por ejemplo PAX_A910_SMARTPOS...).
+    TERMINAL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{2,191}$")
     ORDER_ID_RE = re.compile(r"^ORD[A-Za-z0-9]{26}$")
     def __init__(self, *, session: requests.Session | None = None):
         self.session = session or requests.Session()
@@ -189,6 +190,27 @@ class MercadoPagoPointService:
             "data": {"terminals": terminals},
             "paging": {"total": total if total is not None else len(terminals), "offset": 0, "limit": 50},
         }
+
+    def set_terminal_operating_mode(
+        self,
+        *,
+        access_token: str,
+        terminal_id: str,
+        operating_mode: str = "PDV",
+    ) -> dict[str, Any]:
+        """Cambia el modo de una terminal Point previamente asociada a tienda y caja."""
+        terminal = str(terminal_id or "").strip()
+        if not self.TERMINAL_ID_RE.fullmatch(terminal):
+            raise ValueError("La terminal Point debe tener un identificador válido.")
+        mode = str(operating_mode or "").strip().upper()
+        if mode not in {"PDV", "SELF_SERVICE"}:
+            raise ValueError("El modo Point debe ser PDV o SELF_SERVICE.")
+        return self._request(
+            "PATCH",
+            "/terminals/v1/setup",
+            access_token=access_token,
+            payload={"terminals": [{"id": terminal, "operating_mode": mode}]},
+        )
 
     def create_order(
         self,

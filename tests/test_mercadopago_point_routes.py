@@ -2,6 +2,7 @@ def test_point_routes_are_registered_without_replacing_legacy_qr_routes(app):
     rules = {rule.rule for rule in app.url_map.iter_rules()}
     assert "/admin/mercado-pago/callback" in rules
     assert "/admin/mercado-pago/terminals" in rules
+    assert "/admin/mercado-pago/terminals/configure-pdv" in rules
     assert "/admin/webhooks/mercadopago" in rules
     assert "/ventas/api/mp-point/create" in rules
     assert "/ventas/api/mp-point/status" in rules
