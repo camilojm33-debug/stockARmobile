@@ -37,6 +37,24 @@
   <div class="d-flex flex-wrap gap-2 mb-3">
     <span class="badge rounded-pill text-bg-success px-3 py-2"><i class="bi bi-check-circle me-1"></i>{{ terminals|length }} en modo PDV</span>
     {% if terminals_other_modes %}
+    <span class="badge rounded-pill text-bg-warning px-3 py-2"><i class="bi bi-exclamation-triangle me-1"></i>{{ terminals_other_modes|length }} por configurar</span>
+    {% endif %}
+  </div>
+
+  {% if not terminals %}
+    <section class="point-terminal-empty mb-3">
+      <div class="d-flex gap-3 align-items-start">
+        <i class="bi bi-credit-card-2-front fs-3 text-warning"></i>
+        <div>
+          <h2 class="h5 fw-bold">Todavía no encontramos terminales en modo PDV</h2>
+          <p class="text-muted mb-2">Verificá que el Point Smart esté asociado a la misma cuenta de Mercado Pago conectada y que su modo de operación sea PDV.</p>
+          <a class="btn btn-outline-primary btn-sm" href="{{ url_for('mercadopago_point.index') }}">Volver al estado de la cuenta</a>
+        </div>
+      </div>
+    </section>
+  {% endif %}
+
+  {% if terminals_other_modes %}
     <div class="alert alert-warning border-0 shadow-sm">
       <div class="fw-bold mb-2"><i class="bi bi-arrow-repeat me-1"></i>Terminales disponibles para integrar</div>
       <div class="small mb-3">StockArMobile consulta tu cuenta de Mercado Pago y permite configurar cada terminal compatible, sin limitarse a un modelo específico.</div>
@@ -71,30 +89,6 @@
         </div>
       {% endfor %}
       <div class="small mt-2">Mercado Pago permite una terminal por caja. Para integrar más dispositivos, cada uno debe tener su propia caja.</div>
-    </div>
-  {% endif %}
-  </div>
-
-  {% if not terminals %}
-    <section class="point-terminal-empty mb-3">
-      <div class="d-flex gap-3 align-items-start">
-        <i class="bi bi-credit-card-2-front fs-3 text-warning"></i>
-        <div>
-          <h2 class="h5 fw-bold">Todavía no encontramos terminales en modo PDV</h2>
-          <p class="text-muted mb-2">Verificá que el Point Smart esté asociado a la misma cuenta de Mercado Pago conectada y que su modo de operación sea PDV.</p>
-          <a class="btn btn-outline-primary btn-sm" href="{{ url_for('mercadopago_point.index') }}">Volver al estado de la cuenta</a>
-        </div>
-      </div>
-    </section>
-  {% endif %}
-
-  {% if terminals_other_modes %}
-    <div class="alert alert-warning border-0 shadow-sm">
-      <div class="fw-bold mb-1"><i class="bi bi-arrow-repeat me-1"></i>Hay terminales fuera del modo PDV</div>
-      {% for terminal in terminals_other_modes %}
-        <div class="small">{{ terminal.id }} · Modo actual: {{ terminal.operating_mode or 'No informado' }}</div>
-      {% endfor %}
-      <div class="small mt-2">Configurá esos dispositivos en modo PDV desde Mercado Pago para que puedan recibir órdenes enviadas por StockArMobile.</div>
     </div>
   {% endif %}
 
