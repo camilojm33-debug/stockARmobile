@@ -190,6 +190,27 @@ class MercadoPagoPointService:
             "paging": {"total": total if total is not None else len(terminals), "offset": 0, "limit": 50},
         }
 
+    def set_terminal_operating_mode(
+        self,
+        *,
+        access_token: str,
+        terminal_id: str,
+        operating_mode: str = "PDV",
+    ) -> dict[str, Any]:
+        """Cambia el modo de una terminal Point previamente asociada a tienda y caja."""
+        terminal = str(terminal_id or "").strip()
+        if not self.TERMINAL_ID_RE.fullmatch(terminal):
+            raise ValueError("La terminal Point debe tener un identificador válido.")
+        mode = str(operating_mode or "").strip().upper()
+        if mode not in {"PDV", "SELF_SERVICE"}:
+            raise ValueError("El modo Point debe ser PDV o SELF_SERVICE.")
+        return self._request(
+            "PATCH",
+            "/terminals/v1/setup",
+            access_token=access_token,
+            payload={"terminals": [{"id": terminal, "operating_mode": mode}]},
+        )
+
     def create_order(
         self,
         *,
